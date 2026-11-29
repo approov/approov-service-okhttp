@@ -124,7 +124,7 @@ public class LoggingLevel370Test {
     // info, with debug logging enabled for the ApproovService tag if asked, and
     // returns the token lines logged for it
     private List<String> tokenLinesForAProtectedRequest(boolean debugTag) throws Exception {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-logging-level");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         fixture.server.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.server.url("/v1/items").newBuilder()
@@ -218,7 +218,7 @@ public class LoggingLevel370Test {
     public void aLevelSetBeforeInitializeSurvivesIt() {
         // OFF before initialize: initialize logs nothing, and the lines after it neither
         ApproovService.setLoggingLevel(ApproovLogLevel.OFF);
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-logging-before");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setTokenHeader("Probe-Token", "");
         ApproovService.getOkHttpClient();
         assertEquals("layer lines at OFF across initialize", 0, layerLogs().size());
@@ -227,7 +227,7 @@ public class LoggingLevel370Test {
         ApproovService.reset();
         ShadowLog.reset();
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-logging-before-debug");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setTokenHeader("Probe-Token", "");
         assertTrue("debug after initialize", logged(Log.DEBUG, DEBUG_LINE));
     }

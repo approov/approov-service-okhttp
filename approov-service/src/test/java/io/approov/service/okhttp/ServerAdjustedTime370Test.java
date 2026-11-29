@@ -86,7 +86,7 @@ public class ServerAdjustedTime370Test {
         ApproovService.reset();
         sdk = new ServerTimeSdk();
         RecordingSdk.install(sdk);
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-server-time");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         TestSigning.install();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         ShadowLog.reset();

@@ -125,7 +125,7 @@ public class RequestBeforeInitialize370Test {
         OkHttpClient client = ApproovService.getOkHttpClient();
         LocalHttpsFixture.assertNoApproovHeaders(sendWithPlaceholders(client));
 
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-protect");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
 
         fixture.server.enqueue(new MockResponse().setBody("ok"));
         try (Response response = client.newCall(new Request.Builder()

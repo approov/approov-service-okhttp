@@ -100,13 +100,14 @@ public class FactoryDelegation370Test {
         server.start(InetAddress.getByName("localhost"), 0);
         clientHandshake = new HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate())
                 .build();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"delegation\", \"cases\": {\"delegation\": {"
                 + "\"protectedDomains\": [\"localhost\", \"127.0.0.1\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": [], \"127.0.0.1\": []}}}}}");
         ApproovService.reset();
         ApproovService.initialize(androidx.test.core.app.ApplicationProvider.getApplicationContext(),
-                LocalHttpsFixture.CONFIG, "reinit-factory-delegation");
+                LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(new okhttp3.OkHttpClient.Builder()
                 .sslSocketFactory(clientHandshake.sslSocketFactory(), clientHandshake.trustManager())
                 .protocols(java.util.Collections.singletonList(Protocol.HTTP_1_1)));

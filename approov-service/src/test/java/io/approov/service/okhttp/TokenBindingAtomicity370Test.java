@@ -108,7 +108,7 @@ public class TokenBindingAtomicity370Test {
                 return new MockResponse().setBody("ok");
             }
         });
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-binding-atomic");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
     }
 

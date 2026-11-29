@@ -97,7 +97,7 @@ public class LogLevels370Test {
 
     @Test
     public void anEmptyConfigIgnoredIsInformation() {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ShadowLog.reset();
         ApproovService.initialize(fixture.context, "");
         assertEquals(Log.INFO, levelOf("empty", "ignored"));
@@ -108,7 +108,7 @@ public class LogLevels370Test {
         MockWebServer cleartext = new MockWebServer();
         cleartext.start(InetAddress.getByName("localhost"), 0);
         try {
-            ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+            ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
 
             // CLOSE_FAILURE aborts the request to the Approov API domain on BAD_URL, sending nothing
             ShadowLog.reset();
@@ -146,7 +146,7 @@ public class LogLevels370Test {
 
     @Test
     public void aPinMismatchIsAnError() throws Exception {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
         try (Response response = ApproovService.getOkHttpClient().newCall(
@@ -162,7 +162,7 @@ public class LogLevels370Test {
 
     @Test
     public void pinsUnreadableInTheApiDomainCheckAreAnError() {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
@@ -176,7 +176,7 @@ public class LogLevels370Test {
 
     @Test
     public void pinsUnreadableForAConnectionAreAnError() throws Exception {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
             @Override

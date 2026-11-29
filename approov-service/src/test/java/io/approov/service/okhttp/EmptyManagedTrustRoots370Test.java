@@ -71,12 +71,13 @@ public class EmptyManagedTrustRoots370Test {
 
     // localhost protected with the given pin lists (JSON arrays); managed null for no "*" entry
     private void protect(String own, String managed) {
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"mtr\", \"cases\": {\"mtr\": {"
                 + "\"protectedDomains\": [\"localhost\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": " + own
                 + ((managed == null) ? "" : ", \"*\": " + managed) + "}}}}}");
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-mtr-" + own + managed);
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
     }
 

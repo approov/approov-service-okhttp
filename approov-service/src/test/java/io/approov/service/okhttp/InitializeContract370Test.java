@@ -78,10 +78,10 @@ public class InitializeContract370Test {
     @Before
     public void setUp() {
         context = ApplicationProvider.getApplicationContext();
+        // the SDK holds CONFIG, as after the first initialize in the process
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
-        // the SDK holds CONFIG, as after the first initialize in the process; a
-        // "reinit..." comment makes the mini SDK accept it whatever it held before
-        Approov.initialize(context, CONFIG, "auto", "reinit-contract-setup");
+        Approov.initialize(context, CONFIG, "auto", null);
         ApproovService.reset();
         sdk = RecordingSdk.install();
     }
@@ -97,11 +97,13 @@ public class InitializeContract370Test {
 
     @Test
     public void initializeForwardsConfigAndCommentAndEnablesBothFlags() {
-        ApproovService.initialize(context, CONFIG, "reinit-first");
+        // a fresh process: the SDK set up with another comment refuses the same configuration with this one
+        AttesterProxyController.resetSdkForTesting();
+        ApproovService.initialize(context, CONFIG, "options:test");
 
         assertEquals(1, sdk.count("initialize"));
         assertEquals(CONFIG, sdk.lastInitializeConfig);
-        assertEquals("reinit-first", sdk.lastInitializeComment);
+        assertEquals("options:test", sdk.lastInitializeComment);
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertTrue(ApproovService.isApproovProtectionEnabled());
         assertNoFetch();
@@ -153,13 +155,15 @@ public class InitializeContract370Test {
 
     @Test
     public void aRepeatTheSdkPerformsAgainResetsTheConfiguration() {
-        ApproovService.initialize(context, CONFIG, "reinit-a");
+        AttesterProxyController.resetSdkForTesting();
+        ApproovService.initialize(context, CONFIG, "options:test");
         configureEverything();
 
-        // the SDK accepts a "reinit..." comment as a new initialization (true)
-        ApproovService.initialize(context, CONFIG, "reinit-b");
+        // a fresh SDK performs the repeat as a new initialization (true)
+        AttesterProxyController.resetSdkForTesting();
+        ApproovService.initialize(context, CONFIG, "options:test");
 
-        assertEquals("reinit-b", sdk.lastInitializeComment);
+        assertEquals("options:test", sdk.lastInitializeComment);
         assertTrue(ApproovService.isApproovProtectionEnabled());
         assertDefaultConfiguration();
     }
@@ -314,12 +318,14 @@ public class InitializeContract370Test {
     public void emptyThenValidConfigUpgradesToProtected() {
         ApproovService.initialize(context, "");
 
-        ApproovService.initialize(context, CONFIG, "reinit-upgrade");
+        // a fresh process: the SDK set up with another comment refuses the same configuration with this one
+        AttesterProxyController.resetSdkForTesting();
+        ApproovService.initialize(context, CONFIG, "options:test");
 
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertTrue(ApproovService.isApproovProtectionEnabled());
         assertEquals(CONFIG, sdk.lastInitializeConfig);
-        assertEquals("reinit-upgrade", sdk.lastInitializeComment);
+        assertEquals("options:test", sdk.lastInitializeComment);
         assertNoFetch();
     }
 

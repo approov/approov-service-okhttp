@@ -193,7 +193,7 @@ public class SdkRuntimeException370Test {
         ApproovService.reset();
         sdk = new FailingSdk();
         RecordingSdk.install(sdk);
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-sdk-runtime-exception");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         probe = new RequestPathProbe(fixture);
     }

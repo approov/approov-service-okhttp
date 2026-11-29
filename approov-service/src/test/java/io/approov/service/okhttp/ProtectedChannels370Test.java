@@ -351,12 +351,13 @@ public class ProtectedChannels370Test {
     private void pinSet(String pinEntries) {
         ApproovServiceMutator mutator = ApproovService.getServiceMutator();
         String name = "pins-" + java.util.UUID.randomUUID();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"" + name + "\", \"cases\": {\"" + name + "\": {"
                 + "\"protectedDomains\": [\"localhost\"],"
                 + "\"pins\": {\"public-key-sha256\": {" + pinEntries + "}},"
                 + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
-        ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG, "reinit-" + name);
+        ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG);
         // initialize resets the configuration, so the test's configuration and mutator are set again
         configure();
         ApproovService.setServiceMutator(mutator);

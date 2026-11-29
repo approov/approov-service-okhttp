@@ -47,11 +47,12 @@ public class ApproovServiceMiniSdkTest {
     @Before
     public void setUp() {
         context = ApplicationProvider.getApplicationContext();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         // reset also clears what initialize keeps (the logging level, the pinning
         // interceptor), so each test starts from a clean layer state
         ApproovService.reset();
-        ApproovService.initialize(context, validInitialConfig, "reinit-okhttp-tests");
+        ApproovService.initialize(context, validInitialConfig);
     }
  
     @After
@@ -100,11 +101,12 @@ public class ApproovServiceMiniSdkTest {
      */
     @Test
     public void testInitializeWithEmptyConfigBuildsPlainClient() throws Exception {
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("empty-config"),
             "\"protectedDomains\": [\"" + getTargetHost() + "\"]"));
         ApproovService.reset();
-        ApproovService.initialize(context, "", "reinit-empty-config");
+        ApproovService.initialize(context, "");
 
         assertTrue(ApproovService.isApproovServiceEnabled());
 
@@ -129,11 +131,12 @@ public class ApproovServiceMiniSdkTest {
      */
     @Test
     public void testInitializeWithEmptyConfigCanLaterEnableApproov() throws Exception {
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("empty-then-valid"),
             "\"protectedDomains\": [\"" + getTargetHost() + "\"]"));
         ApproovService.reset();
-        ApproovService.initialize(context, "", "reinit-empty-config");
+        ApproovService.initialize(context, "");
 
         OkHttpClient plainClient = ApproovService.getOkHttpClient();
         try (Response response = plainClient.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
@@ -1499,7 +1502,7 @@ public class ApproovServiceMiniSdkTest {
 
         // initialize resets the mutator, so signing is off
         signer.putHostFactory(getTargetHost(), accountOnly);
-        ApproovService.initialize(context, validInitialConfig, "reinit");
+        ApproovService.initialize(context, validInitialConfig);
         assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
         reply = send(ApproovService.getOkHttpClient(), request);
         assertSuccessToken(reply);
@@ -3027,11 +3030,12 @@ public class ApproovServiceMiniSdkTest {
     }
  
     private void reinitializeService(String scenarioJson) {
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         if (scenarioJson != null) {
             AttesterProxyController.loadScenarioJson(scenarioJson);
         }
-        ApproovService.initialize(context, validInitialConfig, "reinit");
+        ApproovService.initialize(context, validInitialConfig);
     }
  
     private void setDirective(String json) {

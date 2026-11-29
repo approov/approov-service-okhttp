@@ -66,6 +66,8 @@ final class LocalHttpsFixture {
                 .addTrustedCertificate(certificate.certificate())
                 .build();
 
+        // a fresh SDK, as in a new process, so that the first initialize of the test takes this scenario
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         String pins = wrongPin ? "[\"" + WRONG_PIN + "\"]" : "[]";
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"local\", \"cases\": {\"local\": {"
@@ -79,7 +81,7 @@ final class LocalHttpsFixture {
      * while this layer may not be.
      */
     void initializeSdkElsewhere() {
-        Approov.initialize(context, CONFIG, "auto", "reinit-elsewhere");
+        Approov.initialize(context, CONFIG, "auto", null);
     }
 
     /** A builder whose TLS trusts the local server, as OS trust would. */

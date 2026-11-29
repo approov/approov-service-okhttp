@@ -207,7 +207,7 @@ public class MutatorRuntimeException370Test {
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": []}},"
                 + "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}}}}");
         ApproovService.reset();
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-mutator-runtime-exception");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("X-Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");

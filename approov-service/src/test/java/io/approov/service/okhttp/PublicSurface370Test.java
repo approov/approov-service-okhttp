@@ -92,11 +92,12 @@ public class PublicSurface370Test {
         }
 
         ApproovService.reset();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         assertEnabledFlags("before initialize", false, false);
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
         assertEnabledFlags("bypass mode", true, false);
-        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG, "reinit-surface-flags");
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG);
         assertEnabledFlags("protection enabled", true, true);
     }
 
@@ -121,6 +122,7 @@ public class PublicSurface370Test {
 
         // before initialize, and in bypass mode, each fails naming itself with no SDK call
         ApproovService.reset();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         RecordingSdk sdk = RecordingSdk.install();
         for (boolean bypass : new boolean[] {false, true}) {
@@ -134,7 +136,7 @@ public class PublicSurface370Test {
             assertEquals("no SDK call", Collections.<String>emptyList(), sdk.snapshot());
         }
 
-        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG, "reinit-surface");
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG);
         sdk.calls.clear();
         ApproovService.setInstallAttrsInToken("signed-jwt-1");
         ApproovService.setInstallAttributes("signed-jwt-2");
@@ -145,6 +147,7 @@ public class PublicSurface370Test {
     @Test
     public void setInstallAttrsInTokenReportsAnSdkFailureAsSetInstallAttributesDoes() throws Exception {
         ApproovService.reset();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         IllegalArgumentException thrown = new IllegalArgumentException("bad attrs");
         RecordingSdk.install(new RecordingSdk() {
@@ -153,7 +156,7 @@ public class PublicSurface370Test {
                 throw thrown;
             }
         });
-        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG, "reinit-surface-failure");
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG);
         ApproovException restored = assertThrows(ApproovException.class,
                 () -> ApproovService.setInstallAttrsInToken("signed-jwt"));
         ApproovException current = assertThrows(ApproovException.class,
@@ -213,8 +216,9 @@ public class PublicSurface370Test {
     @Test
     public void theDeprecatedProcessedRequestSignsAsTheProcessedRequestHookDoes() throws Exception {
         ApproovService.reset();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
-        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG, "reinit-surface-signing");
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG);
         ApproovDefaultMessageSigning signing = new ApproovDefaultMessageSigning()
                 .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
         Request request = new Request.Builder().url("https://api.example.com/p").header("Approov-Token", "t.o.k")

@@ -58,12 +58,13 @@ public class ErrorStatus370Test {
     @Before
     public void setUp() {
         Context context = ApplicationProvider.getApplicationContext();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"errors\", \"cases\": {\"errors\": {"
                 + "\"protectedDomains\": [\"api.example.com\"],"
                 + "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}}}}");
         ApproovService.reset();
-        ApproovService.initialize(context, CONFIG, "reinit-error-status");
+        ApproovService.initialize(context, CONFIG);
     }
 
     @After

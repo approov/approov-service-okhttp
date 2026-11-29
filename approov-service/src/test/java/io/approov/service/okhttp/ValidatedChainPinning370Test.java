@@ -105,11 +105,12 @@ public class ValidatedChainPinning370Test {
 
     private void protectWithPin(HeldCertificate pinned) {
         String pin = CertificatePinner.pin(pinned.certificate()).substring("sha256/".length());
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"chain\", \"cases\": {\"chain\": {"
                 + "\"protectedDomains\": [\"localhost\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": [\"" + pin + "\"]}}}}}");
-        ApproovService.initialize(context, LocalHttpsFixture.CONFIG, "reinit-chain");
+        ApproovService.initialize(context, LocalHttpsFixture.CONFIG);
         HandshakeCertificates trust = deviceTrust();
         ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
                 .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager()));

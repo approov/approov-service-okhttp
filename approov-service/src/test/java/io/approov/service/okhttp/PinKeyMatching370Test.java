@@ -79,12 +79,12 @@ public class PinKeyMatching370Test {
 
     // protection enabled with the given entries in the SDK's public-key-sha256 pins
     private ApproovPinningInterceptor protect(String pinEntries) {
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"keys\", \"cases\": {\"keys\": {"
                 + "\"protectedDomains\": [\"" + HOST + "\"],"
                 + "\"pins\": {\"public-key-sha256\": {" + pinEntries + "}}}}}");
-        ApproovService.initialize(ApplicationProvider.getApplicationContext(), LocalHttpsFixture.CONFIG,
-                "reinit-keys-" + pinEntries);
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), LocalHttpsFixture.CONFIG);
         return new ApproovPinningInterceptor();
     }
 

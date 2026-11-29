@@ -54,6 +54,7 @@ public class NoLayerPrefetch370Test {
     @Before
     public void setUp() {
         context = ApplicationProvider.getApplicationContext();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         ApproovService.reset();
         sdk = RecordingSdk.install();
@@ -84,7 +85,7 @@ public class NoLayerPrefetch370Test {
 
     @Test
     public void initializeStartsNoFetch() throws Exception {
-        ApproovService.initialize(context, CONFIG, "reinit-no-prefetch");
+        ApproovService.initialize(context, CONFIG);
         assertTrue(ApproovService.isApproovProtectionEnabled());
         // a non-blocking fetch completes on another thread, so give it a chance to
         // show up before asserting that none was started
@@ -95,7 +96,7 @@ public class NoLayerPrefetch370Test {
 
     @Test
     public void getLastARCPerformsNoFetchAndNoSdkCall() throws Exception {
-        ApproovService.initialize(context, CONFIG, "reinit-no-prefetch");
+        ApproovService.initialize(context, CONFIG);
         sdk.calls.clear();
 
         assertEquals("", ApproovService.getLastARC());
@@ -116,7 +117,7 @@ public class NoLayerPrefetch370Test {
     public void getLastARCIsClearedByADirectFetchThatFailedWithoutAResult() throws Exception {
         // the ARC belongs to the most recent fetch, so a direct
         // method whose SDK call threw (no result, no ARC) leaves none behind
-        ApproovService.initialize(context, CONFIG, "reinit-no-prefetch");
+        ApproovService.initialize(context, CONFIG);
         AttesterProxyController.setNextAttestationDirectiveJson(
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARC-1\"}}");
         try {

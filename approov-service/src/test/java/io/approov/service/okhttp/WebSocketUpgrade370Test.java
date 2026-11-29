@@ -68,7 +68,7 @@ public class WebSocketUpgrade370Test {
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
         sdk = RecordingSdk.install();
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-websocket");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         TestSigning.install();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());

@@ -112,6 +112,7 @@ public class SecretsOnlyApi370Test {
         if (starPins != null)
             pins.append((pins.length() > 0) ? ", " : "").append("\"*\": ").append(starPins);
         String name = "secrets-only-" + java.util.UUID.randomUUID();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"" + name + "\", \"cases\": {\"" + name + "\": {"
                 + "\"protectedDomains\": [\"api.example.com\"],"
@@ -120,8 +121,8 @@ public class SecretsOnlyApi370Test {
                 + "\"pins\": {\"public-key-sha256\": {" + pins + "}},"
                 + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         ApproovService.reset();
-        // a comment of its own, so that the mini-SDK takes this scenario's pins
-        ApproovService.initialize(context, CONFIG, "reinit-" + name);
+        // the SDK was reset above, so that it takes this scenario's pins
+        ApproovService.initialize(context, CONFIG);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         TestSigning.install();
