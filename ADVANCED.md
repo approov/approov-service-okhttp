@@ -65,7 +65,8 @@ In the table below, "an Approov protected host" means one of the API domains you
 | `UNKNOWN_URL` (host not protected by Approov) | proceeds untouched | same |
 | `NO_APPROOV_SERVICE`, Approov protected host | proceeds with an empty token header (or the status), but no trace header and no secure strings | same |
 | `NO_NETWORK`, `POOR_NETWORK`, `MITM_DETECTED`, Approov protected host | fails with `ApproovNetworkException`, which can be retried. This is a deprecated subclass of `ApproovFetchStatusException`, so catch `ApproovFetchStatusException` and read `getTokenFetchStatus()`. With `setUseApproovStatusIfNoToken(true)` it proceeds with the status in the token header instead | proceeds with an empty token header (or the status), but no trace header and no secure strings |
-| any other status (`INTERNAL_ERROR`, `BAD_URL`, ...), Approov protected host | fails with `ApproovFetchStatusException` | proceeds with an empty token header (or the status), but no trace header and no secure strings |
+| `BAD_URL` (a URL that is not `https`, or that the SDK cannot parse), Approov protected host | fails with `ApproovFetchStatusException` | proceeds untouched |
+| any other status (`INTERNAL_ERROR`, `REJECTED`, ...), Approov protected host | fails with `ApproovFetchStatusException` | proceeds with an empty token header (or the status), but no trace header and no secure strings |
 | any failure status, host not protected by Approov, or any host before the app has its first Approov configuration | proceeds untouched, and no standard mutator fails it | same |
 
 "The status" in this table means the status name in the token header, after any prefix, when you turn on [setUseApproovStatusIfNoToken](REFERENCE.md#setuseapproovstatusifnotoken). A request that goes ahead after a failed token fetch is signed too, if you installed [message signing](#message-signing).

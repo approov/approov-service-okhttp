@@ -19,7 +19,6 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -123,7 +122,7 @@ public class LogLevels370Test {
             assertEquals(0, cleartext.getRequestCount());
             assertNoPinningLine();
 
-            // ALWAYS_PROCEED sends it, with an empty token header and no pinning failure
+            // ALWAYS_PROCEED sends it as written, with no Approov header and no pinning failure
             ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
             cleartext.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
@@ -132,8 +131,7 @@ public class LogLevels370Test {
                 assertEquals(200, response.code());
             }
             RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
-            assertEquals("", recorded.getHeader("Approov-Token"));
-            assertNull("the SDK gives BAD_URL no trace ID", recorded.getHeader("Approov-TraceID"));
+            LocalHttpsFixture.assertNoApproovHeaders(recorded);
             assertNoPinningLine();
         } finally {
             cleartext.shutdown();

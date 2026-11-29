@@ -1827,9 +1827,10 @@ class ApproovTokenInterceptor implements Interceptor {
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
             return request;
         }
-        if (failure && !proceedWithHeaders) {
-            // the mutator decided to send the request untouched on a failure status, so it also carries
-            // no secure strings
+        if (failure && (!proceedWithHeaders || !url.isHttps() || (tokenStatus == Approov.TokenFetchStatus.BAD_URL))) {
+            // the request is sent untouched on a failure status if the mutator decided so, or if the URL is
+            // not https or the SDK cannot parse it (BAD_URL): then it has no token or trace header, no secure
+            // strings and no signature
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
                     + ApproovService.describeStatus(approovResults) + ", proceeding with no Approov header");
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);

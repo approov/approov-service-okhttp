@@ -361,12 +361,12 @@ public class ApproovServiceMiniSdkTest {
      * Under ALWAYS_PROCEED every token fetch failure status proceeds with the token
      * header carrying an empty token and with the trace ID the SDK supplies, and
      * with setUseApproovStatusIfNoToken(true) the token header carries the SDK
-     * status name instead.
+     * status name instead. BAD_URL proceeds with no Approov header at all.
      */
     @Test
     public void testEveryTokenFetchFailureProceedsWithEmptyTokenOrStatus() throws Exception {
         String[] statuses = {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED", "NO_APPROOV_SERVICE",
-            "INTERNAL_ERROR", "REJECTED", "BAD_URL", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
+            "INTERNAL_ERROR", "REJECTED", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
         for (boolean useStatus : new boolean[] {false, true}) {
             for (String status : statuses) {
                 reinitializeServiceWithTargetHost("");
@@ -391,8 +391,8 @@ public class ApproovServiceMiniSdkTest {
                 }
             }
         }
-        // ...while UNKNOWN_URL and UNPROTECTED_URL still send no Approov headers at all, with the flag too
-        for (String status : new String[] {"UNKNOWN_URL", "UNPROTECTED_URL"}) {
+        // ...while BAD_URL, UNKNOWN_URL and UNPROTECTED_URL send no Approov headers at all, with the flag too
+        for (String status : new String[] {"BAD_URL", "UNKNOWN_URL", "UNPROTECTED_URL"}) {
             JSONObject reply = sendWithTokenStatus(status);
             assertNull(status, getHeader(reply, "Approov-Token"));
             assertNull(status, getHeader(reply, "Approov-TraceID"));
