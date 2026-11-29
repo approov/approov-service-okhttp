@@ -34,11 +34,13 @@ import org.robolectric.shadows.ShadowLog;
 import java.util.ArrayList;
 import java.util.List;
 
+import io.approov.util.okhttp.sig.SignatureParameters;
 import okhttp3.Request;
 
 /**
  * A signature that cannot be produced is logged once per process at a visible level, and at debug level after
- * that, for each kind. The request is signed with the other signature, or goes unsigned, as before.
+ * that, for each kind. The request is signed with the other signature, or goes unsigned, as before. A request
+ * that a custom factory leaves unsigned is logged in the same way.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -83,10 +85,15 @@ public class MissingSignatureLogging371Test {
 
     // signs a request carrying the token header with both signatures, returning the signed request
     private Request sign() throws Exception {
+        return sign(ApproovDefaultMessageSigning.combined());
+    }
+
+    // signs a request carrying the token header with the given signer, returning the signed request
+    private static Request sign(ApproovDefaultMessageSigning signer) throws Exception {
         Request request = new Request.Builder().url("https://localhost/data").header("Approov-Token", "t").build();
         ApproovRequestMutations changes = new ApproovRequestMutations();
         changes.setTokenHeaderKey("Approov-Token");
-        return ApproovDefaultMessageSigning.combined().handleInterceptorProcessedRequest(request, changes);
+        return signer.handleInterceptorProcessedRequest(request, changes);
     }
 
     // the levels of the lines logged since the last call about the signature of the kind, then clears the log
@@ -137,6 +144,42 @@ public class MissingSignatureLogging371Test {
         assertEquals(levels(Log.ERROR), levels("no signature produced"));
         sign();
         assertEquals(levels(Log.DEBUG), levels("no signature produced"));
+    }
+
+    @Test
+    public void aFactoryThatFailsIsLoggedAsAnErrorOnceThenDebug() throws Exception {
+        ApproovDefaultMessageSigning signer = ApproovDefaultMessageSigning.combined().setDefaultFactory(
+                new ApproovDefaultMessageSigning.SignatureParametersFactory() {
+                    @Override
+                    protected SignatureParameters buildSignatureParameters(
+                            ApproovDefaultMessageSigning.OkHttpComponentProvider provider,
+                            ApproovRequestMutations changes) {
+                        throw new IllegalStateException("the factory failed");
+                    }
+                });
+        Request unsigned = sign(signer);
+        assertNull(unsigned.header("Signature"));
+        assertNotNull(unsigned.header("Approov-Token"));
+        assertEquals(levels(Log.ERROR), levels("failed to build signature parameters"));
+        sign(signer);
+        assertEquals(levels(Log.DEBUG), levels("failed to build signature parameters"));
+    }
+
+    @Test
+    public void aFactoryWithNoAlgorithmIsLoggedAsAnErrorOnceThenDebug() throws Exception {
+        // a factory with neither signature enabled, whose getAlgs throws
+        ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning().setDefaultFactory(
+                new ApproovDefaultMessageSigning.SignatureParametersFactory() {
+                    {
+                        useInstallMessageSigning = false;
+                        useAccountMessageSigning = false;
+                    }
+                });
+        Request unsigned = sign(signer);
+        assertNull(unsigned.header("Signature"));
+        assertEquals(levels(Log.ERROR), levels("no usable algorithm"));
+        sign(signer);
+        assertEquals(levels(Log.DEBUG), levels("no usable algorithm"));
     }
 
     @Test

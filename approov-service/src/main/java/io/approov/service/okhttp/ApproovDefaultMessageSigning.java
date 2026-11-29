@@ -102,8 +102,8 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     // subclasses can read and change them
     protected final Map<String, SignatureParametersFactory> hostFactories = new ConcurrentHashMap<>();
 
-    // true once a missing install signature, a missing account signature, and a request left unsigned for
-    // want of any signature have been logged at a visible level, after which they are logged at debug level
+    // true once a missing install signature, a missing account signature, and a request left unsigned have
+    // been logged at a visible level, after which they are logged at debug level
     private static final AtomicBoolean installMissingLogged = new AtomicBoolean();
     private static final AtomicBoolean accountMissingLogged = new AtomicBoolean();
     private static final AtomicBoolean unsignedLogged = new AtomicBoolean();
@@ -113,6 +113,14 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         installMissingLogged.set(false);
         accountMissingLogged.set(false);
         unsignedLogged.set(false);
+    }
+
+    // logs that a request proceeds unsigned, as an error the first time in the process and at debug level after
+    private static void logUnsigned(String line) {
+        if (unsignedLogged.compareAndSet(false, true))
+            ApproovLog.e(TAG, line);
+        else
+            ApproovLog.d(TAG, line);
     }
 
     // the mutator whose decisions the signer makes, or null for the interface default decisions
@@ -379,7 +387,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         } catch (RequiredBodyDigestException e) {
             throw new ApproovException(e.getMessage(), e);
         } catch (RuntimeException e) {
-            ApproovLog.e(TAG, "Message signing: failed to add the signatures, proceeding unsigned: " + e);
+            logUnsigned("Message signing: failed to add the signatures, proceeding unsigned: " + e);
             return request;
         }
     }
@@ -410,7 +418,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         } catch (RequiredBodyDigestException e) {
             throw e;
         } catch (Exception e) {
-            ApproovLog.e(TAG, "Message signing: failed to build signature parameters, proceeding unsigned: " + e);
+            logUnsigned("Message signing: failed to build signature parameters, proceeding unsigned: " + e);
             return request;
         }
         if (params == null) {
@@ -430,11 +438,11 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             try {
                 algs = (factory != null) ? factory.getAlgs() : Collections.singletonList(ALG_ES256);
             } catch (RuntimeException e) {
-                ApproovLog.e(TAG, "Message signing: no usable algorithm, proceeding unsigned: " + e);
+                logUnsigned("Message signing: no usable algorithm, proceeding unsigned: " + e);
                 return request;
             }
             if ((algs == null) || algs.isEmpty()) {
-                ApproovLog.e(TAG, "Message signing: no usable algorithm, proceeding unsigned: empty algorithm list");
+                logUnsigned("Message signing: no usable algorithm, proceeding unsigned: empty algorithm list");
                 return request;
             }
         }
@@ -460,7 +468,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             try {
                 message = new SignatureBaseBuilder(algParams, provider).createSignatureBase();
             } catch (Exception e) {
-                ApproovLog.e(TAG, "Message signing: failed to build the signature base, proceeding unsigned: " + e);
+                logUnsigned("Message signing: failed to build the signature base, proceeding unsigned: " + e);
                 return request;
             }
             String sigId = ALG_ES256.equals(alg) ? SIG_ID_INSTALL : SIG_ID_ACCOUNT;
@@ -478,10 +486,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             StringBuilder line = new StringBuilder("Message signing: no signature produced, proceeding unsigned");
             for (Map.Entry<String, String> entry : missing.entrySet())
                 line.append(": ").append(entry.getKey()).append(" signature ").append(entry.getValue());
-            if (unsignedLogged.compareAndSet(false, true))
-                ApproovLog.e(TAG, line.toString());
-            else
-                ApproovLog.d(TAG, line.toString());
+            logUnsigned(line.toString());
             return request;
         }
         for (Map.Entry<String, String> entry : missing.entrySet()) {
