@@ -318,7 +318,7 @@ public class SdkRuntimeException370Test {
         // refreshed at the network layer by the freshness interceptor
         for (Supplier<RuntimeException> failure : FAILURES) {
             Request protectedRequest = ApproovTokenInterceptor.applyProtection(get("/p"),
-                    ApproovService.getServiceMutator(), true, true);
+                    ApproovService.getServiceMutator(), true, true, false);
             assertNotNull(protectedRequest.tag(ApproovRequestFreshness.class));
             // the request is held well beyond the refresh period
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(60));

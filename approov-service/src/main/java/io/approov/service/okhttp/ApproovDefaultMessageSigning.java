@@ -130,7 +130,10 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
      * Constructs a message signing service mutator with no factory that makes the decisions of another
      * mutator, such as ApproovServiceMutator.ALWAYS_PROCEED or your own. Every decision hook calls the hook of
      * that mutator. The processed request hook calls the processed request hook of that mutator first and
-     * then signs the result, so that the signature covers any change that mutator makes. Nothing is signed
+     * then signs the result, so that the signature covers any change that mutator makes. When the layer
+     * protects a request again, for a redirect or a stale protection refresh, the request is
+     * signed again, but the processed request hook of that mutator is called again only if its
+     * supportsProtectionRefresh returns true. Nothing is signed
      * until a default factory or a host factory is set. Apps use combined(ApproovServiceMutator) to get a
      * signer.
      *
@@ -292,7 +295,8 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
      * Signs the request, if it carries the Approov token header, with the signatures configured for its
      * host. This is called by the interceptor after all the other changes Approov makes to the request, and
      * again whenever its protection is refreshed. The processed request hook of the mutator whose decisions
-     * the signer makes is called first, so that the signature covers any change it makes.
+     * the signer makes is called first, so that the signature covers any change it makes. When the request
+     * is protected again, that hook is called only if that mutator supports a protection refresh.
      *
      * @param request is the request to sign
      * @param changes is the mutations applied to the request by Approov
@@ -305,8 +309,12 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes)
             throws ApproovException {
         // the decisions make their changes before signing, and an exception they throw is theirs rather than a
-        // signing decision, so it is called outside the try below
-        Request processed = decisions().handleInterceptorProcessedRequest(request, changes);
+        // signing decision, so it is called outside the try below; when the request is protected again, the
+        // hook of decisions that do not support a refresh is not called again, but the request is still signed
+        // again so that it never carries an expired signature
+        Request processed = request;
+        if ((changes == null) || !changes.isProtectionRefresh() || decisions().supportsProtectionRefresh())
+            processed = decisions().handleInterceptorProcessedRequest(request, changes);
         if (processed == null) {
             // the interceptor reports a null result as a failure of this hook
             return null;
@@ -320,7 +328,9 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     }
 
     /**
-     * Message signing supports a protection refresh, which signs the refreshed request again.
+     * Message signing supports a protection refresh, which signs the refreshed request again. The processed
+     * request hook of the mutator whose decisions the signer makes is called again only if that mutator
+     * supports a refresh itself.
      *
      * @return true
      */

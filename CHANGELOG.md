@@ -11,6 +11,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ### Changed
 - A missing install or account signature is logged as a warning once per process, and a request sent unsigned as an error once per process. Later occurrences are logged at debug level.
+- With `combined(decisions)`, a redirect or a stale protection refresh calls `handleInterceptorProcessedRequest` of your `decisions` mutator again only if its `supportsProtectionRefresh()` returns `true`. The signer still signs the request again.
 
 ## [3.7.0] - 2026-11-25
 

@@ -1747,7 +1747,7 @@ class ApproovTokenInterceptor implements Interceptor {
             request = stripProtection(request, freshness,
                     request.url().toString().equals(freshness.getAppliedURL()));
 
-        return chain.proceed(applyProtection(request, mutator, true, true));
+        return chain.proceed(applyProtection(request, mutator, true, true, false));
     }
 
     /**
@@ -1767,11 +1767,13 @@ class ApproovTokenInterceptor implements Interceptor {
      * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
      * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
      * target the server sent
+     * @param refresh is true if the request is protected again, for a redirect or a stale protection refresh,
+     * rather than for the first time
      * @return the protected request
      * @throws IOException if the request is to be aborted
      */
     static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean invokeProcessed,
-            boolean appQuery) throws IOException {
+            boolean appQuery, boolean refresh) throws IOException {
         // first check if we are to proceed with any Approov processing
         Request unprotected = request;
         if (!ApproovService.callMutator("handleInterceptorShouldProcessRequest",
@@ -1997,6 +1999,7 @@ class ApproovTokenInterceptor implements Interceptor {
         // gather the changes applied to the request and apply them, together with a freshness marker
         // describing exactly what was applied, even if nothing was
         ApproovRequestMutations changes = new ApproovRequestMutations();
+        changes.setProtectionRefresh(refresh);
         Request.Builder builder = request.newBuilder();
         if (setTokenHeaderKey != null) {
             // a prefix a header cannot carry is an app configuration error, while such a token is an SDK problem
@@ -2449,7 +2452,7 @@ class ApproovFreshnessInterceptor implements Interceptor {
         // again rather than sent with stale headers
         Request stripped = ApproovTokenInterceptor.stripProtection(request, freshness, !urlChanged);
         Request refreshed = ApproovTokenInterceptor.applyProtection(stripped, mutator, invokeProcessed,
-                !urlChanged);
+                !urlChanged, true);
         // the refreshed request is already at the network layer, so its header baseline is what it carries now
         ApproovRequestFreshness refreshedMarker = refreshed.tag(ApproovRequestFreshness.class);
         if (refreshedMarker != null)
