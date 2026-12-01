@@ -87,7 +87,7 @@ public class HeaderValueCharset370Test {
         ApproovService.reset();
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-header-charset");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         // app instance secure strings: the SDK returns a new definition unchanged
         for (int i = 0; i < UNSAFE_VALUES.length; i++)

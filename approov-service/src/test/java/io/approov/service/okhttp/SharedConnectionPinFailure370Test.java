@@ -139,11 +139,12 @@ public class SharedConnectionPinFailure370Test {
 
     // a.test has no pins (OS trust); b.test has the given pins
     private void protect(String bPins) {
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"coalesced\", \"cases\": {\"coalesced\": {"
                 + "\"protectedDomains\": [\"a.test\", \"b.test\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"a.test\": [], \"b.test\": " + bPins + "}}}}}");
-        ApproovService.initialize(context, CONFIG, "reinit-coalesced");
+        ApproovService.initialize(context, CONFIG);
         ApproovService.setOkHttpClientBuilder(builder);
     }
 

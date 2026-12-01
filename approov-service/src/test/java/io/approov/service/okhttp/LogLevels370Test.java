@@ -19,7 +19,6 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -98,7 +97,7 @@ public class LogLevels370Test {
 
     @Test
     public void anEmptyConfigIgnoredIsInformation() {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ShadowLog.reset();
         ApproovService.initialize(fixture.context, "");
         assertEquals(Log.INFO, levelOf("empty", "ignored"));
@@ -109,7 +108,7 @@ public class LogLevels370Test {
         MockWebServer cleartext = new MockWebServer();
         cleartext.start(InetAddress.getByName("localhost"), 0);
         try {
-            ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+            ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
 
             // CLOSE_FAILURE aborts the request to the Approov API domain on BAD_URL, sending nothing
             ShadowLog.reset();
@@ -123,7 +122,7 @@ public class LogLevels370Test {
             assertEquals(0, cleartext.getRequestCount());
             assertNoPinningLine();
 
-            // ALWAYS_PROCEED sends it, with an empty token header and no pinning failure
+            // ALWAYS_PROCEED sends it as written, with no Approov header and no pinning failure
             ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
             cleartext.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
@@ -132,8 +131,7 @@ public class LogLevels370Test {
                 assertEquals(200, response.code());
             }
             RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
-            assertEquals("", recorded.getHeader("Approov-Token"));
-            assertNull("the SDK gives BAD_URL no trace ID", recorded.getHeader("Approov-TraceID"));
+            LocalHttpsFixture.assertNoApproovHeaders(recorded);
             assertNoPinningLine();
         } finally {
             cleartext.shutdown();
@@ -148,7 +146,7 @@ public class LogLevels370Test {
 
     @Test
     public void aPinMismatchIsAnError() throws Exception {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
         try (Response response = ApproovService.getOkHttpClient().newCall(
@@ -164,7 +162,7 @@ public class LogLevels370Test {
 
     @Test
     public void pinsUnreadableInTheApiDomainCheckAreAnError() {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
@@ -178,7 +176,7 @@ public class LogLevels370Test {
 
     @Test
     public void pinsUnreadableForAConnectionAreAnError() throws Exception {
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-log-levels");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
             @Override

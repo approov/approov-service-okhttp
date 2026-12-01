@@ -287,7 +287,7 @@ Three standard mutators are provided:
 | Mutator | Decisions |
 | :--- | :--- |
 | `ApproovServiceMutator.CLOSE_FAILURE` | The 3.5.x token decisions, which are also the interface defaults. A token fetch goes ahead on `SUCCESS` (token and trace headers) and on `NO_APPROOV_SERVICE` (an empty token header, or the status with `setUseApproovStatusIfNoToken`, and any trace header). `UNKNOWN_URL` and `UNPROTECTED_URL` send the request with no Approov headers (`UNPROTECTED_URL` with its secure strings). `NO_NETWORK`, `POOR_NETWORK` and `MITM_DETECTED` throw `ApproovNetworkException`, unless `setUseApproovStatusIfNoToken` is on, when they go ahead with the status. Every other status throws `ApproovFetchStatusException`, `REJECTED` included. These failure decisions apply only to a host in the SDK pin set. A failure for any other host goes out untouched. A secure string is substituted on `SUCCESS`. `UNKNOWN_KEY` leaves the value as the app wrote it. For every other secure string status, the status name, unchanged, replaces the placeholder and the request goes ahead. |
-| `ApproovServiceMutator.ALWAYS_PROCEED` | Never aborts. Every token fetch status except `UNKNOWN_URL` and `UNPROTECTED_URL` goes ahead with the Approov headers its status allows. On a failure status that is the token header with an empty token (or the status with `setUseApproovStatusIfNoToken`) and any trace header, and no secure strings. A failure for a host not in the SDK pin set goes out untouched. A secure string is substituted on `SUCCESS`, and otherwise its status name, unchanged, replaces the placeholder. A request the SDK answers with `BAD_URL` keeps its placeholders and never gets a secure string. That is every cleartext `http` request, and an `https` URL the SDK cannot parse. |
+| `ApproovServiceMutator.ALWAYS_PROCEED` | Never aborts. Every token fetch status except `UNKNOWN_URL` and `UNPROTECTED_URL` goes ahead with the Approov headers its status allows. On a failure status that is the token header with an empty token (or the status with `setUseApproovStatusIfNoToken`) and any trace header, and no secure strings. A failure for a host not in the SDK pin set goes out untouched. A secure string is substituted on `SUCCESS`, and otherwise its status name, unchanged, replaces the placeholder. A request the SDK answers with `BAD_URL` goes out untouched, with no Approov headers, no secure strings and no signature. That is every cleartext `http` request, and an `https` URL the SDK cannot parse. |
 | `ApproovServiceMutator.DEFAULT` | Points to the release's default behaviour: `CLOSE_FAILURE`. If your app wants a fixed behaviour, name `CLOSE_FAILURE` or `ALWAYS_PROCEED` explicitly. |
 
 **Java:**
@@ -573,6 +573,8 @@ Adds the `key` of a query parameter whose value is replaced by a [secure string]
 * An occurrence whose fetch returns any other status than `SUCCESS` becomes that status name (`REJECTED`, `NO_NETWORK` and so on).
 * A cleartext (`http`) request, or one whose token fetch returned `BAD_URL`, keeps every placeholder under every mutator.
 * `initialize` removes every substitution query parameter, so call this after it.
+
+A cleartext (`http`) request, or one whose token fetch returned `BAD_URL`, goes out as the app wrote it. If the server redirects it to `https`, the package protects the redirect as a new request, and calls the `handleInterceptorProcessedRequest` of the mutator for it.
 
 A redirect target URL is used exactly as the server sent it. Its query values are never looked up, even under a substitution query parameter. If the server echoes a secure string into it, the secure string is not changed back to the placeholder.
 
@@ -1026,7 +1028,7 @@ ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFa
 
 Every request that carries the Approov token header is signed after all the other changes the package makes, so the signature covers what is sent. That includes a request to one of your Approov API domains that goes ahead after a failed token fetch, whose token header holds an empty token or the status. A request is signed again whenever its protection is reapplied: on a redirect within a protected domain, an authenticator retry or a stale protection refresh.
 
-Signing is off unless you install it. The signer makes the interface default decisions, the same as `CLOSE_FAILURE`. Installing another mutator, passing `null` to `setServiceMutator` or calling `initialize` removes it. To sign under other decisions, call it from your own mutator (see [signing with other decisions](ADVANCED.md#message-signing)).
+Signing is off unless you install it. The signer makes the interface default decisions, the same as `CLOSE_FAILURE`. Installing another mutator, passing `null` to `setServiceMutator` or calling `initialize` removes it. To sign under other decisions, use `combined(decisions)`, or call the signer from your own mutator (see [sign with other decisions](ADVANCED.md#sign-with-other-decisions)).
 
 A signature that cannot be produced is left out, and the request goes ahead with the other one, or unsigned. Only configuration errors fail the request: a required body digest that cannot be generated (an `ApproovException` whose cause is `RequiredBodyDigestException`), or an unsupported signature algorithm (`ApproovException` with the message `Message signing: unsupported algorithm identifier: <alg>`).
 
@@ -1040,6 +1042,8 @@ A signature that cannot be produced is left out, and the request goes ahead with
 | `boolean supportsProtectionRefresh()` | `true` |
 | `Request processedRequest(Request, ApproovRequestMutations) throws ApproovException` | deprecated; the same as `handleInterceptorProcessedRequest` |
 | `static SignatureParametersFactory generateDefaultSignatureParametersFactory()` | The default factory. It produces the install signature only. It covers the method and target URI; the token and trace headers; `Authorization`, `Content-Length` and `Content-Type` when present (the last two as OkHttp sends them, from the body); and a SHA-256 body digest when one can be computed (an empty body included). It adds `created` and a 15 second `expires` |
+| `static ApproovDefaultMessageSigning combined()` | a signer whose default factory adds both the install and the account signature. It makes the `ApproovServiceMutator.DEFAULT` decisions. Install it with `setServiceMutator` |
+| `static ApproovDefaultMessageSigning combined(ApproovServiceMutator decisions)` | as `combined()`, but it makes the decisions of `decisions`, for example `ApproovServiceMutator.CLOSE_FAILURE` or `ALWAYS_PROCEED`. Each call returns a new signer. Throws `IllegalArgumentException` if `decisions` is `null` |
 | `static SignatureParametersFactory generateDefaultSignatureParametersFactory(SignatureParameters base)` | as above, over a custom base set of components |
 | `DIGEST_SHA256`, `DIGEST_SHA512` | body digest algorithms |
 | `ALG_ES256`, `ALG_HS256` | signature algorithms (`ecdsa-p256-sha256`, `hmac-sha256`) |

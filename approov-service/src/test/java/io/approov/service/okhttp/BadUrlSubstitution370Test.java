@@ -51,9 +51,9 @@ import okhttp3.mockwebserver.RecordedRequest;
  * https. The SDK reports BAD_URL for a URL it cannot parse,
  * so such a request is not known to go to a
  * protected domain. No secure string is fetched, the substitution hooks are not
- * consulted, the placeholder goes out in the header and the query, and a
- * warning names the header or parameter, never the value. CLOSE_FAILURE still
- * aborts on BAD_URL.
+ * consulted, the placeholder goes out in the header and the query, the request
+ * carries no Approov header, and a warning names the header or parameter, never
+ * the value. CLOSE_FAILURE still aborts on BAD_URL.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -131,7 +131,7 @@ public class BadUrlSubstitution370Test {
     }
 
     private void assertNoSecureString(String what, RecordedRequest recorded) {
-        assertEquals(what + ": BAD_URL proceeds with an empty token header", "", recorded.getHeader("Approov-Token"));
+        LocalHttpsFixture.assertNoApproovHeaders(recorded);
         assertEquals(what + ": secret in the header", PLACEHOLDER, recorded.getHeader("Api-Key"));
         assertEquals(what + ": secret in the query", PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
         assertEquals(what + ": a secure string was fetched", 0, sdk.count("fetchSecureStringAndWait"));

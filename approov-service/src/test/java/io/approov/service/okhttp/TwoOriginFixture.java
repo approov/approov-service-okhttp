@@ -87,6 +87,8 @@ final class TwoOriginFixture {
         // a case name of its own: the mini SDK keeps a case's secure strings across
         // initializations, by name
         String name = "two-origin-" + java.util.UUID.randomUUID();
+        // a fresh SDK, as in a new process, so that the first initialize of the test takes this scenario
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"" + name + "\", \"cases\": {\"" + name + "\": {"
                 + "\"protectedDomains\": [\"localhost\"],"
@@ -111,7 +113,7 @@ final class TwoOriginFixture {
 
     /** Initializes the layer with Approov protection enabled. */
     void initialize() {
-        ApproovService.initialize(context, CONFIG, "reinit-two-origin");
+        ApproovService.initialize(context, CONFIG);
     }
 
     void shutdown() throws Exception {

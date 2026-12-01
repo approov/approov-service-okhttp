@@ -72,6 +72,12 @@ class ApproovRequestFreshness {
     // URL was not changed
     private volatile String originalURL;
 
+    // the headers that the decisions of a combined signer added on the first pass, restored by a stale refresh
+    private volatile Headers decisionsHeaders;
+
+    // true if the request was sent as the app wrote it, so that a redirect of it is protected as a first pass
+    private volatile boolean untouched;
+
     /**
      * Constructs a marker for protection applied to a request.
      *
@@ -89,6 +95,53 @@ class ApproovRequestFreshness {
         this.originalHeaderValues = Collections.emptyMap();
         this.installedHeaderDigests = Collections.emptyMap();
         this.originalURL = null;
+        this.decisionsHeaders = null;
+        this.untouched = false;
+    }
+
+    /**
+     * Creates the marker of a request that is sent as the app wrote it, such as a request that is not https.
+     * It has no protection to strip or refresh, but a redirect of the request is protected afresh at the
+     * network layer as a first pass.
+     *
+     * @param request is the request sent untouched
+     * @return the marker
+     */
+    static ApproovRequestFreshness untouched(Request request) {
+        ApproovRequestFreshness freshness = new ApproovRequestFreshness(request.url().toString(),
+                new ApproovRequestMutations());
+        freshness.freezeChanges();
+        freshness.untouched = true;
+        freshness.appliedURL = request.url().toString();
+        freshness.appliedMethod = request.method();
+        return freshness;
+    }
+
+    /**
+     * Gets whether the request was sent as the app wrote it.
+     *
+     * @return true if the request carries no Approov protection
+     */
+    boolean isUntouched() {
+        return untouched;
+    }
+
+    /**
+     * Gets the headers that the decisions of a combined signer added on the first pass.
+     *
+     * @return the headers, or null if none were recorded
+     */
+    Headers getDecisionsHeaders() {
+        return decisionsHeaders;
+    }
+
+    /**
+     * Sets the headers that the decisions of a combined signer added on the first pass.
+     *
+     * @param decisionsHeaders is the headers, or null if none were recorded
+     */
+    void setDecisionsHeaders(Headers decisionsHeaders) {
+        this.decisionsHeaders = decisionsHeaders;
     }
 
     // getters and setters for the protection state

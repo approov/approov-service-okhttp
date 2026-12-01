@@ -1747,7 +1747,7 @@ class ApproovTokenInterceptor implements Interceptor {
             request = stripProtection(request, freshness,
                     request.url().toString().equals(freshness.getAppliedURL()));
 
-        return chain.proceed(applyProtection(request, mutator, true, true));
+        return chain.proceed(applyProtection(request, mutator, true, true, false));
     }
 
     /**
@@ -1755,7 +1755,8 @@ class ApproovTokenInterceptor implements Interceptor {
      * its status allows is applied: on a token-protected API (SUCCESS) the token and trace headers,
      * the secure strings and any message signatures; on a secrets-only API (UNPROTECTED_URL) the secure
      * strings only; and on a failure status the service mutator lets proceed the token header with an empty token or the
-     * status and any trace header. A
+     * status and any trace header. A request that is not https, or whose token fetch returned BAD_URL, is returned
+     * unchanged. A
      * secure string that cannot be fetched has its status written in place of its placeholder. The
      * returned request carries an ApproovRequestFreshness marker describing the protection applied, so
      * that the network layer can strip and reapply it. A request that is not processed is returned
@@ -1767,11 +1768,34 @@ class ApproovTokenInterceptor implements Interceptor {
      * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
      * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
      * target the server sent
+     * @param refresh is true if the request is protected again, for a redirect or a stale protection refresh,
+     * rather than for the first time
      * @return the protected request
      * @throws IOException if the request is to be aborted
      */
     static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean invokeProcessed,
-            boolean appQuery) throws IOException {
+            boolean appQuery, boolean refresh) throws IOException {
+        return applyProtection(request, mutator, invokeProcessed, appQuery, refresh, null);
+    }
+
+    /**
+     * Applies Approov protection to a request, as above, giving the processed request callback the headers
+     * that the decisions of a combined signer added on the first pass, which a stale refresh restores.
+     *
+     * @param request is the request to protect, carrying no Approov protection
+     * @param mutator is the service mutator to consult
+     * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
+     * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
+     * target the server sent
+     * @param refresh is true if the request is protected again, for a redirect or a stale protection refresh,
+     * rather than for the first time
+     * @param decisionsHeaders is the headers the decisions of a combined signer added on the first pass, for
+     * a stale refresh, or null
+     * @return the protected request
+     * @throws IOException if the request is to be aborted
+     */
+    static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean invokeProcessed,
+            boolean appQuery, boolean refresh, okhttp3.Headers decisionsHeaders) throws IOException {
         // first check if we are to proceed with any Approov processing
         Request unprotected = request;
         if (!ApproovService.callMutator("handleInterceptorShouldProcessRequest",
@@ -1824,6 +1848,17 @@ class ApproovTokenInterceptor implements Interceptor {
             // a host not added to Approov has nothing added or substituted, whatever the mutator decided
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
             return request;
+        }
+        if ((tokenStatus == Approov.TokenFetchStatus.BAD_URL) || !url.isHttps()) {
+            // a request that is not https, or whose URL the SDK reports as BAD_URL, is sent exactly as the app
+            // wrote it when the mutator lets it proceed: no token or trace header, secure string or signature
+            ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
+                    + ApproovService.describeStatus(approovResults) + ", proceeding untouched");
+            logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
+            // the marker carries nothing to strip, but lets the network layer protect a redirect of the request,
+            // such as from http to https, which OkHttp does not pass through the application interceptors
+            return request.newBuilder().tag(ApproovRequestFreshness.class,
+                    ApproovRequestFreshness.untouched(request)).build();
         }
         if (failure && !proceedWithHeaders) {
             // the mutator decided to send the request untouched on a failure status, so it also carries
@@ -1997,6 +2032,8 @@ class ApproovTokenInterceptor implements Interceptor {
         // gather the changes applied to the request and apply them, together with a freshness marker
         // describing exactly what was applied, even if nothing was
         ApproovRequestMutations changes = new ApproovRequestMutations();
+        changes.setProtectionRefresh(refresh);
+        changes.setDecisionsHeaders(decisionsHeaders);
         Request.Builder builder = request.newBuilder();
         if (setTokenHeaderKey != null) {
             // a prefix a header cannot carry is an app configuration error, while such a token is an SDK problem
@@ -2084,6 +2121,7 @@ class ApproovTokenInterceptor implements Interceptor {
         // the protection if the request is held too long before transmission or is redirected
         freshness.markProtected(SystemClock.elapsedRealtime(),
                 ApproovRequestFreshness.addedHeaderNames(request, processedRequest));
+        freshness.setDecisionsHeaders(invokeProcessed ? changes.getDecisionsHeaders() : null);
         freshness.setAppliedURL(processedRequest.url().toString());
         freshness.setAppliedMethod(processedRequest.method());
 
@@ -2417,7 +2455,9 @@ class ApproovFreshnessInterceptor implements Interceptor {
             // again
             mutator = ApproovService.mutatorFor(request);
             ApproovServiceMutator rebuiltMutator = mutator;
-            invokeProcessed = ApproovService.callMutator("supportsProtectionRefresh",
+            // a request first sent untouched never had its processed request callback invoked, so the rebuilt
+            // attempt is its first protection and the callback is invoked whatever the mutator supports
+            invokeProcessed = freshness.isUntouched() || ApproovService.callMutator("supportsProtectionRefresh",
                     rebuiltMutator::supportsProtectionRefresh);
         } else {
             // measure how long the request has been held since the protection was applied, using a clock that
@@ -2447,9 +2487,11 @@ class ApproovFreshnessInterceptor implements Interceptor {
         // so only the app's own query placeholders, restored on the URL protection was applied to, are
         // substituted; the original request keeps its own marker so that a retry of it by OkHttp is refreshed
         // again rather than sent with stale headers
+        // a stale refresh gives the signer the headers its decisions added on the first pass, which the strip
+        // removed, while a rebuilt attempt is protected for what it now sends without them
         Request stripped = ApproovTokenInterceptor.stripProtection(request, freshness, !urlChanged);
         Request refreshed = ApproovTokenInterceptor.applyProtection(stripped, mutator, invokeProcessed,
-                !urlChanged);
+                !urlChanged, !freshness.isUntouched(), rebuilt ? null : freshness.getDecisionsHeaders());
         // the refreshed request is already at the network layer, so its header baseline is what it carries now
         ApproovRequestFreshness refreshedMarker = refreshed.tag(ApproovRequestFreshness.class);
         if (refreshedMarker != null)

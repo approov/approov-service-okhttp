@@ -109,7 +109,7 @@ public class TargetUriWireUrl370Test {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
         RecordingSdk.install(new OriginTokenFetchSdk());
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-wire-url");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         // HTTP/1.1 so that the server sees a real request line and Host header
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
                 .protocols(Collections.singletonList(Protocol.HTTP_1_1)));

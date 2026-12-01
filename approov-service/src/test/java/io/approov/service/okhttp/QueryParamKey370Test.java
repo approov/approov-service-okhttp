@@ -61,7 +61,7 @@ public class QueryParamKey370Test {
         ApproovService.reset();
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-query-key");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         assertEquals("the-secret", ApproovService.fetchSecureString("PH", "the-secret"));
         assertEquals("v1", ApproovService.fetchSecureString("PH1", "v1"));

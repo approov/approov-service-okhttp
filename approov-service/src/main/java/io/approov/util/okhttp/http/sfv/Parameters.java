@@ -115,7 +115,9 @@ public class Parameters implements Map<String, Item<?>> {
     }
 
     public void forEach(BiConsumer<? super String, ? super Item<?>> action) {
-        delegate.forEach(action);
+        for (Map.Entry<String, Item<?>> entry : delegate.entrySet()) {
+            action.accept(entry.getKey(), entry.getValue());
+        }
     }
 
     public Item<?> get(Object key) {
@@ -123,7 +125,10 @@ public class Parameters implements Map<String, Item<?>> {
     }
 
     public Item<?> getOrDefault(Object key, Item<?> defaultValue) {
-        return delegate.getOrDefault(key, defaultValue);
+        if (delegate.containsKey(key)) {
+            return delegate.get(key);
+        }
+        return defaultValue;
     }
 
     public int hashCode() {

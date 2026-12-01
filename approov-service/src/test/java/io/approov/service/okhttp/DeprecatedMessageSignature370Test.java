@@ -57,9 +57,9 @@ public class DeprecatedMessageSignature370Test {
                 return "ACCOUNT-SIGNATURE";
             }
         });
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
-        ApproovService.initialize(ApplicationProvider.getApplicationContext(), LocalHttpsFixture.CONFIG,
-                "reinit-deprecated-signature");
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), LocalHttpsFixture.CONFIG);
     }
 
     @After

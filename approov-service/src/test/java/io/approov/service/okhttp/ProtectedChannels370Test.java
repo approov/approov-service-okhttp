@@ -62,7 +62,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  *   signs the token header with its empty token (or status) as in 3.5.8. All this
  *   only if the host is an Approov API domain, a key of the SDK pin set; any
  *   other host gets nothing at all. Under CLOSE_FAILURE with the status used in
- *   the token header the network failures proceed instead of aborting.
+ *   the token header the network failures proceed instead of aborting. A BAD_URL
+ *   request that proceeds is sent untouched, with no header and no signature.
  *
  * A secure string fetch decides only its own substitution: under both standard
  * mutators SUCCESS substitutes, every other status is written in place of the
@@ -176,6 +177,23 @@ public class ProtectedChannels370Test {
                 sdk.count("fetchSecureStringAndWait"));
     }
 
+    // a request that proceeds on BAD_URL: sent as the app wrote it, with no Approov header, no secure string
+    // and no signature, whatever the installed mutator
+    private void assertFailureUntouched(String what, String status) throws Exception {
+        what = what + (ApproovService.getUseApproovStatusIfNoToken() ? " (status in the token header)" : "");
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        int fetches = sdk.count("fetchSecureStringAndWait");
+        nextTokenFetch(status);
+        RecordedRequest recorded = sendAndTake(request());
+        assertNotNull(what + " " + status + ": not delivered", recorded);
+        LocalHttpsFixture.assertNoApproovHeaders(recorded);
+        assertEquals(what + " " + status + ": secret in the header", PLACEHOLDER, recorded.getHeader("Api-Key"));
+        assertEquals(what + " " + status + ": secret in the query", PLACEHOLDER,
+                recorded.getRequestUrl().queryParameter("key"));
+        assertEquals(what + " " + status + ": a secure string was fetched", fetches,
+                sdk.count("fetchSecureStringAndWait"));
+    }
+
     private void assertTokenFailureAborts(String what, String status, Class<?> expected) throws Exception {
         int before = fixture.protectedServer.getRequestCount();
         nextTokenFetch(status);
@@ -266,8 +284,12 @@ public class ProtectedChannels370Test {
                 assertFailureProceeds(what, "NO_APPROOV_SERVICE");
                 for (String status : NETWORK_FAILURES)
                     assertFailureProceeds(what, status);
-                for (String status : OTHER_FAILURES)
-                    assertFailureProceeds(what, status);
+                for (String status : OTHER_FAILURES) {
+                    if (status.equals("BAD_URL"))
+                        assertFailureUntouched(what, status);
+                    else
+                        assertFailureProceeds(what, status);
+                }
             }
         }
     }
@@ -296,6 +318,7 @@ public class ProtectedChannels370Test {
         assertFailureProceeds("custom", "NO_APPROOV_SERVICE");
         assertFailureProceeds("custom", "NO_NETWORK");
         assertFailureProceeds("custom", "REJECTED");
+        assertFailureUntouched("custom", "BAD_URL");
     }
 
     @Test
@@ -328,12 +351,13 @@ public class ProtectedChannels370Test {
     private void pinSet(String pinEntries) {
         ApproovServiceMutator mutator = ApproovService.getServiceMutator();
         String name = "pins-" + java.util.UUID.randomUUID();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"" + name + "\", \"cases\": {\"" + name + "\": {"
                 + "\"protectedDomains\": [\"localhost\"],"
                 + "\"pins\": {\"public-key-sha256\": {" + pinEntries + "}},"
                 + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
-        ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG, "reinit-" + name);
+        ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG);
         // initialize resets the configuration, so the test's configuration and mutator are set again
         configure();
         ApproovService.setServiceMutator(mutator);

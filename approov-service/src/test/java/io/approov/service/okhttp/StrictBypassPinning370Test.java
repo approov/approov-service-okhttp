@@ -121,7 +121,7 @@ public class StrictBypassPinning370Test {
         OkHttpClient client = ApproovService.getOkHttpClient();
         sendAndExpectDelivered(client);
 
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-protect");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         assertTrue(ApproovService.isApproovProtectionEnabled());
         try (Response response = client.newCall(new Request.Builder()
                 .url(fixture.server.url("/v1")).build()).execute()) {

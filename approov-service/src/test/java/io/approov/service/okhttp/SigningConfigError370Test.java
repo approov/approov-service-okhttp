@@ -58,7 +58,7 @@ public class SigningConfigError370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
-        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG, "reinit-signing-config-error");
+        ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         probe = new RequestPathProbe(fixture);
     }
