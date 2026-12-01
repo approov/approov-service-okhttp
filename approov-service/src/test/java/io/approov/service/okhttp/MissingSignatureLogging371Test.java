@@ -183,6 +183,29 @@ public class MissingSignatureLogging371Test {
     }
 
     @Test
+    public void aMissingSignatureHiddenByTheLevelIsStillWarnedOnceTheLevelShowsIt() throws Exception {
+        installMissing = true;
+        ApproovLog.setLevel(ApproovLogLevel.OFF);
+        sign();
+        assertEquals(levels(), levels("install signature"));
+        ApproovLog.setLevel(ApproovLogLevel.DEBUG);
+        sign();
+        assertEquals(levels(Log.WARN), levels("install signature"));
+    }
+
+    @Test
+    public void anUnsignedRequestHiddenByTheLevelIsStillAnErrorOnceTheLevelShowsIt() throws Exception {
+        installMissing = true;
+        accountMissing = true;
+        ApproovLog.setLevel(ApproovLogLevel.OFF);
+        sign();
+        assertEquals(levels(), levels("no signature produced"));
+        ApproovLog.setLevel(ApproovLogLevel.DEBUG);
+        sign();
+        assertEquals(levels(Log.ERROR), levels("no signature produced"));
+    }
+
+    @Test
     public void theResetRestoresTheFirstTimeLogs() throws Exception {
         installMissing = true;
         sign();
