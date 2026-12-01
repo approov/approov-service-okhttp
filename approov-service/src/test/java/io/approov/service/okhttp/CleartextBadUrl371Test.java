@@ -19,6 +19,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
 import com.criticalblue.approovsdk.Approov;
@@ -33,6 +34,7 @@ import org.robolectric.annotation.Config;
 
 import java.net.InetAddress;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -155,6 +157,47 @@ public class CleartextBadUrl371Test {
         assertSentAsWritten("CLOSE_FAILURE", "NO_APPROOV_SERVICE");
         TestSigning.installAlwaysProceed();
         assertSentAsWritten("signing", "REJECTED");
+    }
+
+    // a mutator that makes the ALWAYS_PROCEED token decisions, does not support a refresh, and adds a header in
+    // its processed request hook, counting the calls to it
+    static final class ProceedingMutator implements ApproovServiceMutator {
+        final AtomicInteger processed = new AtomicInteger();
+
+        @Override
+        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url)
+                throws ApproovException {
+            return ApproovServiceMutator.ALWAYS_PROCEED.handleInterceptorFetchTokenResult(approovResults, url);
+        }
+
+        @Override
+        public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
+            processed.incrementAndGet();
+            return request.newBuilder().header("Processed", "yes").build();
+        }
+    }
+
+    @Test
+    public void aRedirectFromCleartextToAnApproovHttpsOriginIsProtected() throws Exception {
+        ProceedingMutator mutator = new ProceedingMutator();
+        ApproovService.setServiceMutator(mutator);
+        cleartext.enqueue(new MockResponse().setResponseCode(302)
+                .setHeader("Location", fixture.protectedServer.url("/next").toString()));
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        Request request = new Request.Builder().url(cleartext.url("/start")).build();
+        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+            assertEquals(200, response.code());
+        }
+        RecordedRequest first = cleartext.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest redirect = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull("the cleartext request was not delivered", first);
+        assertNotNull("the redirect was not delivered", redirect);
+        LocalHttpsFixture.assertNoApproovHeaders(first);
+        assertNull("the cleartext request was not processed", first.getHeader("Processed"));
+        assertNotNull("the https redirect carries the token", redirect.getHeader("Approov-Token"));
+        assertEquals("the https redirect is the first protection, so the hook runs for it", "yes",
+                redirect.getHeader("Processed"));
+        assertEquals("the processed request hook runs once", 1, mutator.processed.get());
     }
 
     @Test

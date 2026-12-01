@@ -11,8 +11,8 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ### Changed
 - A missing install or account signature is logged as a warning once per process, and a request sent unsigned as an error once per process. Later occurrences are logged at debug level. A line that the logging level hides does not use up the one time.
-- With `combined(decisions)`, a redirect or a stale protection refresh calls `handleInterceptorProcessedRequest` of your `decisions` mutator again only if its `supportsProtectionRefresh()` returns `true`. The signer still signs the request again.
-- The package no longer changes a request that is not `https` or whose token fetch returns `BAD_URL`, when the mutator lets it go ahead. It has no token or trace header, no secure strings and no signature.
+- With `combined(decisions)`, a redirect or a stale protection refresh calls `handleInterceptorProcessedRequest` of your `decisions` mutator again only if its `supportsProtectionRefresh()` returns `true`. The signer still signs the request again. A stale refresh keeps the headers that your `decisions` added. A redirect is protected for what it sends, without them.
+- The package no longer changes a request that is not `https` or whose token fetch returns `BAD_URL`, when the mutator lets it go ahead. It has no token or trace header, no secure strings and no signature. If the server redirects it to `https`, the package protects the redirect as a new request and calls `handleInterceptorProcessedRequest` of your mutator for it.
 
 ### Fixed
 - `Parameters.forEach` and `Parameters.getOrDefault` work again on Android 6 (API 23). In 3.7.0 they threw `NoSuchMethodError` there.

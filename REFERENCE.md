@@ -574,6 +574,8 @@ Adds the `key` of a query parameter whose value is replaced by a [secure string]
 * A cleartext (`http`) request, or one whose token fetch returned `BAD_URL`, keeps every placeholder under every mutator.
 * `initialize` removes every substitution query parameter, so call this after it.
 
+A cleartext (`http`) request, or one whose token fetch returned `BAD_URL`, goes out as the app wrote it. If the server redirects it to `https`, the package protects the redirect as a new request, and calls the `handleInterceptorProcessedRequest` of the mutator for it.
+
 A redirect target URL is used exactly as the server sent it. Its query values are never looked up, even under a substitution query parameter. If the server echoes a secure string into it, the secure string is not changed back to the placeholder.
 
 If your client has an OkHttp `Cache`, a response to a request whose query carries a substituted secure string is stored with the secret in its URL, unless the request says `Cache-Control: no-store`.

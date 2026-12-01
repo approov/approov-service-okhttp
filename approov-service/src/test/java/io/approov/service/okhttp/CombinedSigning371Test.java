@@ -362,6 +362,8 @@ public class CombinedSigning371Test {
         List<RecordedRequest> recorded = sendRedirected(decisions);
         assertEquals("the processed request hook of the decisions runs once", 1, decisions.processed.get());
         assertEquals("app", recorded.get(0).getHeader("Decisions"));
+        assertNull("the redirect is protected for what it sends, without the header of the decisions",
+                recorded.get(1).getHeader("Decisions"));
         assertSignedWithBoth("the first request", recorded.get(0));
         assertSignedWithBoth("the redirect", recorded.get(1));
     }
@@ -384,7 +386,36 @@ public class CombinedSigning371Test {
         assertEquals("the processed request hook of the decisions runs once", 1, decisions.processed.get());
         assertEquals("the request is signed on the first pass and again on the refresh", 2,
                 sdk.count("getInstallMessageSignature"));
+        assertEquals("the refresh keeps the header the decisions added, once",
+                Collections.singletonList("app"), recorded.getHeaders().values("Decisions"));
         assertSignedWithBoth("the refreshed request", recorded);
+    }
+
+    @Test
+    public void aStaleRequestThatIsRedirectedDropsTheHeaderTheRefreshKept() throws Exception {
+        CountingDecisions decisions = new CountingDecisions(false);
+        start();
+        ApproovService.setServiceMutator(ApproovDefaultMessageSigning.combined(decisions));
+        AtomicInteger attempts = new AtomicInteger();
+        Interceptor hold = chain -> {
+            if (attempts.getAndIncrement() == 0)
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
+            return chain.proceed(chain.request());
+        };
+        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(hold));
+        fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
+            assertEquals(200, response.code());
+        }
+        RecordedRequest held = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest redirect = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(held);
+        assertNotNull(redirect);
+        assertEquals("the refreshed request keeps the header", "app", held.getHeader("Decisions"));
+        assertNull("the redirect is protected for what it sends", redirect.getHeader("Decisions"));
+        assertEquals("the processed request hook of the decisions runs once", 1, decisions.processed.get());
+        assertSignedWithBoth("the redirect", redirect);
     }
 
     @Test

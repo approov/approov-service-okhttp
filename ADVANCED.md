@@ -186,6 +186,8 @@ ApproovService.setServiceMutator(
         ApproovDefaultMessageSigning.combined(ApproovServiceMutator.ALWAYS_PROCEED));
 ```
 
+If `decisions` is a mutator of your own whose `supportsProtectionRefresh()` returns `false`, the signer calls its `handleInterceptorProcessedRequest` only once for each request. A request held past the refresh period keeps the headers that hook added, and is signed again. A redirect or an authenticator retry is protected for what it sends, without those headers. Return `true` from `supportsProtectionRefresh()` if the hook can run again for those attempts.
+
 ## Header names
 
 You can change the name of the token header and the trace header, and the prefix in front of the token. By default, the token goes in `Approov-Token` with no prefix, and the trace ID in `Approov-TraceID`.

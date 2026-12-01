@@ -44,6 +44,7 @@ import io.approov.util.okhttp.http.sfv.ListElement;
 import io.approov.util.okhttp.sig.ComponentProvider;
 import io.approov.util.okhttp.sig.SignatureBaseBuilder;
 import io.approov.util.okhttp.sig.SignatureParameters;
+import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -322,11 +323,27 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         // hook of decisions that do not support a refresh is not called again, but the request is still signed
         // again so that it never carries an expired signature
         Request processed = request;
-        if ((changes == null) || !changes.isProtectionRefresh() || decisions().supportsProtectionRefresh())
+        boolean refresh = (changes != null) && changes.isProtectionRefresh();
+        if (!refresh || decisions().supportsProtectionRefresh()) {
             processed = decisions().handleInterceptorProcessedRequest(request, changes);
-        if (processed == null) {
-            // the interceptor reports a null result as a failure of this hook
-            return null;
+            if (processed == null) {
+                // the interceptor reports a null result as a failure of this hook
+                return null;
+            }
+            // the headers the decisions added are recorded on the first pass, so that a stale refresh that does
+            // not call their hook again can restore them rather than send the request without them
+            if ((changes != null) && !refresh)
+                changes.setDecisionsHeaders(addedHeaders(request, processed));
+        } else if ((changes != null) && (changes.getDecisionsHeaders() != null)) {
+            // a stale refresh stripped the headers the decisions added, so they are restored as they were
+            Headers restored = changes.getDecisionsHeaders();
+            Request.Builder builder = processed.newBuilder();
+            for (String name : restored.names()) {
+                builder.removeHeader(name);
+                for (String value : restored.values(name))
+                    builder.addHeader(name, value);
+            }
+            processed = builder.build();
         }
         try {
             return sign(processed, changes);
@@ -334,6 +351,19 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             // the signing decisions keep their own type rather than being reported as a failing mutator hook
             throw ApproovService.standardDecision(e);
         }
+    }
+
+    // the headers present on after but not on before, with all their values, or null if there are none
+    private static Headers addedHeaders(Request before, Request after) {
+        List<String> names = ApproovRequestFreshness.addedHeaderNames(before, after);
+        if (names.isEmpty())
+            return null;
+        Headers.Builder added = new Headers.Builder();
+        for (String name : names) {
+            for (String value : after.headers(name))
+                added.addUnsafeNonAscii(name, value);
+        }
+        return added.build();
     }
 
     /**
