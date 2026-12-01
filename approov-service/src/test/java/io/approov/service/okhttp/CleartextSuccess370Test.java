@@ -19,7 +19,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import com.criticalblue.approovsdk.Approov;
 
@@ -42,11 +42,11 @@ import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A request sent over plain http keeps its placeholders even when its token fetch
- * returns SUCCESS, under every mutator: CLOSE_FAILURE, ALWAYS_PROCEED, DEFAULT and
- * a custom mutator that accepts every substitution. No secure string is fetched
- * and the substitution hooks are not consulted, while the token header shows that
- * the SUCCESS path was taken. The mini SDK answers BAD_URL for every http URL, so
+ * A request sent over plain http goes out as the app wrote it, with its
+ * placeholders and no Approov header, even when its token fetch returns SUCCESS,
+ * under every mutator: CLOSE_FAILURE, ALWAYS_PROCEED, DEFAULT and a custom mutator
+ * that accepts every substitution. No secure string is fetched and the
+ * substitution hooks are not consulted. The mini SDK answers BAD_URL for every http URL, so
  * the SDK hook fetches the token for the https form of the URL, standing in for
  * an SDK that answers SUCCESS for a cleartext URL.
  */
@@ -128,20 +128,20 @@ public class CleartextSuccess370Test {
             cleartext.enqueue(new MockResponse().setBody("ok"));
             HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
             int secureStringFetches = sdk.count("fetchSecureStringAndWait");
+            int tokenFetches = sdk.count("fetchApproovTokenAndWait");
             try (Response response = ApproovService.getOkHttpClient().newCall(
                     new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
                 assertEquals(what, 200, response.code());
             }
             RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
-            assertNotNull(what + ": the SUCCESS path adds the token", recorded.getHeader("Approov-Token"));
-            assertEquals(what + ": a token, not an empty one: " + recorded.getHeader("Approov-Token"), 3,
-                    recorded.getHeader("Approov-Token").split("\\.").length);
+            LocalHttpsFixture.assertNoApproovHeaders(recorded);
             assertEquals(what + ": secret sent in cleartext", PLACEHOLDER, recorded.getHeader("Api-Key"));
             assertEquals(what + ": secret sent in cleartext", PLACEHOLDER,
                     recorded.getRequestUrl().queryParameter("key"));
             assertFalse(what + ": secret on the wire", recorded.getRequestLine().contains(SECRET));
             assertEquals(what + ": secure string fetched", secureStringFetches,
                     sdk.count("fetchSecureStringAndWait"));
+            assertTrue(what + ": the token was not fetched", sdk.count("fetchApproovTokenAndWait") > tokenFetches);
         }
         assertEquals("substitution hooks consulted", 0, substitutionHooks.get());
     }
