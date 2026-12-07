@@ -4,6 +4,11 @@ All notable changes to this package will be documented in this file.
 
 The format is based on Keep a Changelog and this project adheres to Semantic Versioning.
 
+## [3.7.2] - 2026-12-07
+
+### Fixed
+- A redirect, an `Authenticator` retry or another rebuilt attempt calls `handleInterceptorProcessedRequest` of your mutator again, whatever `supportsProtectionRefresh()` returns, so the request keeps the headers it renames or adds. With `combined(decisions)`, it calls the hook of your `decisions` again and then signs. `supportsProtectionRefresh()` now controls only the stale protection refresh.
+
 ## [3.7.1] - 2026-12-01
 
 ### Added
