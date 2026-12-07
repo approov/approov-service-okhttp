@@ -1974,8 +1974,8 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * A custom mutator that does not opt in to protection refresh (via
-     * supportsProtectionRefresh) must never have its processed request callback
-     * reinvoked, even for a held request.
+     * supportsProtectionRefresh) must not have its processed request callback
+     * reinvoked for a held request. A redirect or a retry reinvokes it.
      */
     @Test
     public void testProtectionNotRefreshedForNonOptedInMutator() throws Exception {
