@@ -230,12 +230,15 @@ public class MutatorRuntimeException370Test {
                 // a request held beyond the stale protection refresh period is refreshed at the network
                 // layer, which asks the mutator whether its callback may be invoked again; a redirect or a
                 // retry invokes the callback again without asking
-                ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
+                RequestPathProbe.networkInterceptor = chain -> {
                     ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
                     return chain.proceed(chain.request());
-                }));
+                };
+                ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
+                        .addNetworkInterceptor(RequestPathProbe.networkInterceptor));
                 return new Request.Builder().url(fixture.server.url("/p")).build();
             default:
+                RequestPathProbe.networkInterceptor = null;
                 return new Request.Builder().url(fixture.server.url("/p")).build();
         }
     }

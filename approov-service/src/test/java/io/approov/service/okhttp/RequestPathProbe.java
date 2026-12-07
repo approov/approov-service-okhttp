@@ -62,7 +62,11 @@ final class RequestPathProbe {
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> uncaught.add(e));
     }
 
+    // a network interceptor that the enqueued client keeps, since enqueue replaces the client builder
+    static okhttp3.Interceptor networkInterceptor;
+
     void close() {
+        networkInterceptor = null;
         Thread.setDefaultUncaughtExceptionHandler(previousHandler);
     }
 
@@ -106,7 +110,10 @@ final class RequestPathProbe {
                     threads.add(thread);
                     return thread;
                 });
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().dispatcher(new Dispatcher(executor)));
+        OkHttpClient.Builder builder = fixture.trustingBuilder().dispatcher(new Dispatcher(executor));
+        if (networkInterceptor != null)
+            builder.addNetworkInterceptor(networkInterceptor);
+        ApproovService.setOkHttpClientBuilder(builder);
 
         Outcome outcome = new Outcome();
         CountDownLatch done = new CountDownLatch(1);
