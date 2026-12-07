@@ -501,6 +501,8 @@ If a request was held for longer than this period, its protection (the Approov t
 
 Because the callback runs again, a refresh only happens if the mutator's `supportsProtectionRefresh()` returns `true`. `ApproovServiceMutator.DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED` support it. A custom `ApproovServiceMutator` must opt in by overriding `supportsProtectionRefresh()`, once its callback is safe to run more than once per request.
 
+`supportsProtectionRefresh()` controls only this refresh. A redirect, an authenticator retry or another attempt that OkHttp or your app rebuilt always calls `handleInterceptorProcessedRequest` again. The attempt then keeps the headers that the callback renames or adds. The package does not undo a change that the callback makes to an existing header value. Keep the callback safe to run more than once per request.
+
 Set the period comfortably below the message signature expiry, which is 15 seconds by default. Set it high enough that ordinary requests are not processed twice. The default is 3000 ms, and `initialize` puts it back. A value of zero or less turns the refresh off.
 
 **Java:**
@@ -945,7 +947,7 @@ If a direct method hook (`handleFetchTokenResult`, `handleFetchSecureStringResul
 | `boolean handleInterceptorHeaderSubstitutionResult(TokenFetchResult, String header) throws ApproovException` | Consulted only on a `SUCCESS` or `UNPROTECTED_URL` request over `https`. `true` for `SUCCESS`. `false` for every other status; the status name then replaces the placeholder, after any required prefix, and the request goes ahead. Never throws. An override may throw an `ApproovException` to abort. An override that returns `true` for a result with no secure string is treated as `false`. One that returns `false` on `SUCCESS` leaves the placeholder |
 | `boolean handleInterceptorQueryParamSubstitutionResult(TokenFetchResult, String queryKey) throws ApproovException` | as for headers |
 | `Request handleInterceptorProcessedRequest(Request, ApproovRequestMutations) throws ApproovException` | returns the request unchanged; `ApproovDefaultMessageSigning` signs here |
-| `boolean supportsProtectionRefresh()` | `false`; `true` for `DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED` |
+| `boolean supportsProtectionRefresh()` | `false`; `true` for `DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED`. It controls only the stale protection refresh |
 | `boolean handlePinningShouldProcessRequest(Request)` | `true` |
 | `void handlePrecheckResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` and `UNKNOWN_KEY` |
 | `void handleFetchTokenResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` |
@@ -1026,7 +1028,7 @@ ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFa
         ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
 ```
 
-Every request that carries the Approov token header is signed after all the other changes the package makes, so the signature covers what is sent. That includes a request to one of your Approov API domains that goes ahead after a failed token fetch, whose token header holds an empty token or the status. A request is signed again whenever its protection is reapplied: on a redirect within a protected domain, an authenticator retry or a stale protection refresh.
+Every request that carries the Approov token header is signed after all the other changes the package makes, so the signature covers what is sent. That includes a request to one of your Approov API domains that goes ahead after a failed token fetch, whose token header holds an empty token or the status. A request is signed again whenever its protection is reapplied: on a redirect within a protected domain, an authenticator retry or a stale protection refresh. With `combined(decisions)`, a redirect or a retry also calls the `handleInterceptorProcessedRequest` of `decisions` again first.
 
 Signing is off unless you install it. The signer makes the interface default decisions, the same as `CLOSE_FAILURE`. Installing another mutator, passing `null` to `setServiceMutator` or calling `initialize` removes it. To sign under other decisions, use `combined(decisions)`, or call the signer from your own mutator (see [sign with other decisions](ADVANCED.md#sign-with-other-decisions)).
 

@@ -42,8 +42,8 @@ public class ApproovRequestMutations {
     // the query parameters substituted with secure strings, or null if none
     private List<String> substitutionQueryParamKeys;
 
-    // true if the layer is protecting the request again, for a redirect or a stale protection
-    // refresh, rather than for the first time
+    // true if the layer is protecting the request again for a stale protection refresh, false for the
+    // first protection or a rebuilt attempt, such as a redirect or a retry
     private boolean protectionRefresh;
 
     // the headers that the decisions of a combined signer added on the first pass, which a stale protection
@@ -73,18 +73,19 @@ public class ApproovRequestMutations {
     }
 
     /**
-     * Gets whether the layer is protecting the request again rather than for the first time.
+     * Gets whether the layer is protecting the request again for a stale protection refresh. A rebuilt
+     * attempt, such as a redirect or a retry, is protected as for the first time.
      *
-     * @return true for a redirect or a stale protection refresh, false for the first protection
+     * @return true for a stale protection refresh, false for the first protection or a rebuilt attempt
      */
     boolean isProtectionRefresh() {
         return protectionRefresh;
     }
 
     /**
-     * Sets whether the layer is protecting the request again rather than for the first time.
+     * Sets whether the layer is protecting the request again for a stale protection refresh.
      *
-     * @param protectionRefresh is true for a redirect or a stale protection refresh
+     * @param protectionRefresh is true for a stale protection refresh
      */
     void setProtectionRefresh(boolean protectionRefresh) {
         this.protectionRefresh = protectionRefresh;

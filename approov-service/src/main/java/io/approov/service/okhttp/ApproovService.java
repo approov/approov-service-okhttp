@@ -1768,8 +1768,8 @@ class ApproovTokenInterceptor implements Interceptor {
      * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
      * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
      * target the server sent
-     * @param refresh is true if the request is protected again, for a redirect or a stale protection refresh,
-     * rather than for the first time
+     * @param refresh is true if the request is protected again for a stale protection refresh, false for the
+     * first protection or a rebuilt attempt, such as a redirect or a retry
      * @return the protected request
      * @throws IOException if the request is to be aborted
      */
@@ -1787,8 +1787,8 @@ class ApproovTokenInterceptor implements Interceptor {
      * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
      * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
      * target the server sent
-     * @param refresh is true if the request is protected again, for a redirect or a stale protection refresh,
-     * rather than for the first time
+     * @param refresh is true if the request is protected again for a stale protection refresh, false for the
+     * first protection or a rebuilt attempt, such as a redirect or a retry
      * @param decisionsHeaders is the headers the decisions of a combined signer added on the first pass, for
      * a stale refresh, or null
      * @return the protected request
@@ -2450,15 +2450,11 @@ class ApproovFreshnessInterceptor implements Interceptor {
                     && applied.host().equals(now.host()) && (applied.port() == now.port());
             ApproovLog.d(TAG, "Request rebuilt for " + (sameOrigin ? "the same origin" : "a new origin")
                     + ": reapplying Approov protection");
-            // the mutator the request was first processed with decides the rebuilt attempt; a mutator that does
-            // not support refresh has its headers stripped but its processed request callback is not invoked
-            // again
+            // the mutator the request was first processed with decides the rebuilt attempt, and its processed
+            // request callback is invoked again whatever supportsProtectionRefresh returns, as the strip removed
+            // the headers the callback added or renamed
             mutator = ApproovService.mutatorFor(request);
-            ApproovServiceMutator rebuiltMutator = mutator;
-            // a request first sent untouched never had its processed request callback invoked, so the rebuilt
-            // attempt is its first protection and the callback is invoked whatever the mutator supports
-            invokeProcessed = freshness.isUntouched() || ApproovService.callMutator("supportsProtectionRefresh",
-                    rebuiltMutator::supportsProtectionRefresh);
+            invokeProcessed = true;
         } else {
             // measure how long the request has been held since the protection was applied, using a clock that
             // advances during device sleep, and proceed unchanged if within the refresh period or if the
@@ -2488,10 +2484,10 @@ class ApproovFreshnessInterceptor implements Interceptor {
         // substituted; the original request keeps its own marker so that a retry of it by OkHttp is refreshed
         // again rather than sent with stale headers
         // a stale refresh gives the signer the headers its decisions added on the first pass, which the strip
-        // removed, while a rebuilt attempt is protected for what it now sends without them
+        // removed, while a rebuilt attempt is protected as a first pass, so its decisions are called again
         Request stripped = ApproovTokenInterceptor.stripProtection(request, freshness, !urlChanged);
         Request refreshed = ApproovTokenInterceptor.applyProtection(stripped, mutator, invokeProcessed,
-                !urlChanged, !freshness.isUntouched(), rebuilt ? null : freshness.getDecisionsHeaders());
+                !urlChanged, !rebuilt, rebuilt ? null : freshness.getDecisionsHeaders());
         // the refreshed request is already at the network layer, so its header baseline is what it carries now
         ApproovRequestFreshness refreshedMarker = refreshed.tag(ApproovRequestFreshness.class);
         if (refreshedMarker != null)
