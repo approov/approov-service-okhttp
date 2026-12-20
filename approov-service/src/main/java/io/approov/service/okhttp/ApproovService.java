@@ -18,7 +18,6 @@
 package io.approov.service.okhttp;
 
 import android.content.Context;
-import android.os.SystemClock;
 import androidx.annotation.VisibleForTesting;
 
 import com.criticalblue.approovsdk.Approov;
@@ -35,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -42,6 +42,7 @@ import java.util.regex.PatternSyntaxException;
 
 import javax.net.ssl.SSLPeerUnverifiedException;
 
+import okhttp3.Call;
 import okhttp3.CertificatePinner;
 import okhttp3.Connection;
 import okhttp3.Handshake;
@@ -112,8 +113,7 @@ public class ApproovService {
     // any header to be used for binding in Approov tokens or null if not set
     private static String bindingHeader = null;
 
-    // period in milliseconds after which a held request has its Approov protection refreshed, or <=0 if
-    // the refresh is disabled
+    // the value last set with the deprecated setStaleProtectionRefreshPeriod, which has no effect
     private static long staleProtectionRefreshMS = DEFAULT_STALE_PROTECTION_REFRESH_MS;
 
     // the mutator used to control the ApproovService behaviour at key points in the flow
@@ -945,24 +945,23 @@ public class ApproovService {
     }
 
     /**
-     * Sets the period after which a request that was held between having its Approov protection applied
-     * and being transmitted, such as during a device doze or by the app's own request queueing, has that
-     * protection (the Approov token and any message signature) refreshed immediately before transmission.
-     * A refresh reapplies the processed request callback of the service mutator, so it is only performed
-     * if its supportsProtectionRefresh indicates that this is safe. The period should be comfortably less
-     * than the message signature expiry (15 seconds by default). The default is 3000ms.
+     * Sets the stale protection refresh period. This has no effect: the Approov interceptor processes every
+     * network attempt immediately before it is sent, so a held request never carries an old token or
+     * signature. The value is kept only so that existing calls still compile.
      *
-     * @param periodMS is the refresh period in milliseconds, or <=0 to disable the refresh
+     * @param periodMS is the refresh period in milliseconds, which is not used
+     * @deprecated the period has no effect and this method will be removed in a later major release
      */
+    @Deprecated
     public static synchronized void setStaleProtectionRefreshPeriod(long periodMS) {
         ApproovLog.d(TAG, "setStaleProtectionRefreshPeriod " + periodMS);
         staleProtectionRefreshMS = periodMS;
     }
 
     /**
-     * Gets the period after which a held request has its Approov protection refreshed before transmission.
+     * Gets the stale protection refresh period last set, which has no effect.
      *
-     * @return the refresh period in milliseconds, or <=0 if disabled
+     * @return the refresh period in milliseconds
      */
     static synchronized long getStaleProtectionRefreshPeriod() {
         return staleProtectionRefreshMS;
@@ -993,20 +992,6 @@ public class ApproovService {
      */
     public static synchronized ApproovServiceMutator getServiceMutator() {
         return serviceMutator;
-    }
-
-    /**
-     * Gets the service mutator that governs a request: the one in force when the token interceptor first
-     * processed it, which it carries as a tag, so that a mutator change while the request is in flight never
-     * applies to its later attempts (redirects, retries and refreshes), or the current one for a request the
-     * token interceptor never saw.
-     *
-     * @param request is the request or attempt
-     * @return the service mutator for the request, never null
-     */
-    static ApproovServiceMutator mutatorFor(Request request) {
-        ApproovServiceMutator mutator = request.tag(ApproovServiceMutator.class);
-        return (mutator != null) ? mutator : getServiceMutator();
     }
 
     /**
@@ -1584,6 +1569,20 @@ public class ApproovService {
     }
 
     /**
+     * Checks the connection of a network attempt against the current pins, using the pinning interceptor shared
+     * by every client.
+     *
+     * @param chain is the network chain of the attempt
+     * @param request is the attempt as it is to be sent
+     * @param mutator is the service mutator to consult
+     * @throws IOException if the pin check fails
+     */
+    static void checkPins(Interceptor.Chain chain, Request request, ApproovServiceMutator mutator)
+            throws IOException {
+        getPinningInterceptor().check(chain, request, mutator);
+    }
+
+    /**
      * Gets the pinning interceptor shared by every client, creating it on first use.
      *
      * @return the shared pinning interceptor
@@ -1650,27 +1649,16 @@ public class ApproovService {
                 okHttpBuilder = new OkHttpClient.Builder();
             }
 
-            // remove any existing ApproovTokenInterceptor from the builder
-            List<Interceptor> interceptors = okHttpBuilder.interceptors();
+            // remove any existing ApproovInterceptor from a builder that the app reuses
+            List<Interceptor> interceptors = okHttpBuilder.networkInterceptors();
             Iterator<Interceptor> iter = interceptors.iterator();
             while (iter.hasNext()) {
-                Interceptor interceptor = iter.next();
-                if (interceptor instanceof ApproovTokenInterceptor)
+                if (iter.next() instanceof ApproovInterceptor)
                     iter.remove();
             }
 
-            // remove any existing ApproovFreshnessInterceptor or ApproovPinningInterceptor from the builder
-            interceptors = okHttpBuilder.networkInterceptors();
-            iter = interceptors.iterator();
-            while (iter.hasNext()) {
-                Interceptor interceptor = iter.next();
-                if ((interceptor instanceof ApproovFreshnessInterceptor) ||
-                        (interceptor instanceof ApproovPinningInterceptor))
-                    iter.remove();
-            }
-
-            // the Approov interceptors are always added, even before initialization and in bypass mode, as
-            // each decides per request whether Approov protection is enabled, so that a client obtained early
+            // the Approov interceptor is always added, even before initialization and in bypass mode, as it
+            // decides per request whether Approov protection is enabled, so that a client obtained early
             // is never cached unprotected
             if (!isApproovServiceEnabled())
                 ApproovLog.w(TAG, "Building Approov OkHttpClient for " + builderName
@@ -1678,12 +1666,9 @@ public class ApproovService {
             else
                 ApproovLog.d(TAG, "Building new Approov OkHttpClient for " + builderName);
 
-            // the token interceptor runs after the app's own interceptors, and the freshness and pinning
-            // network interceptors run after the app's own network interceptors, immediately before
-            // transmission
-            okHttpBuilder.addInterceptor(new ApproovTokenInterceptor());
-            okHttpBuilder.addNetworkInterceptor(new ApproovFreshnessInterceptor());
-            okHttpBuilder.addNetworkInterceptor(getPinningInterceptor());
+            // the Approov interceptor is the last network interceptor, so it runs after the app's own network
+            // interceptors, on each attempt immediately before the request is sent
+            okHttpBuilder.addNetworkInterceptor(new ApproovInterceptor());
             okHttpClient = okHttpBuilder.build();
 
             // cache the client for future usages
@@ -1705,97 +1690,121 @@ public class ApproovService {
     }
 }
 
-// interceptor to add Approov tokens or substitute headers and query parameters
-class ApproovTokenInterceptor implements Interceptor {
+// network interceptor that adds Approov tokens, substitutes headers and query parameters, signs and pins; it is
+// the last network interceptor, so it processes each attempt (a retry, a redirect, an Authenticator retry)
+// immediately before it is sent, and each attempt reaches it without any change that it made to an earlier one
+class ApproovInterceptor implements Interceptor {
     // logging tag
-    private final static String TAG = "ApproovTokenInterceptor";
+    private final static String TAG = "ApproovInterceptor";
 
     /**
-     * Constructs a new interceptor that adds Approov tokens and substitutes headers or query
-     * parameters.
+     * The state that the attempts of one call share: the service mutator in force at the first attempt, so that
+     * a mutator change while the call is in flight never applies to its later attempts, and the target of a
+     * redirect that the previous attempt received, whose query is the server's and not the app's.
      */
-    public ApproovTokenInterceptor() {
+    private static final class CallState {
+        final ApproovServiceMutator mutator;
+        HttpUrl redirectTarget;
+
+        CallState(ApproovServiceMutator mutator) {
+            this.mutator = mutator;
+        }
+    }
+
+    // the state of each call in flight, released when the call is no longer referenced
+    private final Map<Call, CallState> callStates = new WeakHashMap<>();
+
+    /**
+     * Constructs a new interceptor that adds Approov tokens, substitutes headers or query parameters, signs and
+     * pins.
+     */
+    public ApproovInterceptor() {
+    }
+
+    /**
+     * Gets the state of a call, creating it at the first attempt with the current service mutator.
+     *
+     * @param call is the call of the attempt, or null if there is none
+     * @return the state of the call
+     */
+    private CallState callState(Call call) {
+        if (call == null)
+            return new CallState(ApproovService.getServiceMutator());
+        synchronized (callStates) {
+            CallState state = callStates.get(call);
+            if (state == null) {
+                state = new CallState(ApproovService.getServiceMutator());
+                callStates.put(call, state);
+            }
+            return state;
+        }
     }
 
     @Override
     public Response intercept(Chain chain) throws IOException {
         // before initialization and in bypass mode the request is sent without any Approov processing
+        Request request = chain.request();
         if (!ApproovService.isApproovProtectionEnabled())
-            return chain.proceed(chain.request());
+            return chain.proceed(request);
 
-        // WebSockets are not supported: OkHttp runs application interceptors on the upgrade request but never
-        // its network interceptors, so ApproovPinningInterceptor never checks the connection; the upgrade is
-        // forwarded untouched (no token fetch, no Approov headers, no secure string substitution and no
-        // signature), so that nothing Approov issues travels over a connection that has not been pinned
-        if ("websocket".equalsIgnoreCase(chain.request().header("Upgrade"))) {
-            ApproovLog.d(TAG, "WebSocket upgrade to " + chain.request().url().host()
-                    + " forwarded without Approov processing (not supported)");
-            return chain.proceed(chain.request());
+        // the query of a redirect target is the server's, so none of its values is looked up as a secure string
+        // key; the URL of the request is compared before any substitution, as each attempt arrives without one
+        Call call = chain.call();
+        CallState state = callState(call);
+        HttpUrl url = request.url();
+        boolean appQuery;
+        synchronized (callStates) {
+            appQuery = !url.equals(state.redirectTarget);
         }
 
-        // the mutator in force now governs every attempt of the request, so it is tagged on the request; a
-        // request this interceptor already processed, such as one an app interceptor sends again from its
-        // response, keeps the mutator it was first processed with
-        Request request = chain.request();
-        ApproovServiceMutator mutator = ApproovService.mutatorFor(request);
-        request = request.newBuilder().tag(ApproovServiceMutator.class, mutator).build();
+        // OkHttp does not pass a WebSocket upgrade through the network interceptors, so a request that carries
+        // the upgrade header is not a WebSocket call; it is forwarded without Approov changes, as before, but
+        // it is pinned
+        Request attempt = request;
+        if ("websocket".equalsIgnoreCase(request.header("Upgrade")))
+            ApproovLog.d(TAG, "Upgrade request to " + url.host() + " forwarded without Approov processing");
+        else
+            attempt = applyProtection(request, state.mutator, appQuery, call);
 
-        // a request that already carries protection is stripped back to the app's placeholders before it is
-        // protected again; its URL is only restored if it is still the URL the protection was applied to
-        ApproovRequestFreshness freshness = request.tag(ApproovRequestFreshness.class);
-        if (freshness != null)
-            request = stripProtection(request, freshness,
-                    request.url().toString().equals(freshness.getAppliedURL()));
+        // the pins are checked after the token fetch of this attempt, so that the pins it brings are used
+        ApproovService.checkPins(chain, attempt, state.mutator);
+        Response response = chain.proceed(attempt);
 
-        return chain.proceed(applyProtection(request, mutator, true, true, false));
+        // a redirect to another URL makes the next attempt of the call a redirect target
+        HttpUrl target = null;
+        String location = response.isRedirect() ? response.header("Location") : null;
+        if (location != null) {
+            target = url.resolve(location);
+            if (url.equals(target))
+                target = null;
+        }
+        synchronized (callStates) {
+            state.redirectTarget = target;
+        }
+        return response;
     }
 
     /**
-     * Applies Approov protection to a request. A token is fetched for the request URL and the protection
-     * its status allows is applied: on a token-protected API (SUCCESS) the token and trace headers,
+     * Applies Approov protection to a network attempt. A token is fetched for the attempt URL and the
+     * protection its status allows is applied: on a token-protected API (SUCCESS) the token and trace headers,
      * the secure strings and any message signatures; on a secrets-only API (UNPROTECTED_URL) the secure
-     * strings only; and on a failure status the service mutator lets proceed the token header with an empty token or the
-     * status and any trace header. A request that is not https, or whose token fetch returned BAD_URL, is returned
-     * unchanged. A
-     * secure string that cannot be fetched has its status written in place of its placeholder. The
-     * returned request carries an ApproovRequestFreshness marker describing the protection applied, so
-     * that the network layer can strip and reapply it. A request that is not processed is returned
-     * unchanged with no marker. The query of a redirect target is the server's, so its values are never
-     * looked up as secure string keys, even under a substitution query parameter.
+     * strings only; and on a failure status the service mutator lets proceed the token header with an empty
+     * token or the status and any trace header. A request that is not https, or whose token fetch returned
+     * BAD_URL, is returned unchanged. A secure string that cannot be fetched has its status written in place of
+     * its placeholder. A request that is not processed is returned unchanged. The query of a redirect target is
+     * the server's, so its values are never looked up as secure string keys, even under a substitution query
+     * parameter.
      *
-     * @param request is the request to protect, carrying no Approov protection
+     * @param request is the attempt to protect, carrying no Approov protection
      * @param mutator is the service mutator to consult
-     * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
      * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
      * target the server sent
-     * @param refresh is true if the request is protected again for a stale protection refresh, false for the
-     * first protection or a rebuilt attempt, such as a redirect or a retry
+     * @param call is the call of the attempt, checked for cancellation after the token fetch, or null
      * @return the protected request
-     * @throws IOException if the request is to be aborted
+     * @throws IOException if the request is to be aborted, or the call was canceled during the token fetch
      */
-    static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean invokeProcessed,
-            boolean appQuery, boolean refresh) throws IOException {
-        return applyProtection(request, mutator, invokeProcessed, appQuery, refresh, null);
-    }
-
-    /**
-     * Applies Approov protection to a request, as above, giving the processed request callback the headers
-     * that the decisions of a combined signer added on the first pass, which a stale refresh restores.
-     *
-     * @param request is the request to protect, carrying no Approov protection
-     * @param mutator is the service mutator to consult
-     * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
-     * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
-     * target the server sent
-     * @param refresh is true if the request is protected again for a stale protection refresh, false for the
-     * first protection or a rebuilt attempt, such as a redirect or a retry
-     * @param decisionsHeaders is the headers the decisions of a combined signer added on the first pass, for
-     * a stale refresh, or null
-     * @return the protected request
-     * @throws IOException if the request is to be aborted
-     */
-    static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean invokeProcessed,
-            boolean appQuery, boolean refresh, okhttp3.Headers decisionsHeaders) throws IOException {
+    static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean appQuery, Call call)
+            throws IOException {
         // first check if we are to proceed with any Approov processing
         Request unprotected = request;
         if (!ApproovService.callMutator("handleInterceptorShouldProcessRequest",
@@ -1818,6 +1827,13 @@ class ApproovTokenInterceptor implements Interceptor {
 
         // force a pinning rebuild if there is any dynamic config update
         ApproovService.updatePinsIfConfigChanged(approovResults);
+
+        // a call canceled during the fetch is not sent, as on HTTP/2 it could otherwise still send its headers,
+        // with the token, before the stream is reset
+        if ((call != null) && call.isCanceled()) {
+            ApproovLog.d(TAG, "Call canceled during the token fetch for " + url.host() + ": not sent");
+            throw new IOException("Canceled");
+        }
 
         // the token fetch status decides the channel: SUCCESS is a token-protected API, UNPROTECTED_URL a
         // secrets-only API (added with -noApproovToken), UNKNOWN_URL a host not added to Approov and every
@@ -1855,10 +1871,7 @@ class ApproovTokenInterceptor implements Interceptor {
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
                     + ApproovService.describeStatus(approovResults) + ", proceeding untouched");
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
-            // the marker carries nothing to strip, but lets the network layer protect a redirect of the request,
-            // such as from http to https, which OkHttp does not pass through the application interceptors
-            return request.newBuilder().tag(ApproovRequestFreshness.class,
-                    ApproovRequestFreshness.untouched(request)).build();
+            return request;
         }
         if (failure && !proceedWithHeaders) {
             // the mutator decided to send the request untouched on a failure status, so it also carries
@@ -1900,8 +1913,7 @@ class ApproovTokenInterceptor implements Interceptor {
         }
 
         // we now deal with any header substitutions, which may require further fetches but these should be
-        // using cached results; the original values are kept so that the substitution can be undone if the
-        // protection is reapplied. A secure string is only substituted on a token-protected or secrets-only
+        // using cached results. A secure string is only substituted on a token-protected or secrets-only
         // API over TLS, so that a redirect to another URL carrying the placeholder never receives the secret.
         // A failed fetch the request continues on puts its status in place of the placeholder, as evidence
         // for the backend, and every placeholder not given a secure string is logged by name, never by value
@@ -1910,7 +1922,6 @@ class ApproovTokenInterceptor implements Interceptor {
         Map<String, String> substitutionHeaders = ApproovService.getSubstitutionHeaders();
         Map<String, String> setSubstitutionHeaders = new LinkedHashMap<>(substitutionHeaders.size());
         List<String> secureStringHeaders = new ArrayList<>(substitutionHeaders.size());
-        Map<String, List<String>> originalHeaderValues = new LinkedHashMap<>(substitutionHeaders.size());
         for (Map.Entry<String, String> entry : substitutionHeaders.entrySet()) {
             String header = entry.getKey();
             String prefix = entry.getValue();
@@ -1941,8 +1952,6 @@ class ApproovTokenInterceptor implements Interceptor {
                     } else {
                         setSubstitutionHeaders.put(header, prefix + secureString);
                         secureStringHeaders.add(header);
-                        // keep every value of the header, in order, so that all can be restored
-                        originalHeaderValues.put(header, new ArrayList<>(request.headers(header)));
                     }
                 } else if (failureStatus != null) {
                     // the failure status replaces the placeholder, after any required prefix
@@ -1950,7 +1959,6 @@ class ApproovTokenInterceptor implements Interceptor {
                             + ": secure string fetch status " + ApproovService.describeStatus(approovResults)
                             + ", status sent in its place");
                     setSubstitutionHeaders.put(header, prefix + failureStatus);
-                    originalHeaderValues.put(header, new ArrayList<>(request.headers(header)));
                 } else {
                     ApproovLog.d(TAG, "Secure string not substituted in header " + header + ": "
                             + placeholderLeftReason(substitute, approovResults) + ", placeholder left");
@@ -2029,11 +2037,8 @@ class ApproovTokenInterceptor implements Interceptor {
             }
         }
 
-        // gather the changes applied to the request and apply them, together with a freshness marker
-        // describing exactly what was applied, even if nothing was
+        // gather the changes applied to the request and apply them
         ApproovRequestMutations changes = new ApproovRequestMutations();
-        changes.setProtectionRefresh(refresh);
-        changes.setDecisionsHeaders(decisionsHeaders);
         Request.Builder builder = request.newBuilder();
         if (setTokenHeaderKey != null) {
             // a prefix a header cannot carry is an app configuration error, while such a token is an SDK problem
@@ -2051,15 +2056,14 @@ class ApproovTokenInterceptor implements Interceptor {
             setHeader(builder, setTraceIDHeaderKey, setTraceIDHeaderValue);
             changes.setTraceIDHeaderKey(setTraceIDHeaderKey);
         }
-        // the mutations list only the headers and query parameters given a secure string, while a failure
-        // status written in place of a placeholder is still restored when the protection is stripped
+        // the mutations list only the headers and query parameters given a secure string, not a failure
+        // status written in place of a placeholder
         for (Map.Entry<String, String> entry : setSubstitutionHeaders.entrySet()) {
             // substitute the header
             setHeader(builder, entry.getKey(), entry.getValue());
         }
         if (!secureStringHeaders.isEmpty())
             changes.setSubstitutionHeaderKeys(secureStringHeaders);
-        String restoreURL = null;
         if (!originalURL.equals(replacementURL)) {
             try {
                 builder.url(replacementURL);
@@ -2068,63 +2072,46 @@ class ApproovTokenInterceptor implements Interceptor {
                 // cause is kept
                 throw new ApproovException("Query parameter substitution: invalid URL");
             }
-            restoreURL = originalURL;
             if (!queryKeys.isEmpty())
                 changes.setSubstitutionQueryParamResults(originalURL, queryKeys);
         }
 
-        // tag the request so that the freshness interceptor can determine at the network layer whether the
-        // protection must be refreshed before transmission, or whether the request was redirected
-        ApproovRequestFreshness freshness = new ApproovRequestFreshness(url.toString(), changes);
-        builder.tag(ApproovRequestFreshness.class, freshness);
         request = builder.build();
 
-        // record the substituted values, secure strings and failure statuses, as they are actually stored on
-        // the request (OkHttp trims header values when they are set) so that stripping can recognise a header
-        // it installed, and the URL before any query parameter was replaced
-        Map<String, String> installedHeaderValues = new LinkedHashMap<>(setSubstitutionHeaders.size());
-        for (String header : setSubstitutionHeaders.keySet())
-            installedHeaderValues.put(header, request.header(header));
-        freshness.setSubstitutions(originalHeaderValues, installedHeaderValues, restoreURL);
-        freshness.freezeChanges();
-
-        // call the processed request callback, unless protection is being reapplied under a mutator whose
-        // callback is not safe to invoke again
-        Request processedRequest = request;
-        if (invokeProcessed) {
-            Request mutated = request;
-            processedRequest = ApproovService.callMutator("handleInterceptorProcessedRequest",
-                    () -> mutator.handleInterceptorProcessedRequest(mutated, changes));
-            if (processedRequest == null) {
-                // a null result is a programming error in the callback, treated like a runtime exception from it
-                ApproovLog.e(TAG, "ApproovServiceMutator.handleInterceptorProcessedRequest returned null");
-                throw new ApproovException("ApproovServiceMutator.handleInterceptorProcessedRequest returned null");
-            }
-            // a header the callback set or changed that a header cannot carry is an app configuration error,
-            // since a value set with Headers.Builder.addUnsafeNonAscii would otherwise reach the wire
-            for (String name : processedRequest.headers().names()) {
-                List<String> values = processedRequest.headers(name);
-                if (values.equals(request.headers(name)))
-                    continue;
-                for (String value : values) {
-                    if (!ApproovService.isSafeHeaderValue(value))
-                        throw ApproovService.unsafeHeaderValue(name);
-                }
-            }
-        } else {
-            ApproovLog.d(TAG, "Protection reapplied without the processed request callback of "
-                    + ApproovService.describe(mutator));
+        // call the processed request callback
+        Request mutated = request;
+        Request processedRequest = ApproovService.callMutator("handleInterceptorProcessedRequest",
+                () -> mutator.handleInterceptorProcessedRequest(mutated, changes));
+        if (processedRequest == null) {
+            // a null result is a programming error in the callback, treated like a runtime exception from it
+            ApproovLog.e(TAG, "ApproovServiceMutator.handleInterceptorProcessedRequest returned null");
+            throw new ApproovException("ApproovServiceMutator.handleInterceptorProcessedRequest returned null");
         }
 
-        // record when and to what URL the protection was applied, and the headers added by the processed
-        // request callback or message signing, so that the freshness interceptor can strip and reapply
-        // the protection if the request is held too long before transmission or is redirected
-        freshness.markProtected(SystemClock.elapsedRealtime(),
-                ApproovRequestFreshness.addedHeaderNames(request, processedRequest));
-        freshness.setDecisionsHeaders(invokeProcessed ? changes.getDecisionsHeaders() : null);
-        freshness.setAppliedURL(processedRequest.url().toString());
-        freshness.setAppliedMethod(processedRequest.method());
+        // the request is at the network layer: OkHttp fails an attempt whose host or port a network interceptor
+        // changes, and has already set the Content-Length, Content-Type and Transfer-Encoding headers from the
+        // body, so a callback that changes the host, the port, the method or the body fails the request
+        HttpUrl processedURL = processedRequest.url();
+        if (!processedURL.host().equals(url.host()) || (processedURL.port() != url.port())) {
+            ApproovLog.e(TAG, "ApproovServiceMutator.handleInterceptorProcessedRequest changed the host or port");
+            throw new ApproovException("ApproovServiceMutator.handleInterceptorProcessedRequest changed the host or port");
+        }
+        if (!processedRequest.method().equals(request.method()) || (processedRequest.body() != request.body())) {
+            ApproovLog.e(TAG, "ApproovServiceMutator.handleInterceptorProcessedRequest changed the method or body");
+            throw new ApproovException("ApproovServiceMutator.handleInterceptorProcessedRequest changed the method or body");
+        }
 
+        // a header the callback set or changed that a header cannot carry is an app configuration error,
+        // since a value set with Headers.Builder.addUnsafeNonAscii would otherwise reach the wire
+        for (String name : processedRequest.headers().names()) {
+            List<String> values = processedRequest.headers(name);
+            if (values.equals(request.headers(name)))
+                continue;
+            for (String value : values) {
+                if (!ApproovService.isSafeHeaderValue(value))
+                    throw ApproovService.unsafeHeaderValue(name);
+            }
+        }
         return processedRequest;
     }
 
@@ -2345,159 +2332,10 @@ class ApproovTokenInterceptor implements Interceptor {
             throw new ApproovException(message);
         }
     }
-
-    /**
-     * Removes the Approov protection described by a freshness marker from a request: the token and trace
-     * headers, the headers added by the processed request callback, the marker itself, and the
-     * secure string substitutions and failure statuses written in place of placeholders, whose placeholder
-     * values are restored. A substituted header is only
-     * restored if it still holds the value this layer installed, so a value the app changed afterwards (such
-     * as from an OkHttp authenticator) is left in place. The URL is only restored if the request was not
-     * redirected, since a redirect target is the URL of the server.
-     *
-     * @param request is the request carrying the protection
-     * @param freshness is the marker describing the protection
-     * @param restoreURL is true if the URL before any substitution is to be restored
-     * @return the request with no Approov protection
-     */
-    static Request stripProtection(Request request, ApproovRequestFreshness freshness, boolean restoreURL) {
-        // remove the headers that were added
-        ApproovRequestMutations changes = freshness.getChanges();
-        Request.Builder builder = request.newBuilder();
-        for (String header : freshness.getMutatorAddedHeaders())
-            builder.removeHeader(header);
-        if (changes.getTokenHeaderKey() != null)
-            builder.removeHeader(changes.getTokenHeaderKey());
-        if (changes.getTraceIDHeaderKey() != null)
-            builder.removeHeader(changes.getTraceIDHeaderKey());
-
-        // restore the placeholders of the headers still holding the value we installed
-        for (Map.Entry<String, List<String>> entry : freshness.getOriginalHeaderValues().entrySet()) {
-            String header = entry.getKey();
-            List<String> current = request.headers(header);
-            if ((current.size() != 1) || !freshness.isInstalledValue(header, current.get(0)))
-                continue;
-            builder.removeHeader(header);
-            for (String value : entry.getValue())
-                builder.addHeader(header, value);
-        }
-
-        // restore the URL if required and remove the marker
-        if (restoreURL && (freshness.getOriginalURL() != null))
-            builder.url(freshness.getOriginalURL());
-        builder.tag(ApproovRequestFreshness.class, null);
-        return builder.build();
-    }
 }
 
-// network interceptor that refreshes the Approov protection (token and any message signature) on requests held
-// too long between being protected and being transmitted, such as during a device doze or by the app's own
-// request queueing, and reapplies it to attempts rebuilt by OkHttp or the app, such as redirects and retries;
-// it runs after the app's own network interceptors, immediately before the pinning interceptor and transmission
-class ApproovFreshnessInterceptor implements Interceptor {
-    // logging tag
-    private final static String TAG = "ApproovFreshness";
-
-    /**
-     * Constructs a new interceptor that refreshes stale Approov protection and reclassifies redirected
-     * requests.
-     */
-    public ApproovFreshnessInterceptor() {
-    }
-
-    @Override
-    public Response intercept(Chain chain) throws IOException {
-        return chain.proceed(protectAttempt(chain.request()));
-    }
-
-    /**
-     * Gets a network attempt as it is to be sent: unchanged, with its protection refreshed if it was held
-     * too long, or protected afresh if OkHttp or the app rebuilt it.
-     *
-     * @param request is the network attempt
-     * @return the attempt to send
-     * @throws IOException if the request is to be aborted
-     */
-    private Request protectAttempt(Request request) throws IOException {
-        // only requests given protection by the ApproovTokenInterceptor carry a freshness marker and are
-        // candidates for a refresh or a reclassification
-        ApproovRequestFreshness freshness = request.tag(ApproovRequestFreshness.class);
-        if (freshness == null)
-            return request;
-
-        // an attempt whose URL, method or headers differ from those the protection was applied to was rebuilt
-        // by OkHttp or the app (a redirect, or an Authenticator retrying a 401), so it is protected afresh as
-        // the protection of the original destination must never travel with it; the header baseline is taken
-        // on the first network attempt, since OkHttp adds its transport headers before the network layer
-        String appliedURL = freshness.getAppliedURL();
-        String appliedMethod = freshness.getAppliedMethod();
-        okhttp3.Headers appliedHeaders = freshness.getAppliedHeaders();
-        if (appliedHeaders == null)
-            freshness.setAppliedHeaders(request.headers());
-        boolean urlChanged = (appliedURL != null) && !request.url().toString().equals(appliedURL);
-        boolean rebuilt = urlChanged
-                || ((appliedMethod != null) && !request.method().equals(appliedMethod))
-                || ((appliedHeaders != null) && !request.headers().equals(appliedHeaders));
-
-        ApproovServiceMutator mutator;
-        boolean invokeProcessed;
-        if (rebuilt) {
-            // the URLs may hold substituted query parameters, so neither is logged, only whether the attempt
-            // goes to the origin the protection was applied for
-            HttpUrl now = request.url();
-            HttpUrl applied = HttpUrl.parse(freshness.getFetchURL());
-            boolean sameOrigin = (applied != null) && applied.scheme().equals(now.scheme())
-                    && applied.host().equals(now.host()) && (applied.port() == now.port());
-            ApproovLog.d(TAG, "Request rebuilt for " + (sameOrigin ? "the same origin" : "a new origin")
-                    + ": reapplying Approov protection");
-            // the mutator the request was first processed with decides the rebuilt attempt, and its processed
-            // request callback is invoked again whatever supportsProtectionRefresh returns, as the strip removed
-            // the headers the callback added or renamed
-            mutator = ApproovService.mutatorFor(request);
-            invokeProcessed = true;
-        } else {
-            // measure how long the request has been held since the protection was applied, using a clock that
-            // advances during device sleep, and proceed unchanged if within the refresh period or if the
-            // refresh is disabled
-            long refreshPeriodMS = ApproovService.getStaleProtectionRefreshPeriod();
-            if ((refreshPeriodMS <= 0) || (freshness.getProtectedAtMillis() < 0))
-                return request;
-            long heldMS = SystemClock.elapsedRealtime() - freshness.getProtectedAtMillis();
-            if (heldMS <= refreshPeriodMS)
-                return request;
-
-            // a refresh reinvokes the processed request callback of the mutator the request was first
-            // processed with, so it is only performed if that mutator declares that this is safe
-            mutator = ApproovService.mutatorFor(request);
-            ApproovServiceMutator staleMutator = mutator;
-            if (!ApproovService.callMutator("supportsProtectionRefresh", staleMutator::supportsProtectionRefresh)) {
-                ApproovLog.d(TAG, "refreshProtection: held " + heldMS + "ms, mutator does not support refresh");
-                return request;
-            }
-            ApproovLog.d(TAG, "refreshProtection: held " + heldMS + "ms, refreshing before transmission");
-            invokeProcessed = true;
-        }
-
-        // strip the protection described by the marker and apply it afresh for the current URL, restoring the
-        // URL before substitution unless the request was redirected; a redirect target URL is the server's,
-        // so only the app's own query placeholders, restored on the URL protection was applied to, are
-        // substituted; the original request keeps its own marker so that a retry of it by OkHttp is refreshed
-        // again rather than sent with stale headers
-        // a stale refresh gives the signer the headers its decisions added on the first pass, which the strip
-        // removed, while a rebuilt attempt is protected as a first pass, so its decisions are called again
-        Request stripped = ApproovTokenInterceptor.stripProtection(request, freshness, !urlChanged);
-        Request refreshed = ApproovTokenInterceptor.applyProtection(stripped, mutator, invokeProcessed,
-                !urlChanged, !rebuilt, rebuilt ? null : freshness.getDecisionsHeaders());
-        // the refreshed request is already at the network layer, so its header baseline is what it carries now
-        ApproovRequestFreshness refreshedMarker = refreshed.tag(ApproovRequestFreshness.class);
-        if (refreshedMarker != null)
-            refreshedMarker.setAppliedHeaders(refreshed.headers());
-        return refreshed;
-    }
-}
-
-// interceptor to implement pinning on network connections, checking the current pins for the host of every
-// request
+// the pin check of the Approov interceptor, which checks the current pins for the host of every request; it is not
+// added to a client itself, but it remains an interceptor so that the pin check can be run on its own
 class ApproovPinningInterceptor implements Interceptor {
     // logging tag
     private final static String TAG = "ApproovPinningInterceptor";
@@ -2646,32 +2484,42 @@ class ApproovPinningInterceptor implements Interceptor {
 
     @Override
     public Response intercept(Chain chain) throws IOException {
-        Request request = chain.request();
-
         // before initialization and in bypass mode no Approov pinning is applied, only OS trust
-        if (!ApproovService.isApproovProtectionEnabled())
-            return chain.proceed(request);
+        Request request = chain.request();
+        if (ApproovService.isApproovProtectionEnabled())
+            check(chain, request, ApproovService.getServiceMutator());
+        return chain.proceed(request);
+    }
 
-        // first check if we are to proceed with any pinning processing, asking the mutator the request was
-        // first processed with
-        ApproovServiceMutator mutator = ApproovService.mutatorFor(request);
+    /**
+     * Checks the connection of a network attempt against the current pins for the host of the attempt, unless
+     * the mutator decides that pinning is not to be applied.
+     *
+     * @param chain is the network chain of the attempt
+     * @param request is the attempt as it is to be sent
+     * @param mutator is the service mutator to consult
+     * @throws IOException if the connection does not match the pins, the pins cannot be read or the mutator
+     * aborts the request
+     */
+    void check(Chain chain, Request request, ApproovServiceMutator mutator) throws IOException {
+        // first check if we are to proceed with any pinning processing
         if (!ApproovService.callMutator("handlePinningShouldProcessRequest",
                 () -> mutator.handlePinningShouldProcessRequest(request))) {
             // we are not to proceed with any pinning processing so just continue
-            return chain.proceed(request);
+            return;
         }
 
         // there is no TLS handshake on a cleartext connection, so there is nothing to pin: the request is
-        // handed over unchanged, as the Approov SDK reports a cleartext URL as BAD_URL to the token
+        // handed over unchanged, as the Approov SDK reports a cleartext URL as BAD_URL to the Approov
         // interceptor, whose service mutator decides whether such a request to an Approov API domain fails
         Connection connection = chain.connection();
         Handshake handshake = (connection != null) ? connection.handshake() : null;
         if (handshake == null)
-            return chain.proceed(chain.request());
+            return;
 
         // the pins are looked up for the normalized host, so that neither a pin key nor a request spelled with
         // a different case or a trailing dot escapes the pins
-        String host = normalizeHost(chain.request().url().host());
+        String host = normalizeHost(request.url().host());
 
         // the pins may not have been available when this interceptor was constructed (the SDK only holds
         // pins once a token has been fetched) so build them now if there are still none, or if the last
@@ -2703,6 +2551,5 @@ class ApproovPinningInterceptor implements Interceptor {
             ApproovLog.e(TAG, "Approov pinning: no pin matches for " + host);
             throw e;
         }
-        return chain.proceed(chain.request());
     }
 }

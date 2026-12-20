@@ -254,7 +254,7 @@ public class TargetUriWireUrl370Test {
     @Test
     public void contentTypeAndLengthFromTheBodyAreCoveredAsSent() throws Exception {
         // the app sets neither header: OkHttp's BridgeInterceptor adds both from the
-        // body after the application interceptors, where this layer signs
+        // body after the application interceptors, before this layer signs
         Received received = execute(new Request.Builder().url(url("/body"))
                 .post(RequestBody.create("{\"a\":1}", MediaType.get("application/json; charset=utf-8")))
                 .build());

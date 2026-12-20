@@ -1866,12 +1866,12 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // Stale Protection Refresh
+    // Request held before transmission
     // ==================================================================================
 
-    // message signing (which supports protection refresh) that counts processed
-    // request callback invocations, so that tests can observe how many times
-    // protection was applied, and the request signed, for a request
+    // message signing that counts processed request callback invocations, so that
+    // tests can observe how many times protection was applied, and the request
+    // signed, for a request
     private static class CountingMutator extends ApproovDefaultMessageSigning {
         final AtomicInteger processedCount = new AtomicInteger();
 
@@ -1888,15 +1888,14 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A request that is held between the token interceptor applying protection and
-     * the request being transmitted (simulated by advancing the elapsed realtime
-     * clock in a network interceptor that runs before the Approov freshness
-     * interceptor) must have its protection refreshed at the network layer: the
-     * processed request callback runs a second time and the transmitted request
-     * carries exactly one token and one set of signature headers.
+     * A request that is held before transmission (simulated by advancing the
+     * elapsed realtime clock in a network interceptor that runs before the Approov
+     * interceptor) is processed once, at send time: the processed request callback
+     * runs once and the transmitted request carries exactly one token and one set
+     * of signature headers.
      */
     @Test
-    public void testStaleRequestProtectionRefreshedAtNetworkLayer() throws Exception {
+    public void testHeldRequestIsProcessedOnceAtSendTime() throws Exception {
         reinitializeServiceWithTargetHost("");
 
         CountingMutator signing = new CountingMutator(
@@ -1917,9 +1916,8 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
 
-            // protection was applied at the application layer and refreshed once at
-            // the network layer
-            assertEquals(2, signing.processedCount.get());
+            // protection was applied once, after the hold
+            assertEquals(1, signing.processedCount.get());
 
             // the transmitted request carries a token and exactly one signature
             assertNotNull(getHeader(reply, "Approov-Token"));
@@ -1935,12 +1933,11 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A request that is not held between protection and transmission must not have
-     * its protection refreshed, and disabling the stale protection refresh must
-     * prevent a refresh even for a held request.
+     * A request that is transmitted promptly is processed once, and so is a held
+     * request: the hold adds no second processing.
      */
     @Test
-    public void testProtectionNotRefreshedWhenFreshOrDisabled() throws Exception {
+    public void testPromptAndHeldRequestsAreEachProcessedOnce() throws Exception {
         reinitializeServiceWithTargetHost("");
 
         CountingMutator signing = new CountingMutator(
@@ -1955,8 +1952,7 @@ public class ApproovServiceMiniSdkTest {
             assertEquals(1, signing.processedCount.get());
         }
 
-        // with the refresh disabled even a held request is not reprocessed
-        ApproovService.setStaleProtectionRefreshPeriod(0);
+        // a held request is processed once more, not twice
         AtomicInteger attempts = new AtomicInteger();
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
@@ -1973,16 +1969,14 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A custom mutator that does not opt in to protection refresh (via
-     * supportsProtectionRefresh) must not have its processed request callback
-     * reinvoked for a held request. A redirect or a retry reinvokes it.
+     * A custom mutator that implements the interface directly has its processed
+     * request callback invoked once for a held request.
      */
     @Test
-    public void testProtectionNotRefreshedForNonOptedInMutator() throws Exception {
+    public void testHeldRequestProcessedOnceForCustomMutator() throws Exception {
         reinitializeServiceWithTargetHost("");
 
-        // a custom mutator implementing the interface directly, which does not
-        // override supportsProtectionRefresh and so defaults to unsupported
+        // a custom mutator implementing the interface directly
         AtomicInteger processedCount = new AtomicInteger();
         ApproovService.setServiceMutator(new ApproovServiceMutator() {
             @Override
@@ -2011,17 +2005,16 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // Regression tests: refresh, redirect, retry and pin rebuild behaviour
+    // Regression tests: held request, redirect, retry and pin rebuild behaviour
     // ==================================================================================
 
     /**
-     * Control: a held request whose refreshed fetch fails is sent with an empty
-     * token header (the token of the stale attempt replaced) and, with message
-     * signing making the ALWAYS_PROCEED decision, a single signature regenerated
-     * over that empty token header (3.5.8 signs such a request).
+     * Control: a held request whose fetch fails is sent with an empty token
+     * header and, with message signing making the ALWAYS_PROCEED decision, a single
+     * signature over that empty token header (3.5.8 signs such a request).
      */
     @Test
-    public void testStaleFailureRewritesStatusOnWire() throws Exception {
+    public void testHeldRequestFetchFailureIsOnWire() throws Exception {
         reinitializeServiceWithTargetHost("");
         TestSigning.installAlwaysProceed();
         okhttp3.Interceptor hold = chain -> {
@@ -2035,18 +2028,17 @@ public class ApproovServiceMiniSdkTest {
             assertInstallSignatureOnly(reply);
             String signatureInput = getHeader(reply, "Signature-Input");
             assertTrue(signatureInput, signatureInput.contains("\"approov-token\""));
-            assertEquals("one signature, regenerated", signatureInput.indexOf("install="),
+            assertEquals("one signature", signatureInput.indexOf("install="),
                 signatureInput.lastIndexOf("install="));
         }
     }
 
     /**
-     * A refresh whose fetch says the URL is a secrets-only API
-     * (UNPROTECTED_URL) must strip the token and trace headers and the
-     * signatures rather than send them unchanged.
+     * A held request whose fetch says the URL is a secrets-only API
+     * (UNPROTECTED_URL) is sent with no token, trace header or signature.
      */
     @Test
-    public void testStaleUnprotectedRemovesHeadersOnWire() throws Exception {
+    public void testHeldUnprotectedRequestHasNoApproovHeadersOnWire() throws Exception {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         okhttp3.Interceptor hold = chain -> {
@@ -2056,7 +2048,7 @@ public class ApproovServiceMiniSdkTest {
         };
         try (Response response = clientHeldBy(hold).newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertNull("Stale token must not survive UNPROTECTED_URL", getHeader(reply, "Approov-Token"));
+            assertNull("No token for UNPROTECTED_URL", getHeader(reply, "Approov-Token"));
             assertNull(getHeader(reply, "Approov-TraceID"));
             assertNull(getHeader(reply, "Signature"));
         }
@@ -2121,15 +2113,14 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A refresh must not mutate the marker of the original request. A retry
-     * that reuses the original request object must be refreshed again rather than
-     * sent with its stale headers under a marker that now looks fresh.
+     * A retry that reuses the original request object is processed again, with a
+     * new fetch, and does not carry the headers of the first attempt.
      */
     @Test
-    public void testRetryOfOriginalRequestIsRefreshedAgain() throws Exception {
+    public void testRetryOfOriginalRequestIsProcessedAgain() throws Exception {
         reinitializeServiceWithTargetHost("");
         ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
-        // the refreshed failure is visible as the status in the token header
+        // the failure is visible as the status in the token header
         ApproovService.setUseApproovStatusIfNoToken(true);
         AtomicInteger attempts = new AtomicInteger();
         okhttp3.Interceptor hold = chain -> {
@@ -2158,7 +2149,7 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("Retry must use refreshed status, not mark the original status fresh", "NO_NETWORK", getHeader(reply, "Approov-Token"));
+            assertEquals("Retry must use its own fetch status", "NO_NETWORK", getHeader(reply, "Approov-Token"));
         }
     }
 
@@ -2347,9 +2338,10 @@ public class ApproovServiceMiniSdkTest {
         AtomicInteger attempts = new AtomicInteger();
         ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
-                signatures.add(chain.request().header("Signature"));
                 authorizations.add(chain.request().header("Authorization"));
                 Response response = chain.proceed(chain.request());
+                // this interceptor runs before Approov's, so the signature shows on the sent request
+                signatures.add(response.request().header("Signature"));
                 if (attempts.getAndIncrement() == 0)
                     return response.newBuilder().code(401).message("Unauthorized").build();
                 return response;
@@ -2366,8 +2358,7 @@ public class ApproovServiceMiniSdkTest {
             assertEquals(java.util.Arrays.asList("Bearer first", "Bearer second"), authorizations);
             assertNotNull(signatures.get(0));
             JSONObject reply = new JSONObject(response.body().string());
-            // the recording interceptor runs before the freshness interceptor, so the
-            // reply carries what left after reprotection: a different signature
+            // the reply carries what left the device: a different signature for the retry
             assertNotEquals("the retry must be signed over the new Authorization",
                 signatures.get(0), getHeader(reply, "Signature"));
             assertEquals("Bearer second", getHeader(reply, "Authorization"));
@@ -2486,12 +2477,12 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A refresh must not undo a header change the app made after
-     * the substitution. An OkHttp authenticator replaces the placeholder with a second
-     * key; the stale refresh substitutes that key, not the first one.
+     * A retry must keep a header change the app made after the substitution. An
+     * OkHttp authenticator replaces the placeholder with a second key; the retry
+     * substitutes that key, not the first one.
      */
     @Test
-    public void testRefreshedSubstitutionHonoursAuthenticatorHeaderReplacement() throws Exception {
+    public void testSubstitutionHonoursAuthenticatorHeaderReplacement() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("auth-rotates-key"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -2503,7 +2494,7 @@ public class ApproovServiceMiniSdkTest {
             .addNetworkInterceptor(chain -> {
                 Response response = chain.proceed(chain.request());
                 if (attempts.getAndIncrement() == 0) {
-                    // the app's authenticator will retry after this; make the retry stale
+                    // the app's authenticator will retry after this, after a hold
                     ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
                     return response.newBuilder().code(401).message("Unauthorized").build();
                 }
@@ -2526,11 +2517,11 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Stripping a substitution restores every original field of
-     * a repeated header, in order.
+     * A host not added to Approov leaves every original field of a repeated
+     * header, in order.
      */
     @Test
-    public void testStaleUnknownUrlRestoresAllOriginalHeaderValues() throws Exception {
+    public void testUnknownUrlLeavesAllOriginalHeaderValues() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("repeated-header"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -2539,8 +2530,8 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionHeader("X-List", null);
         okhttp3.Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
-            // a refresh to a host not added to Approov restores the placeholders (an
-            // UNPROTECTED_URL refresh would substitute afresh)
+            // a host not added to Approov keeps the placeholders (an UNPROTECTED_URL
+            // status would substitute them)
             setDirective("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"UNKNOWN_URL\"}}");
             return chain.proceed(chain.request());
         };
@@ -2638,11 +2629,11 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * With both signatures configured, a refreshed request carries exactly one
-     * Signature header with both members, regenerated once, and the refreshed token.
+     * With both signatures configured, a held request carries exactly one
+     * Signature header with both members, made once, and its token.
      */
     @Test
-    public void testStaleRefreshRegeneratesBothSignaturesOnce() throws Exception {
+    public void testHeldRequestIsSignedOnceWithBothSignatures() throws Exception {
         reinitializeServiceWithTargetHost("");
         CountingMutator signing = new CountingMutator(ApproovDefaultMessageSigning
             .generateDefaultSignatureParametersFactory().setUseInstallAndAccountMessageSigning());
@@ -2655,7 +2646,7 @@ public class ApproovServiceMiniSdkTest {
         };
         try (Response response = clientHeldBy(hold).newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals(2, signing.processedCount.get());
+            assertEquals(1, signing.processedCount.get());
             String signature = getHeader(reply, "Signature");
             assertTrue(signature, signature.startsWith("install=:"));
             assertTrue(signature, signature.contains(", account=:"));
@@ -2671,7 +2662,7 @@ public class ApproovServiceMiniSdkTest {
     /**
      * A cleartext connection (no TLS handshake) is never blocked by the pinning
      * interceptor, to a host with pins or without: there is no handshake to pin,
-     * and the SDK reports a cleartext URL as BAD_URL to the token interceptor,
+     * and the SDK reports a cleartext URL as BAD_URL to the Approov interceptor,
      * whose mutator decides the request.
      */
     @Test

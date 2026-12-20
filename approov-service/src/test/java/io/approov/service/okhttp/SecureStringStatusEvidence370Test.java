@@ -58,8 +58,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  * left as the app wrote it, as in 3.5.x. The placeholder stays only where no
  * secure string is fetched. The token header still reports the token fetch only. A redirect to
  * another origin
- * restores the app's placeholder, and a refresh fetches the secure strings afresh
- * from the placeholders, never from the status the layer wrote.
+ * restores the app's placeholder, and a request held before it is sent fetches the
+ * secure strings at send time, from the placeholders, never from the status the layer wrote.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -341,12 +341,12 @@ public class SecureStringStatusEvidence370Test {
         assertEquals("the header goes back to the app's placeholder", PLACEHOLDER, second.getHeader("Api-Key"));
     }
 
-    // a client whose network layer holds every attempt long enough for its protection to be stale, and then
-    // answers the secure string fetches of the refresh with the given status, or the SDK value if null
-    private OkHttpClient heldClient(Approov.TokenFetchStatus refreshStatus) {
+    // a client whose network layer holds every attempt for longer than the old refresh period, and then
+    // answers the secure string fetches, made after the hold, with the given status, or the SDK value if null
+    private OkHttpClient heldClient(Approov.TokenFetchStatus fetchStatus) {
         Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
-            sdk.status = refreshStatus;
+            sdk.status = fetchStatus;
             return chain.proceed(chain.request());
         };
         OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
@@ -363,11 +363,11 @@ public class SecureStringStatusEvidence370Test {
                 fetches++;
             }
         }
-        assertEquals("the refresh fetches afresh: " + sdk.snapshot(), 4, fetches);
+        assertEquals("one fetch for each substitution, at send time: " + sdk.snapshot(), 2, fetches);
     }
 
     @Test
-    public void aRefreshFetchesTheSecureStringsAfresh() throws Exception {
+    public void aHeldRequestFetchesTheSecureStringsAtSendTime() throws Exception {
         start(null);
         sdk.status = Approov.TokenFetchStatus.REJECTED;
         RecordedRequest recorded = send(heldClient(null), request());
@@ -377,7 +377,7 @@ public class SecureStringStatusEvidence370Test {
     }
 
     @Test
-    public void aRefreshWritesTheStatusOfItsOwnFetch() throws Exception {
+    public void aHeldRequestWritesTheStatusOfItsOwnFetch() throws Exception {
         start(null);
         sdk.status = Approov.TokenFetchStatus.REJECTED;
         RecordedRequest recorded = send(heldClient(Approov.TokenFetchStatus.NO_NETWORK), request());
@@ -387,7 +387,7 @@ public class SecureStringStatusEvidence370Test {
     }
 
     @Test
-    public void aRefreshToUnknownUrlRestoresThePlaceholders() throws Exception {
+    public void aHeldRequestToUnknownUrlKeepsThePlaceholders() throws Exception {
         start(null);
         sdk.status = Approov.TokenFetchStatus.REJECTED;
         Interceptor hold = chain -> {

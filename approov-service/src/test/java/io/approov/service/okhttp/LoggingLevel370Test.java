@@ -58,7 +58,7 @@ import okhttp3.mockwebserver.MockResponse;
 @Config(manifest = Config.NONE)
 public class LoggingLevel370Test {
     private static final Set<String> LAYER_TAGS = new HashSet<>(Arrays.asList(
-            "ApproovService", "ApproovTokenInterceptor", "ApproovFreshness",
+            "ApproovService", "ApproovInterceptor",
             "ApproovPinningInterceptor", "ApproovMsgSign"));
 
     // a distinctive line logged at each level, and the call that logs it

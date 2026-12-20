@@ -54,8 +54,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  * including when two requests bind different values (an OAuth refresh with
  * requests carrying the old and the new token in flight). Setting the value and
  * fetching are one step for bound
- * requests, on the first attempt and on every reapplication (stale refresh,
- * redirect, authenticator retry); requests without a binding value still fetch
+ * requests, on the first attempt and on every reapplication (redirect,
+ * authenticator retry); requests without a binding value still fetch
  * concurrently.
  *
  * The SDK here is a hook whose fetch waits for both requests to set their value
@@ -180,17 +180,17 @@ public class TokenBindingAtomicity370Test {
     }
 
     @Test
-    public void aStaleRefreshBindsAndFetchesAtomicallyToo() throws Exception {
+    public void aHeldRequestBindsAndFetchesAtomicallyToo() throws Exception {
         ApproovService.setBindingHeader("Authorization");
-        // every attempt is held past the refresh period, so the token on the wire
-        // is the one the network layer fetched again
+        // every attempt is held past the old refresh period, so the token on the wire
+        // is the one fetched at send time, after the hold
         Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
             return chain.proceed(chain.request());
         };
         OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
         builder.networkInterceptors().add(0, hold);
-        gate = new CountDownLatch(4);
+        gate = new CountDownLatch(2);
         Map<String, String> tokens = sendConcurrently(builder.build(), "Bearer old", "Bearer new");
         assertEquals("pay=Bearer old", tokens.get("Bearer old"));
         assertEquals("pay=Bearer new", tokens.get("Bearer new"));

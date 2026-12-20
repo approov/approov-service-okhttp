@@ -280,7 +280,7 @@ The standard mutator is `ApproovServiceMutator.DEFAULT`, and passing `null` puts
 
 Message signing is a mutator too, [ApproovDefaultMessageSigning](#approovdefaultmessagesigning). Installing another mutator removes it.
 
-A request keeps the mutator that was installed when the package first processed it. A stale protection refresh, a redirect, a retry and the pinning hook for that request all use it, even if another mutator is installed while the request is in flight. A new mutator applies to requests processed after the call.
+A request keeps the mutator that was installed when the package first processed it. A redirect, a retry and the pinning hook for that request all use it, even if another mutator is installed while the request is in flight. A new mutator applies to requests processed after the call.
 
 Three standard mutators are provided:
 
@@ -490,20 +490,9 @@ fun setBindingHeader(header: String)
 ```
 
 ## setStaleProtectionRefreshPeriod
-Sets how long, in milliseconds, a request can be held before it is sent until its Approov protection is refreshed.
+**Deprecated.** This method has no effect.
 
-A request can be held between having its Approov protection applied and actually being sent. This happens if the device goes into deep sleep or doze while the request is in flight, or if your app queues requests or backs off on its own. By the time the request is sent, the Approov token and any message signature may have expired. A message signature carries `created` and `expires` timestamps.
-
-If a request was held for longer than this period, its protection (the Approov token and any message signature) is refreshed at the network layer, just before it is sent. A refresh:
-* fetches the Approov token again, which the SDK usually answers at once from its cache
-* calls the service mutator's `handleInterceptorProcessedRequest` callback again
-* signs the request again, if message signing is installed
-
-Because the callback runs again, a refresh only happens if the mutator's `supportsProtectionRefresh()` returns `true`. `ApproovServiceMutator.DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED` support it. A custom `ApproovServiceMutator` must opt in by overriding `supportsProtectionRefresh()`, once its callback is safe to run more than once per request.
-
-`supportsProtectionRefresh()` controls only this refresh. A redirect, an authenticator retry or another attempt that OkHttp or your app rebuilt always calls `handleInterceptorProcessedRequest` again. The attempt then keeps the headers that the callback renames or adds. The package does not undo a change that the callback makes to an existing header value. Keep the callback safe to run more than once per request.
-
-Set the period comfortably below the message signature expiry, which is 15 seconds by default. Set it high enough that ordinary requests are not processed twice. The default is 3000 ms, and `initialize` puts it back. A value of zero or less turns the refresh off.
+The package processes each network attempt immediately before OkHttp sends it. A request that is held, for example during device doze or in a queue of your app, gets its Approov token and any message signature when it is sent. Thus there is no stale protection to refresh. The method stays so that existing calls compile. It will be removed in a later major release.
 
 **Java:**
 ```Java
@@ -866,7 +855,7 @@ Before `initialize` and in bypass mode it throws `ApproovException` with the mes
 ## getLastARC
 Gets the [Attestation Response Code](https://approov.io/docs/latest/approov-usage-documentation/#attestation-response-code) (ARC) from the most recent fetch this package made. The ARC is a code that tells Approov support why attestation gave its result.
 
-The fetch can be a token, secure string or custom JWT fetch. It can come from the interceptor (including secure string substitutions and stale protection refreshes) or from a direct method (`fetchToken`, `fetchSecureString`, `fetchCustomJWT`, `precheck`).
+The fetch can be a token, secure string or custom JWT fetch. It can come from the interceptor (including secure string substitutions) or from a direct method (`fetchToken`, `fetchSecureString`, `fetchCustomJWT`, `precheck`).
 
 It returns an empty string if:
 * no fetch has been made since the last `initialize`, which clears it
@@ -947,7 +936,7 @@ If a direct method hook (`handleFetchTokenResult`, `handleFetchSecureStringResul
 | `boolean handleInterceptorHeaderSubstitutionResult(TokenFetchResult, String header) throws ApproovException` | Consulted only on a `SUCCESS` or `UNPROTECTED_URL` request over `https`. `true` for `SUCCESS`. `false` for every other status; the status name then replaces the placeholder, after any required prefix, and the request goes ahead. Never throws. An override may throw an `ApproovException` to abort. An override that returns `true` for a result with no secure string is treated as `false`. One that returns `false` on `SUCCESS` leaves the placeholder |
 | `boolean handleInterceptorQueryParamSubstitutionResult(TokenFetchResult, String queryKey) throws ApproovException` | as for headers |
 | `Request handleInterceptorProcessedRequest(Request, ApproovRequestMutations) throws ApproovException` | returns the request unchanged; `ApproovDefaultMessageSigning` signs here |
-| `boolean supportsProtectionRefresh()` | `false`; `true` for `DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED`. It controls only the stale protection refresh |
+| `boolean supportsProtectionRefresh()` | `false`; `true` for `DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED`. The package does not call it. It stays so that existing overrides compile |
 | `boolean handlePinningShouldProcessRequest(Request)` | `true` |
 | `void handlePrecheckResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` and `UNKNOWN_KEY` |
 | `void handleFetchTokenResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` |
@@ -1041,7 +1030,7 @@ A signature that cannot be produced is left out, and the request goes ahead with
 | `ApproovDefaultMessageSigning putHostFactory(String hostName, SignatureParametersFactory)` | the factory for one host, matched without regard to case and without the port. `null` removes it, so the default applies again. Returns the signer |
 | `protected SignatureParameters buildSignatureParameters(OkHttpComponentProvider, ApproovRequestMutations)` | The override point for choosing parameters per request. The default builds them with the factory for the request's host. Returning `null` leaves the request unsigned. Let a `RequiredBodyDigestException` from `super` propagate. See [choosing parameters per request](ADVANCED.md#message-signing) |
 | `Request handleInterceptorProcessedRequest(Request, ApproovRequestMutations) throws ApproovException` | signs the request. A mutator that calls it from its own `handleInterceptorProcessedRequest` makes its changes first; a subclass that overrides it makes its changes, then calls `super` |
-| `boolean supportsProtectionRefresh()` | `true` |
+| `boolean supportsProtectionRefresh()` | `true`. The package does not call it |
 | `Request processedRequest(Request, ApproovRequestMutations) throws ApproovException` | deprecated; the same as `handleInterceptorProcessedRequest` |
 | `static SignatureParametersFactory generateDefaultSignatureParametersFactory()` | The default factory. It produces the install signature only. It covers the method and target URI; the token and trace headers; `Authorization`, `Content-Length` and `Content-Type` when present (the last two as OkHttp sends them, from the body); and a SHA-256 body digest when one can be computed (an empty body included). It adds `created` and a 15 second `expires` |
 | `static ApproovDefaultMessageSigning combined()` | a signer whose default factory adds both the install and the account signature. It makes the `ApproovServiceMutator.DEFAULT` decisions. Install it with `setServiceMutator` |

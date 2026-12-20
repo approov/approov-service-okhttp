@@ -386,20 +386,13 @@ public interface ApproovServiceMutator {
     }
 
     /**
-     * Determines if this mutator supports the refresh of the protection of a request that was held between
-     * having its Approov protection applied and being transmitted (see
-     * ApproovService.setStaleProtectionRefreshPeriod). A refresh removes the headers previously added by
-     * handleInterceptorProcessedRequest, updates the Approov headers and then invokes
-     * handleInterceptorProcessedRequest again, so it must only be enabled if the callback is safe to invoke
-     * more than once per request. Note that any other changes the callback makes, such as modifying
-     * existing header values in place, are not undone. This returns false by default, so that the stale
-     * refresh does not invoke the callback of custom implementations again unless they opt in. This controls
-     * the stale refresh only. A redirect, an Authenticator retry or another attempt that OkHttp or the app
-     * rebuilt always removes those headers and invokes handleInterceptorProcessedRequest again, whatever this
-     * returns, and changes made in place are not undone there either.
+     * Gets whether this mutator supports the stale protection refresh, which no longer exists. The package
+     * never calls this method: it processes every network attempt immediately before it is sent, so there is
+     * no stale protection refresh. Each attempt (a retry, a redirect, an Authenticator retry) calls
+     * handleInterceptorProcessedRequest once, on a request that carries no Approov change, so the callback
+     * must be safe to invoke once per attempt. The method is kept so that existing overrides still compile.
      *
-     * @return true if the stale refresh may reinvoke handleInterceptorProcessedRequest, false to prevent any
-     * stale refresh
+     * @return the value is not used
      */
     default boolean supportsProtectionRefresh() {
         return false;

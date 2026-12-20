@@ -44,16 +44,15 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The channel rules on every path that reapplies protection
- * at the network layer: a stale protection refresh and a redirect. Each attempt is
- * classified afresh by its own token fetch: a refresh reporting UNPROTECTED_URL
- * strips the token and trace headers and the signatures and substitutes the
- * secure strings again from the placeholders; one reporting UNKNOWN_URL strips
- * everything and leaves the placeholders; one reporting a failure the mutator
+ * The channel rules on every path that applies protection at the network layer:
+ * a request held before it is sent, and a redirect. Each attempt is classified
+ * afresh by its own token fetch, made at send time: a fetch reporting
+ * UNPROTECTED_URL carries no token, trace headers or signatures and has the
+ * secure strings substituted from the placeholders; one reporting UNKNOWN_URL
+ * carries nothing and leaves the placeholders; one reporting a failure the mutator
  * lets proceed carries the token header with an empty token (or the status) and
- * the trace ID, signed again by the message signing mutator, never the token or
- * the signature of the stale attempt. A redirect to another origin is
- * stripped and then classified for its target: a secrets-only target gets its
+ * the trace ID, signed by the message signing mutator. A redirect to another
+ * origin is classified for its target: a secrets-only target gets its
  * secure strings and nothing else, a target not added to Approov gets nothing.
  * The query of a redirect target is the server's and is never substituted.
  */
@@ -97,12 +96,12 @@ public class ChannelReapply370Test {
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
     }
 
-    // a client whose network layer holds every attempt long enough for its
-    // protection to be stale, and answers the refresh's token fetch with the status
-    private static OkHttpClient heldClient(String refreshStatus) {
+    // a client whose network layer holds every attempt for longer than the old refresh period, and
+    // answers the token fetch, which is made after the hold, with the status
+    private static OkHttpClient heldClient(String fetchStatus) {
         Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
-            nextTokenFetch(refreshStatus);
+            nextTokenFetch(fetchStatus);
             return chain.proceed(chain.request());
         };
         OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
@@ -110,9 +109,9 @@ public class ChannelReapply370Test {
         return builder.build();
     }
 
-    private RecordedRequest sendHeld(String refreshStatus) throws Exception {
+    private RecordedRequest sendHeld(String fetchStatus) throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = heldClient(refreshStatus).newCall(request("/data")).execute()) {
+        try (Response response = heldClient(fetchStatus).newCall(request("/data")).execute()) {
             assertEquals(200, response.code());
         }
         return fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -132,20 +131,20 @@ public class ChannelReapply370Test {
     }
 
     // ---------------------------------------------------------------------------
-    // stale protection refresh
+    // a request held before it is sent
     // ---------------------------------------------------------------------------
 
     @Test
-    public void aRefreshReportingUnprotectedUrlKeepsTheSecretsAndNothingElse() throws Exception {
+    public void aHeldRequestReportingUnprotectedUrlKeepsTheSecretsAndNothingElse() throws Exception {
         start(null);
         RecordedRequest recorded = sendHeld("UNPROTECTED_URL");
-        assertSecretsOnly("refreshed to UNPROTECTED_URL", recorded);
-        // the secrets are substituted afresh from the placeholders, not carried over
-        assertEquals("secure strings fetched", 4, sdk.count("fetchSecureStringAndWait"));
+        assertSecretsOnly("held, UNPROTECTED_URL", recorded);
+        // the secrets are substituted once, at send time
+        assertEquals("secure strings fetched", 2, sdk.count("fetchSecureStringAndWait"));
     }
 
     @Test
-    public void aRefreshReportingUnknownUrlRestoresThePlaceholders() throws Exception {
+    public void aHeldRequestReportingUnknownUrlKeepsThePlaceholders() throws Exception {
         start(null);
         RecordedRequest recorded = sendHeld("UNKNOWN_URL");
         LocalHttpsFixture.assertNoApproovHeaders(recorded);
@@ -154,45 +153,42 @@ public class ChannelReapply370Test {
     }
 
     @Test
-    public void aRefreshReportingAProceedingFailureCarriesAnEmptyTokenHeader() throws Exception {
+    public void aHeldRequestReportingAProceedingFailureCarriesAnEmptyTokenHeader() throws Exception {
         start(null);
         // the signing mutator's default decisions (CLOSE_FAILURE's) let NO_APPROOV_SERVICE proceed, and its
-        // processed request hook signs the refreshed request over the empty token header (or the status)
+        // processed request hook signs the request over the empty token header (or the status)
         for (boolean useStatus : new boolean[] {false, true}) {
             ApproovService.setUseApproovStatusIfNoToken(useStatus);
             RecordedRequest recorded = sendHeld("NO_APPROOV_SERVICE");
-            assertEquals("the token of the stale attempt is replaced", useStatus ? "NO_APPROOV_SERVICE" : "",
+            assertEquals("the header holds the empty token or the status", useStatus ? "NO_APPROOV_SERVICE" : "",
                     recorded.getHeader("Approov-Token"));
             assertNull("there is no status header", recorded.getHeader("Approov-Status"));
             assertNotNull("trace header", recorded.getHeader("Approov-TraceID"));
             String input = recorded.getHeader("Signature-Input");
-            assertNotNull("signed again", input);
-            assertNotNull("signed again", recorded.getHeader("Signature"));
+            assertNotNull("signed", input);
+            assertNotNull("signed", recorded.getHeader("Signature"));
             assertTrue("the token header is covered: " + input, input.contains("\"approov-token\""));
-            assertEquals("one signature, regenerated: " + input, input.indexOf("install="), input.lastIndexOf("install="));
+            assertEquals("one signature: " + input, input.indexOf("install="), input.lastIndexOf("install="));
             assertEquals(PLACEHOLDER, recorded.getHeader("Api-Key"));
             assertEquals(PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
         }
     }
 
     @Test
-    public void aSecretsOnlyRequestIsRefreshedAsSecretsOnly() throws Exception {
+    public void aHeldSecretsOnlyRequestIsSecretsOnly() throws Exception {
         start(null);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        // the first fetch and the refresh both report a secrets-only API
-        nextTokenFetch("UNPROTECTED_URL");
         try (Response response = heldClient("UNPROTECTED_URL").newCall(request("/data")).execute()) {
             assertEquals(200, response.code());
         }
-        assertSecretsOnly("refreshed secrets-only", fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS));
-        assertEquals("the refresh substitutes afresh", 4, sdk.count("fetchSecureStringAndWait"));
+        assertSecretsOnly("held secrets-only", fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS));
+        assertEquals("the request substitutes once", 2, sdk.count("fetchSecureStringAndWait"));
     }
 
     @Test
-    public void aSecretsOnlyRequestRefreshedToSuccessGetsTheFullProtection() throws Exception {
+    public void aHeldRequestWhoseFetchSucceedsGetsTheFullProtection() throws Exception {
         start(null);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        nextTokenFetch("UNPROTECTED_URL");
         try (Response response = heldClient("SUCCESS").newCall(request("/data")).execute()) {
             assertEquals(200, response.code());
         }

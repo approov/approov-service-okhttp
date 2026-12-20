@@ -52,8 +52,8 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * A RuntimeException thrown by the Approov SDK never escapes the request path or
- * a direct method as a RuntimeException. On the request path (the token,
- * freshness and pinning interceptors, binding, substitutions and the pin
+ * a direct method as a RuntimeException. On the request path (the network
+ * interceptor, binding, substitutions and the pin
  * rebuild) it surfaces as an ApproovException, an IOException, with the SDK's
  * exception as its cause: execute() throws it and an enqueued call receives it in
  * onFailure, with nothing rethrown on the dispatcher thread. Pins that cannot be
@@ -304,8 +304,8 @@ public class SdkRuntimeException370Test {
 
     @Test
     public void reprotectionOfARedirectFailureIsAnIOException() throws Exception {
-        // the redirect followup is reprotected at the network layer by the freshness
-        // interceptor, whose token fetch is the second one of the call
+        // the redirect followup is protected again by the network interceptor, whose
+        // token fetch is the second one of the call
         assertRequestPathFailure("fetchApproovTokenAndWait", 2, 1, () -> {
             fixture.server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
             return get("/start");
@@ -313,26 +313,21 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    public void staleProtectionRefreshFailureIsAnIOException() throws Exception {
-        // a request held after its protection was applied, as by a device doze, is
-        // refreshed at the network layer by the freshness interceptor
+    public void staleRefreshPeriodAddsNoTokenFetch() throws Exception {
+        // the deprecated period has no effect: one network attempt makes one token
+        // fetch, so a failure armed for the second fetch is never reached
+        ApproovService.setStaleProtectionRefreshPeriod(1);
         for (Supplier<RuntimeException> failure : FAILURES) {
-            Request protectedRequest = ApproovTokenInterceptor.applyProtection(get("/p"),
-                    ApproovService.getServiceMutator(), true, true, false);
-            assertNotNull(protectedRequest.tag(ApproovRequestFreshness.class));
-            // the request is held well beyond the refresh period
-            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(60));
-            sdk.fail("fetchApproovTokenAndWait", failure, 1);
-            try {
-                new ApproovFreshnessInterceptor().intercept(new ProceedChain(protectedRequest));
-                fail("a stale refresh whose token fetch fails must throw");
-            } catch (ApproovException e) {
-                assertNotNull("the refresh never reached the SDK", sdk.lastThrown);
-                assertSame(sdk.lastThrown, e.getCause());
-            } catch (RuntimeException e) {
-                throw new AssertionError("the stale refresh leaked " + e, e);
-            } finally {
+            for (boolean enqueued : new boolean[] {true, false}) {
+                int before = fixture.server.getRequestCount();
+                sdk.fail("fetchApproovTokenAndWait", failure, 2);
+                RequestPathProbe.Outcome outcome = probe.run(get("/p"), enqueued);
+                RuntimeException thrown = sdk.lastThrown;
                 sdk.clear();
+                assertNull("the failure was reached: " + outcome, thrown);
+                assertNull("the request failed: " + outcome, outcome.failure);
+                assertEquals(1, fixture.server.getRequestCount() - before);
+                fixture.server.takeRequest(1, TimeUnit.SECONDS);
             }
         }
     }
@@ -517,67 +512,6 @@ public class SdkRuntimeException370Test {
             } finally {
                 sdk.clear();
             }
-        }
-    }
-
-    // a network chain that proceeds without a connection, for driving the freshness
-    // interceptor directly
-    private static final class ProceedChain implements okhttp3.Interceptor.Chain {
-        private final Request request;
-
-        ProceedChain(Request request) {
-            this.request = request;
-        }
-
-        @Override
-        public Request request() {
-            return request;
-        }
-
-        @Override
-        public okhttp3.Response proceed(Request request) {
-            return new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
-                    .code(200).message("OK").build();
-        }
-
-        @Override
-        public okhttp3.Connection connection() {
-            return null;
-        }
-
-        @Override
-        public okhttp3.Call call() {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public int connectTimeoutMillis() {
-            return 0;
-        }
-
-        @Override
-        public okhttp3.Interceptor.Chain withConnectTimeout(int timeout, TimeUnit unit) {
-            return this;
-        }
-
-        @Override
-        public int readTimeoutMillis() {
-            return 0;
-        }
-
-        @Override
-        public okhttp3.Interceptor.Chain withReadTimeout(int timeout, TimeUnit unit) {
-            return this;
-        }
-
-        @Override
-        public int writeTimeoutMillis() {
-            return 0;
-        }
-
-        @Override
-        public okhttp3.Interceptor.Chain withWriteTimeout(int timeout, TimeUnit unit) {
-            return this;
         }
     }
 }

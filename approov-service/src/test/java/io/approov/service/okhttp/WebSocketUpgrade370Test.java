@@ -46,9 +46,10 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * WebSockets are not supported, and the unsupported path must fail safe. OkHttp runs
- * application interceptors on a WebSocket upgrade but never its network interceptors,
- * so ApproovPinningInterceptor never checks the connection. The token interceptor
- * therefore forwards any "Upgrade: websocket" request untouched: no token or secure
+ * application interceptors on a WebSocket upgrade but never its network interceptors.
+ * Approov works only as a network interceptor, so it never runs on the upgrade and
+ * the connection is never pin checked. A client that is used for an upgrade therefore
+ * sends any "Upgrade: websocket" request untouched: no token or secure
  * string fetch, no Approov header, no substitution and no signature, so that nothing
  * Approov issues travels over a connection that has not been pinned. The upgrade
  * reaching a server whose certificate does not match the pin proves that no pin check

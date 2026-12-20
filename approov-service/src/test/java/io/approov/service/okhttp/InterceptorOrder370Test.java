@@ -44,13 +44,13 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Approov's freshness and pinning network interceptors are appended after the
- * app's own network interceptors (added through setOkHttpClientBuilder), as in
- * 3.5.8, so that they run last, immediately before transmission. An app network
- * interceptor therefore sees each attempt before Approov strips or refreshes its
- * protection, and whatever it sees, the wire to an origin Approov does not
- * protect never carries the token or the substituted secrets of the original
- * destination.
+ * Approov's one network interceptor is appended after the app's own network
+ * interceptors (added through setOkHttpClientBuilder), so that it runs last,
+ * immediately before transmission. Approov adds no application interceptor.
+ * OkHttp builds each redirect or retry from the request above the network layer,
+ * so an app network interceptor never sees an Approov token, and the wire to an
+ * origin Approov does not protect never carries the token or the substituted
+ * secrets of the original destination.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -88,15 +88,15 @@ public class InterceptorOrder370Test {
     @Test
     public void approovNetworkInterceptorsComeLast() {
         List<Interceptor> network = ApproovService.getOkHttpClient().networkInterceptors();
-        assertEquals("the app's interceptor and Approov's two: " + network, 3, network.size());
-        assertFalse("first is the app's: " + network.get(0), (network.get(0) instanceof ApproovFreshnessInterceptor)
-                || (network.get(0) instanceof ApproovPinningInterceptor));
-        assertTrue("second: " + network.get(1), network.get(1) instanceof ApproovFreshnessInterceptor);
-        assertTrue("third: " + network.get(2), network.get(2) instanceof ApproovPinningInterceptor);
+        assertEquals("the app's interceptor and Approov's one: " + network, 2, network.size());
+        assertFalse("first is the app's: " + network.get(0), network.get(0) instanceof ApproovInterceptor);
+        assertTrue("second: " + network.get(1), network.get(1) instanceof ApproovInterceptor);
+        for (Interceptor application : ApproovService.getOkHttpClient().interceptors())
+            assertFalse("no Approov application interceptor: " + application, application instanceof ApproovInterceptor);
     }
 
     @Test
-    public void aCrossOriginRedirectIsStrippedAfterTheAppNetworkInterceptor() throws Exception {
+    public void aCrossOriginRedirectCarriesNothingAtTheOtherOrigin() throws Exception {
         String elsewhere = fixture.otherUrl("/landing").toString();
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", elsewhere));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
@@ -107,23 +107,25 @@ public class InterceptorOrder370Test {
             assertEquals(200, response.code());
         }
 
-        // control: the first hop is protected, and the app's interceptor sees it so
+        // control: the first hop is protected on the wire
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull(first.getHeader("Approov-Token"));
         assertEquals(SECRET, first.getHeader("Api-Key"));
         assertEquals(2, seenHeaders.size());
-        assertNotNull("first hop seen protected", seenHeaders.get(0).get("Approov-Token"));
+        // the app's network interceptor runs before Approov's, so it sees no token on any hop
+        assertNull("first hop seen without a token", seenHeaders.get(0).get("Approov-Token"));
+        assertEquals("first hop seen with the placeholder", PLACEHOLDER, seenHeaders.get(0).get("Api-Key"));
 
         // the wire at the other origin carries nothing of the protected destination
         RecordedRequest second = fixture.otherServer.takeRequest(5, TimeUnit.SECONDS);
         LocalHttpsFixture.assertNoApproovHeaders(second);
         assertEquals(PLACEHOLDER, second.getHeader("Api-Key"));
 
-        // the app's network interceptor runs before Approov's, so it saw the redirect hop as OkHttp
-        // built it, still carrying the token of the protected destination that Approov then stripped
+        // OkHttp builds the redirect hop from the request above the network layer, so it has no
+        // Approov change, and the app's interceptor sees it without a token
         assertEquals(elsewhere, seenUrls.get(1));
         Headers redirected = seenHeaders.get(1);
-        assertEquals("the app's interceptor ran before the strip: " + redirected,
-                first.getHeader("Approov-Token"), redirected.get("Approov-Token"));
+        assertNull("the redirect hop carries no token: " + redirected, redirected.get("Approov-Token"));
+        assertEquals(PLACEHOLDER, redirected.get("Api-Key"));
     }
 }

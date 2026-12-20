@@ -39,11 +39,10 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * The mutator in force when the layer first processes a request governs every
- * attempt of that request: a redirect, a stale protection refresh and the pinning
- * of each attempt. An app network interceptor here changes the service mutator
- * during the first network attempt, which runs before the layer's own network
- * interceptors, so the attempts after the change must still be decided by the
- * mutator the request started with.
+ * attempt of that request: a redirect and the pinning of each attempt. The
+ * first mutator changes the service mutator from its own processed request
+ * callback, during the first network attempt, so the attempts after the change
+ * must still be decided by the mutator the request started with.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -54,6 +53,8 @@ public class OneRequestOneMutator370Test {
         final AtomicInteger processed = new AtomicInteger();
         final AtomicInteger refreshAsked = new AtomicInteger();
         final AtomicInteger pinningAsked = new AtomicInteger();
+        // the mutator to switch to during the first processed request callback, if any
+        volatile ApproovServiceMutator switchTo;
 
         NamedMutator(String name) {
             this.name = name;
@@ -61,7 +62,8 @@ public class OneRequestOneMutator370Test {
 
         @Override
         public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
-            processed.incrementAndGet();
+            if ((processed.incrementAndGet() == 1) && (switchTo != null))
+                ApproovService.setServiceMutator(switchTo);
             return request.newBuilder().header("Mutator", name).build();
         }
 
@@ -82,23 +84,21 @@ public class OneRequestOneMutator370Test {
     private final NamedMutator second = new NamedMutator("second");
     private TwoOriginFixture fixture;
 
-    // starts the layer under the first mutator, with an app network interceptor that switches to the second
-    // during the first network attempt and, if held, also advances the clock past the refresh period
+    // starts the layer under the first mutator, which switches to the second during the first network attempt;
+    // if held, an app network interceptor also advances the clock past the old refresh period
     private void start(boolean held) throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
         fixture.initialize();
         ApproovService.setServiceMutator(first);
+        first.switchTo = second;
         AtomicInteger attempts = new AtomicInteger();
-        Interceptor switcher = chain -> {
-            if (attempts.getAndIncrement() == 0) {
-                ApproovService.setServiceMutator(second);
-                if (held)
-                    ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
-            }
+        Interceptor holder = chain -> {
+            if ((attempts.getAndIncrement() == 0) && held)
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
             return chain.proceed(chain.request());
         };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(switcher));
+        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(holder));
     }
 
     @After
@@ -133,7 +133,7 @@ public class OneRequestOneMutator370Test {
     }
 
     @Test
-    public void aStaleRefreshIsDecidedByTheMutatorTheRequestStartedWith() throws Exception {
+    public void aHeldRequestIsDecidedByTheMutatorTheRequestStartedWith() throws Exception {
         start(true);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         try (Response response = ApproovService.getOkHttpClient().newCall(
@@ -141,9 +141,9 @@ public class OneRequestOneMutator370Test {
             assertEquals(200, response.code());
         }
         RecordedRequest held = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
-        assertEquals("the refresh is made by the first mutator", "first", held.getHeader("Mutator"));
-        assertEquals("processed, then refreshed", 2, first.processed.get());
-        assertEquals("the refresh asked the first mutator", 1, first.refreshAsked.get());
+        assertEquals("the request is processed by the first mutator", "first", held.getHeader("Mutator"));
+        assertEquals("processed once, at send time", 1, first.processed.get());
+        assertEquals("no refresh is asked", 0, first.refreshAsked.get());
         assertEquals("pinned under the first mutator", 1, first.pinningAsked.get());
         assertSecondNeverAsked();
     }

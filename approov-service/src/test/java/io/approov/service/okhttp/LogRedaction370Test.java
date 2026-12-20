@@ -19,6 +19,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
@@ -38,10 +39,10 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * No log line carries a substituted secure string. A request whose protection is
- * reapplied at the network layer (a redirect, or an authenticator retry on the
- * same URL) is logged, and the URL the protection was applied to holds the
- * substituted query parameter, so that URL is never logged as such.
+ * No log line carries a substituted secure string. A request that OkHttp sends
+ * again (a redirect, or an authenticator retry on the same URL) is protected
+ * afresh at the network layer, and the URL the protection was applied to holds
+ * the substituted query parameter, so that URL is never logged as such.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -72,14 +73,14 @@ public class LogRedaction370Test {
         return fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
     }
 
-    // asserts that a rebuild was logged and that no log line holds the secret
-    private void assertRebuildLoggedWithoutTheSecret() {
-        boolean rebuilt = false;
+    // asserts that the layer logged something and that no log line holds the secret
+    private void assertLoggedWithoutTheSecret() {
+        boolean logged = false;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
             assertFalse("secret logged: " + item.msg, item.msg.contains(SECRET));
-            rebuilt |= item.msg.startsWith("Request rebuilt");
+            logged = true;
         }
-        assertTrue("the rebuild was not logged", rebuilt);
+        assertTrue("nothing was logged", logged);
     }
 
     @Test
@@ -94,7 +95,9 @@ public class LogRedaction370Test {
         }
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("control: substituted", SECRET, first.getRequestUrl().queryParameter("key"));
-        assertRebuildLoggedWithoutTheSecret();
+        RecordedRequest second = fixture.otherServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNull("the other origin gets no token", second.getHeader("Approov-Token"));
+        assertLoggedWithoutTheSecret();
     }
 
     @Test
@@ -112,6 +115,6 @@ public class LogRedaction370Test {
         RecordedRequest retry = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("control: the retry is substituted afresh", SECRET, retry.getRequestUrl().queryParameter("key"));
         assertEquals("Bearer renewed", retry.getHeader("Authorization"));
-        assertRebuildLoggedWithoutTheSecret();
+        assertLoggedWithoutTheSecret();
     }
 }

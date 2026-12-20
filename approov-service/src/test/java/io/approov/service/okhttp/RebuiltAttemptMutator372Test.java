@@ -42,10 +42,10 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A network attempt that OkHttp or the app rebuilt (a redirect, an Authenticator retry, or a URL changed by an
- * app interceptor added after the Approov one) calls the processed request callback of the mutator again,
- * whatever supportsProtectionRefresh returns, so a header the callback renamed is kept on the wire. The stale
- * protection refresh still calls the callback again only if the mutator supports a refresh.
+ * Each network attempt (a redirect or an Authenticator retry) calls the processed request callback of the
+ * mutator, so a header the callback renamed is kept on the wire. A URL changed by an app interceptor is
+ * changed before the network attempt, so the callback runs once. A request held before it is sent is
+ * processed once, at send time.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -73,7 +73,7 @@ public class RebuiltAttemptMutator372Test {
     }
 
     // an app mutator that moves the Approov token to another header and counts the calls to its processed
-    // request callback; it does not override supportsProtectionRefresh, so the interface default (false) applies
+    // request callback
     static final class RenamingMutator implements ApproovServiceMutator {
         final AtomicInteger processed = new AtomicInteger();
 
@@ -170,7 +170,7 @@ public class RebuiltAttemptMutator372Test {
     }
 
     @Test
-    public void aUrlChangedByALaterAppInterceptorCallsTheCallbackAgain() throws Exception {
+    public void aUrlChangedByALaterAppInterceptorCallsTheCallbackOnce() throws Exception {
         start();
         RenamingMutator mutator = new RenamingMutator();
         ApproovService.setServiceMutator(mutator);
@@ -184,12 +184,11 @@ public class RebuiltAttemptMutator372Test {
         RecordedRequest recorded = take();
         assertEquals("control: the interceptor changed the URL", "/changed", recorded.getPath());
         assertRenamed("the changed request", recorded);
-        assertEquals("the callback runs on the first pass and on the rebuilt attempt", 2,
-                mutator.processed.get());
+        assertEquals("the callback runs once, for the one network attempt", 1, mutator.processed.get());
     }
 
     @Test
-    public void aStaleRequestIsSentUnchangedForAMutatorThatDoesNotSupportARefresh() throws Exception {
+    public void aHeldRequestIsProcessedOnceAtSendTime() throws Exception {
         start();
         RenamingMutator mutator = new RenamingMutator();
         ApproovService.setServiceMutator(mutator);
@@ -204,8 +203,8 @@ public class RebuiltAttemptMutator372Test {
 
         send(ApproovService.getOkHttpClient(), request("/data"));
         assertRenamed("the held request", take());
-        assertEquals("the stale refresh does not call the callback again", 1, mutator.processed.get());
-        assertEquals("the stale refresh fetches no new token", 1, sdk.count("fetchApproovTokenAndWait"));
+        assertEquals("the callback runs once, at send time", 1, mutator.processed.get());
+        assertEquals("one token fetch", 1, sdk.count("fetchApproovTokenAndWait"));
     }
 
     @Test

@@ -18,6 +18,7 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -198,7 +199,11 @@ public class CanonicalMessages370Test {
                 .url(fixture.protectedServer.url("/start?user=someone")).build()).execute()) {
             assertEquals(200, response.code());
         }
-        assertTrue(logged("Request rebuilt for a new origin: reapplying Approov protection"));
+        // the redirect hop is processed like any other request, and no log line quotes a URL
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            assertFalse("query logged: " + item.msg, item.msg.contains("someone"));
+            assertFalse("redirect target logged: " + item.msg, item.msg.contains("/next"));
+        }
     }
 
     @Test

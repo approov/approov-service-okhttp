@@ -19,7 +19,6 @@ package io.approov.service.okhttp;
 
 import java.util.List;
 
-import okhttp3.Headers;
 
 // ApproovRequestMutations holds the changes made to a request by Approov, such as the token header and the
 // substituted headers and query parameters
@@ -42,14 +41,6 @@ public class ApproovRequestMutations {
     // the query parameters substituted with secure strings, or null if none
     private List<String> substitutionQueryParamKeys;
 
-    // true if the layer is protecting the request again for a stale protection refresh, false for the
-    // first protection or a rebuilt attempt, such as a redirect or a retry
-    private boolean protectionRefresh;
-
-    // the headers that the decisions of a combined signer added on the first pass, which a stale protection
-    // refresh restores when it does not call the processed request hook of those decisions again, or null
-    private Headers decisionsHeaders;
-
     /**
      * Gets a copy of these mutations that is not changed by later calls to the setters of this object. The
      * layer keeps such a copy of what it applied to a request, since the service mutator may change the
@@ -67,48 +58,7 @@ public class ApproovRequestMutations {
         copy.originalURL = originalURL;
         copy.substitutionQueryParamKeys = (substitutionQueryParamKeys != null)
                 ? new java.util.ArrayList<>(substitutionQueryParamKeys) : null;
-        copy.protectionRefresh = protectionRefresh;
-        copy.decisionsHeaders = decisionsHeaders;
         return copy;
-    }
-
-    /**
-     * Gets whether the layer is protecting the request again for a stale protection refresh. A rebuilt
-     * attempt, such as a redirect or a retry, is protected as for the first time.
-     *
-     * @return true for a stale protection refresh, false for the first protection or a rebuilt attempt
-     */
-    boolean isProtectionRefresh() {
-        return protectionRefresh;
-    }
-
-    /**
-     * Sets whether the layer is protecting the request again for a stale protection refresh.
-     *
-     * @param protectionRefresh is true for a stale protection refresh
-     */
-    void setProtectionRefresh(boolean protectionRefresh) {
-        this.protectionRefresh = protectionRefresh;
-    }
-
-    /**
-     * Gets the headers that the decisions of a combined signer added to the request on its first pass.
-     *
-     * @return the headers, or null if none were recorded
-     */
-    Headers getDecisionsHeaders() {
-        return decisionsHeaders;
-    }
-
-    /**
-     * Sets the headers that the decisions of a combined signer added to the request on its first pass, so that
-     * a stale protection refresh can restore them without calling the processed request hook of the decisions
-     * again.
-     *
-     * @param decisionsHeaders is the headers, or null if there are none
-     */
-    void setDecisionsHeaders(Headers decisionsHeaders) {
-        this.decisionsHeaders = decisionsHeaders;
     }
 
     /**
