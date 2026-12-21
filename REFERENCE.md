@@ -24,7 +24,7 @@ Some requests are never failed by a token fetch:
 * A token fetch failure for a host that is not one of your Approov API domains goes out unchanged. Your API domains are the keys of the SDK pin set, not counting the `*` key. If the pin set is empty or cannot be read, no host counts. No standard mutator aborts such a request. An exception raised there by the `CLOSE_FAILURE` decisions is ignored, even in a custom mutator that inherits or calls them. Only an exception your own mutator throws from `handleInterceptorFetchTokenResult` aborts it, which is an opt-in.
 * A request to an API you added with `-noApproovToken` (status `UNPROTECTED_URL`) gets its secure strings and its pins, but no Approov header.
 * A request to a host you have not added to Approov (status `UNKNOWN_URL`) is sent unchanged.
-* A WebSocket upgrade request (`Upgrade: websocket`) is sent untouched, with no token fetch, because OkHttp does not run the pinning interceptor for a WebSocket connection.
+* OkHttp skips network interceptors for WebSocket connections. The package forwards a WebSocket upgrade request (`Upgrade: websocket`) unchanged and does not fetch a token.
 
 Whatever mutator is installed, these other exceptions can reach your code from a request:
 
@@ -232,14 +232,41 @@ OkHttpClient getOkHttpClient(String builderName)
 fun getOkHttpClient(builderName: String): OkHttpClient
 ```
 
+## networkInterceptor
+Gets a new Approov interceptor for an `OkHttpClient` that your app builds itself. Use it if you cannot get the client from `getOkHttpClient`, for example because a library builds the client.
+
+Add the interceptor once with `addNetworkInterceptor`. Make it the last network interceptor on the builder. Call `initialize` before you make protected requests. Immediately before each network attempt, the interceptor adds the Approov token, substitutes secure strings, signs the request and checks the pins. If you use `addInterceptor`, each request fails with `ApproovException` (`Approov interceptor added as an application interceptor: use addNetworkInterceptor`).
+
+OkHttp does not run network interceptors for a WebSocket upgrade or for a response that it serves fully from its cache. Those requests get no Approov processing.
+
+**Java:**
+```Java
+Interceptor networkInterceptor()
+```
+
+**Kotlin:**
+```kotlin
+fun networkInterceptor(): Interceptor
+```
+
+For example:
+
+```kotlin
+val client = OkHttpClient.Builder()
+    .addInterceptor(authInterceptor)
+    .addNetworkInterceptor(loggingInterceptor)
+    .addNetworkInterceptor(ApproovService.networkInterceptor())
+    .build()
+```
+
+If you use Retrofit, give that client to the Retrofit builder.
+
 ## setOkHttpClientBuilder
 Sets the `OkHttpClient.Builder` used to build the default Approov `OkHttpClient`. Use it to add your own interceptors and properties. Call it after `initialize`, which resets the builders. It takes effect on the next `getOkHttpClient` call.
 
-`getOkHttpClient` adds the Approov interceptors to the builder you pass, after removing any it added before:
-* The Approov token interceptor goes after the builder's application interceptors.
-* The Approov freshness and pinning interceptors go after the builder's network interceptors, so they run last, just before transmission.
+`getOkHttpClient` adds one Approov network interceptor to the builder you pass, after removing any Approov interceptor that is already on it. The Approov interceptor goes after the builder's network interceptors, so it runs last, immediately before each network attempt is sent. The package adds no application interceptor.
 
-So your code at the network layer, such as a logger or an inspector, sees each attempt before Approov strips or refreshes its protection. On a redirect to another host, it sees the original host's token and secure strings before Approov removes them. The builder's network interceptors also run after signing. They must not change a signed header, the URL or the body.
+Thus your interceptors, at the application layer and at the network layer, see each request without the Approov token, the secure strings or the signature. The Approov interceptor signs the request as your network interceptors left it, so the signature covers the headers on the wire.
 
 **Java:**
 ```Java
@@ -280,7 +307,7 @@ The standard mutator is `ApproovServiceMutator.DEFAULT`, and passing `null` puts
 
 Message signing is a mutator too, [ApproovDefaultMessageSigning](#approovdefaultmessagesigning). Installing another mutator removes it.
 
-A request keeps the mutator that was installed when the package first processed it. A redirect, a retry and the pinning hook for that request all use it, even if another mutator is installed while the request is in flight. A new mutator applies to requests processed after the call.
+The package keeps the same mutator from the first time it processes a request. Redirects, retries and pin checks use that mutator even if you install another one while the request is in flight. The new mutator applies to requests that the package first processes after the call.
 
 Three standard mutators are provided:
 
@@ -492,7 +519,7 @@ fun setBindingHeader(header: String)
 ## setStaleProtectionRefreshPeriod
 **Deprecated.** This method has no effect.
 
-The package processes each network attempt immediately before OkHttp sends it. A request that is held, for example during device doze or in a queue of your app, gets its Approov token and any message signature when it is sent. Thus there is no stale protection to refresh. The method stays so that existing calls compile. It will be removed in a later major release.
+The package processes each network attempt immediately before OkHttp sends it. Device doze or an app queue can delay a request. The package gets the token and any message signature when it sends the request, so no refresh is necessary. Existing calls still compile. A later major release will remove this method.
 
 **Java:**
 ```Java
@@ -567,7 +594,9 @@ Adds the `key` of a query parameter whose value is replaced by a [secure string]
 
 A cleartext (`http`) request, or one whose token fetch returned `BAD_URL`, goes out as the app wrote it. If the server redirects it to `https`, the package protects the redirect as a new request, and calls the `handleInterceptorProcessedRequest` of the mutator for it.
 
-A redirect target URL is used exactly as the server sent it. Its query values are never looked up, even under a substitution query parameter. If the server echoes a secure string into it, the secure string is not changed back to the placeholder.
+The package substitutes query parameters on the first network attempt of a call, and on a later attempt to the same URL. The first attempt must have the scheme, host, port and path of the request that you passed to `newCall`. If an interceptor of your app changes one of these, the placeholder is sent.
+
+The package normally uses the redirect target URL exactly as the server sent it. It skips secure string lookups for query values, even for parameters that you configured for substitution. One exception applies when OkHttp follows a redirect from its `Cache`. If only the query changes, the package cannot detect the redirect and looks up the query values. If the server echoes a secure string in the URL, the package does not restore the placeholder.
 
 If your client has an OkHttp `Cache`, a response to a request whose query carries a substituted secure string is stored with the secret in its URL, unless the request says `Cache-Control: no-store`.
 
@@ -936,7 +965,7 @@ If a direct method hook (`handleFetchTokenResult`, `handleFetchSecureStringResul
 | `boolean handleInterceptorHeaderSubstitutionResult(TokenFetchResult, String header) throws ApproovException` | Consulted only on a `SUCCESS` or `UNPROTECTED_URL` request over `https`. `true` for `SUCCESS`. `false` for every other status; the status name then replaces the placeholder, after any required prefix, and the request goes ahead. Never throws. An override may throw an `ApproovException` to abort. An override that returns `true` for a result with no secure string is treated as `false`. One that returns `false` on `SUCCESS` leaves the placeholder |
 | `boolean handleInterceptorQueryParamSubstitutionResult(TokenFetchResult, String queryKey) throws ApproovException` | as for headers |
 | `Request handleInterceptorProcessedRequest(Request, ApproovRequestMutations) throws ApproovException` | returns the request unchanged; `ApproovDefaultMessageSigning` signs here |
-| `boolean supportsProtectionRefresh()` | `false`; `true` for `DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED`. The package does not call it. It stays so that existing overrides compile |
+| `boolean supportsProtectionRefresh()` | Returns `false` by default. `DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED` return `true`. The package does not call this method. Existing overrides still compile. |
 | `boolean handlePinningShouldProcessRequest(Request)` | `true` |
 | `void handlePrecheckResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` and `UNKNOWN_KEY` |
 | `void handleFetchTokenResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` |
@@ -1017,7 +1046,7 @@ ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFa
         ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
 ```
 
-Every request that carries the Approov token header is signed after all the other changes the package makes, so the signature covers what is sent. That includes a request to one of your Approov API domains that goes ahead after a failed token fetch, whose token header holds an empty token or the status. A request is signed again whenever its protection is reapplied: on a redirect within a protected domain, an authenticator retry or a stale protection refresh. With `combined(decisions)`, a redirect or a retry also calls the `handleInterceptorProcessedRequest` of `decisions` again first.
+The package signs each request that carries the Approov token header after it makes all other changes. The signature covers the values that the package sends. This includes requests to your Approov API domains that proceed when the package cannot get a token. The token header then contains an empty token or the status. The package signs each network attempt, including redirects within a protected domain and authenticator retries. With `combined(decisions)`, the signer calls `handleInterceptorProcessedRequest` on `decisions` again before it signs a redirect or retry.
 
 Signing is off unless you install it. The signer makes the interface default decisions, the same as `CLOSE_FAILURE`. Installing another mutator, passing `null` to `setServiceMutator` or calling `initialize` removes it. To sign under other decisions, use `combined(decisions)`, or call the signer from your own mutator (see [sign with other decisions](ADVANCED.md#sign-with-other-decisions)).
 

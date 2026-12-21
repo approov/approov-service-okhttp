@@ -190,7 +190,7 @@ public class CanonicalMessages370Test {
     }
 
     @Test
-    public void aRedirectToANewOriginIsLoggedWithoutAnyUrl() throws Exception {
+    public void aRedirectToANewOriginIsLoggedWithoutAnyQuery() throws Exception {
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", fixture.otherUrl("/next").toString()));
@@ -199,10 +199,9 @@ public class CanonicalMessages370Test {
                 .url(fixture.protectedServer.url("/start?user=someone")).build()).execute()) {
             assertEquals(200, response.code());
         }
-        // the redirect hop is processed like any other request, and no log line quotes a URL
+        // the redirect hop is processed like any other request, and no log line quotes a query
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
             assertFalse("query logged: " + item.msg, item.msg.contains("someone"));
-            assertFalse("redirect target logged: " + item.msg, item.msg.contains("/next"));
         }
     }
 

@@ -179,7 +179,7 @@ ApproovService.setServiceMutator(
         ApproovDefaultMessageSigning.combined(ApproovServiceMutator.ALWAYS_PROCEED));
 ```
 
-If `decisions` is a mutator of your own, the signer calls its `handleInterceptorProcessedRequest` again on each network attempt, such as a redirect or an authenticator retry, and then signs.
+If you supply a custom `decisions` mutator, the signer calls its `handleInterceptorProcessedRequest` before signing each network attempt. This includes redirects and authenticator retries.
 
 ## Header names
 
@@ -265,7 +265,7 @@ ApproovService.setBindingHeader("Authorization")
 
 Each request's token is bound to that request's own header value. This holds even when requests with different values are in flight at once, as during an OAuth token refresh.
 
-The SDK holds one binding value for the whole app. So for every request that carries the binding header, the package sets the value and fetches the token as one step. It does this on the first attempt, and whenever the request's protection is reapplied: on a stale protection refresh, a redirect or an authenticator retry. Do not call `setDataHashInToken` or `fetchToken` while requests that carry the binding header are in flight, as that can bind a token to the wrong value.
+The SDK holds one binding value for the whole app. So for every request that carries the binding header, the package sets the value and fetches the token as one step. It does this on the first attempt, and on each later attempt, such as a redirect or an authenticator retry. Do not call `setDataHashInToken` or `fetchToken` while requests that carry the binding header are in flight, as that can bind a token to the wrong value.
 
 The call logs `setBindingHeader <name>` at `DEBUG` under the `ApproovService` tag, and the token your backend receives carries the `pay` claim.
 
@@ -301,7 +301,7 @@ Connection checks still apply to excluded requests on domains added to Approov. 
 
 ## Connection validation
 
-The pinning interceptor checks the TLS connection to each domain you added to Approov. The interceptor checks against the certificate public keys configured for the domain. For a domain with none defined, it falls back to the Managed Trust Roots.
+The Approov interceptor checks the TLS connection to each domain you added to Approov. The interceptor checks against the certificate public keys configured for the domain. For a domain with none defined, it falls back to the Managed Trust Roots.
 
 It is on by default for every domain you added to Approov. A request whose connection fails the check fails with `SSLPeerUnverifiedException`, the same exception that OkHttp's own `CertificatePinner` throws. A certificate that OS trust rejects fails earlier, with `SSLHandshakeException`.
 
@@ -340,7 +340,7 @@ The hooks:
 | `handleInterceptorShouldProcessRequest` | whether a request gets Approov processing at all (by default, every request that is not excluded) |
 | `handleInterceptorFetchTokenResult` | given the token fetch result, whether to send the request with its Approov headers, send it without them, or abort it |
 | `handleInterceptorHeaderSubstitutionResult`, `handleInterceptorQueryParamSubstitutionResult` | whether to apply a secure string substitution |
-| `handleInterceptorProcessedRequest` | final changes to the processed request. The signer signs here, so a mutator that calls it makes its own changes first |
+| `handleInterceptorProcessedRequest` | final changes to the processed request. The signer signs here, so a mutator that calls it makes its own changes first. A change to the host, the port, the method or the body fails the request |
 | `supportsProtectionRefresh` | not called. It stays so that existing overrides compile (see [setStaleProtectionRefreshPeriod](REFERENCE.md#setstaleprotectionrefreshperiod)) |
 | `handlePinningShouldProcessRequest` | whether Approov connection checks (Managed Trust Roots or configured public keys) apply to a request |
 | `handlePrecheckResult`, `handleFetchTokenResult`, `handleFetchSecureStringResult`, `handleFetchCustomJWTResult` | how the direct methods turn a result into an exception |
@@ -366,7 +366,7 @@ adb shell setprop log.tag.ApproovService DEBUG
 The package never logs a token. For each request it processes, it logs the [loggable form](https://docs.approov.io/core-concepts/approov-tokens/architecture-and-security/#loggable-tokens) of the result. Its `arc` claim, the [Attestation Response Code](https://docs.approov.io/app-integration/frontend/attestation/#attestation-response-code), tells why attestation gave that result. The direct methods, such as `fetchToken`, log only the status. For example:
 
 ```
-D/ApproovTokenInterceptor: Token for https://api.example.com/v1/items: {"did":"...","exp":1757400000,"arc":"IXPSB7TRK26LXE3M", ...,"sip":"a1b2c3"}
+D/ApproovInterceptor: Token for https://api.example.com/v1/items: {"did":"...","exp":1757400000,"arc":"IXPSB7TRK26LXE3M", ...,"sip":"a1b2c3"}
 ```
 
 The URL in the line is the request URL without its user info, query or fragment. So no query value, such as a substituted secure string or personal data, is logged.

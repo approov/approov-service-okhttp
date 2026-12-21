@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import okhttp3.Request;
+import okhttp3.mockwebserver.MockResponse;
 
 /**
  * A RuntimeException thrown by the app's own service mutator
@@ -298,6 +299,7 @@ public class MutatorRuntimeException370Test {
             ThrowingMutator mutator = new ThrowingMutator("supportsProtectionRefresh",
                     () -> new IllegalStateException("must not be called"));
             ApproovService.setServiceMutator(mutator);
+            fixture.server.enqueue(new MockResponse().setBody("ok"));
             RequestPathProbe.Outcome outcome = probe.run(
                     new Request.Builder().url(fixture.server.url("/p")).build(), enqueued);
             assertNull("supportsProtectionRefresh was called: " + outcome, mutator.lastThrown);

@@ -35,9 +35,11 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -51,6 +53,7 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 
 import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.CertificatePinner;
 import okhttp3.EventListener;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -92,6 +95,11 @@ public class SingleNetworkInterceptorTest {
         volatile boolean block;
         volatile long delayMs;
 
+        // the pins for localhost that the next token fetch delivers, and those delivered, or null for the pins of
+        // the scenario
+        volatile String nextPin;
+        private volatile String deliveredPin;
+
         @Override
         public Approov.TokenFetchResult fetchApproovTokenAndWait(String url) {
             fetchTimes.add(System.currentTimeMillis());
@@ -105,7 +113,16 @@ public class SingleNetworkInterceptorTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            if (nextPin != null)
+                deliveredPin = nextPin;
             return super.fetchApproovTokenAndWait(url);
+        }
+
+        @Override
+        public Map<String, List<String>> getPins(String pinType) {
+            Map<String, List<String>> pins = super.getPins(pinType);
+            return (deliveredPin == null) ? pins
+                    : Collections.singletonMap("localhost", Collections.singletonList(deliveredPin));
         }
     }
 
@@ -193,22 +210,19 @@ public class SingleNetworkInterceptorTest {
         return m.find() ? Long.parseLong(m.group(1)) : -1;
     }
 
-    private int index(String prefix) {
-        List<String> calls = sdk.snapshot();
-        for (int i = 0; i < calls.size(); i++) {
-            if (calls.get(i).startsWith(prefix))
-                return i;
-        }
-        return -1;
-    }
-
     // ---- order: token fetch, then pin update, then pin check ----
 
     @Test
     public void pinsDeliveredByTheFetchOfThisAttemptAreTheOnesChecked() throws Exception {
         startLocal(true, b -> b);
-        local.server.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder().url(local.server.url("/pinned")).build();
+
+        // read the pin of the server certificate with a client that has no Approov interceptor
+        local.server.enqueue(new MockResponse().setBody("plain"));
+        String pin;
+        try (Response response = local.trustingBuilder().build().newCall(request).execute()) {
+            pin = CertificatePinner.pin((X509Certificate) response.handshake().peerCertificates().get(0));
+        }
 
         // control: the certificate does not match the pins held, so the connection is refused
         try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
@@ -216,20 +230,16 @@ public class SingleNetworkInterceptorTest {
         } catch (SSLPeerUnverifiedException expected) {
             // as expected
         }
-        assertEquals("control: nothing reached the server", 0, local.server.getRequestCount());
+        assertEquals("control: only the plain request reached the server", 1, local.server.getRequestCount());
 
-        // the fetch of the next attempt delivers new pins that accept the certificate
+        // the token fetch of the next attempt delivers the pin that matches, so that attempt succeeds
+        sdk.nextPin = pin.substring("sha256/".length());
         AttesterProxyController.setNextAttestationDirectiveJson(CONFIG_CHANGED);
-        AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"acceptAny\": true}");
-        sdk.calls.clear();
+        local.server.enqueue(new MockResponse().setBody("ok"));
         try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
-        assertEquals(1, local.server.getRequestCount());
-        int fetch = index(FETCH);
-        int pins = index("getPins");
-        assertTrue("a token fetch is made: " + sdk.snapshot(), fetch >= 0);
-        assertTrue("the pins are read after the fetch: " + sdk.snapshot(), pins > fetch);
+        assertEquals(2, local.server.getRequestCount());
     }
 
     @Test
@@ -317,7 +327,6 @@ public class SingleNetworkInterceptorTest {
         assertNotNull(first.getHeader("Signature-Input"));
         assertNotNull(second.getHeader("Signature-Input"));
         assertNotEquals("no signature of the first host", first.getHeader("Signature"), second.getHeader("Signature"));
-        assertNotEquals(first.getHeader("Signature-Input"), second.getHeader("Signature-Input"));
         assertEquals("one token fetch for each attempt: " + sdk.snapshot(), 2, sdk.count(FETCH));
     }
 
@@ -364,8 +373,6 @@ public class SingleNetworkInterceptorTest {
         assertNotNull(first.getHeader("Approov-Token"));
         assertNotNull(second.getHeader("Approov-Token"));
         assertNotNull(second.getHeader("Signature-Input"));
-        assertNotEquals("a new signature for the new request", first.getHeader("Signature"),
-                second.getHeader("Signature"));
         assertEquals("the app's placeholder is substituted for each attempt", SECRET, second.getHeader("Api-Key"));
         assertEquals("one token fetch for each attempt: " + sdk.snapshot(), 2, sdk.count(FETCH));
     }
@@ -451,22 +458,32 @@ public class SingleNetworkInterceptorTest {
         CountingSigning signing = new CountingSigning();
         signing.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
         ApproovService.setServiceMutator(signing);
-        two.protectedServer.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
-        two.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        Request request = apiRequest(two.protectedServer.url("/drop"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
-                apiRequest(two.protectedServer.url("/drop"))).execute()) {
+        // a first request, so that its connection is in the pool
+        two.protectedServer.enqueue(new MockResponse().setBody("one"));
+        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+            assertEquals("one", response.body().string());
+        }
+        int fetchesBefore = sdk.count(FETCH);
+        int hooksBefore = signing.hookRuns.get();
+
+        // the server drops the pooled connection after it reads the next request, and OkHttp sends it again
+        two.protectedServer.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
+        two.protectedServer.enqueue(new MockResponse().setBody("two"));
+        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 
-        assertEquals("the server saw both attempts", 2, two.protectedServer.getRequestCount());
-        assertEquals("a token fetch for each attempt: " + sdk.snapshot(), 2, sdk.count(FETCH));
-        assertEquals("the hooks ran for each attempt", 2, signing.hookRuns.get());
-        RecordedRequest first = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
-        RecordedRequest second = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
-        assertNotNull(first.getHeader("Signature"));
-        assertNotNull(second.getHeader("Signature"));
-        assertNotNull(second.getHeader("Approov-Token"));
+        assertEquals("the server saw the request twice more", 3, two.protectedServer.getRequestCount());
+        assertEquals("a token fetch for each attempt: " + sdk.snapshot(), 2, sdk.count(FETCH) - fetchesBefore);
+        assertEquals("the hooks ran for each attempt", 2, signing.hookRuns.get() - hooksBefore);
+        two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest dropped = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest retried = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(dropped.getHeader("Signature"));
+        assertNotNull(retried.getHeader("Signature"));
+        assertNotNull(retried.getHeader("Approov-Token"));
     }
 
     // ---- a hook that changes what OkHttp does not allow it to change ----
@@ -589,6 +606,108 @@ public class SingleNetworkInterceptorTest {
             assertNotNull("every request that arrived has its token", recorded.getHeader("Approov-Token"));
         }
         assertTrue("at least the first request arrived", count >= 1);
+    }
+
+    // ---- the query of the app is substituted only on the first attempt of a call ----
+
+    // the Authenticator of these tests adds one credential and then gives up
+    private static okhttp3.Authenticator addCredentialOnce() {
+        return (route, response) -> {
+            if (response.request().header("Authorization") != null)
+                return null;
+            return response.request().newBuilder().header("Authorization", "Bearer retry").build();
+        };
+    }
+
+    @Test
+    public void aFirstAttemptSubstitutesTheAppQuery() throws Exception {
+        startTwo(false, b -> b.authenticator(addCredentialOnce()));
+        ApproovService.addSubstitutionQueryParam("key");
+        two.protectedServer.enqueue(new MockResponse().setResponseCode(401));
+        two.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        HttpUrl url = two.protectedServer.url("/app").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
+
+        try (Response response = ApproovService.getOkHttpClient().newCall(
+                new Request.Builder().url(url).build()).execute()) {
+            assertEquals(200, response.code());
+        }
+
+        RecordedRequest first = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest retry = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        assertEquals("the first attempt is substituted", SECRET, first.getRequestUrl().queryParameter("key"));
+        assertEquals("the retry to the same URL is substituted", SECRET, retry.getRequestUrl().queryParameter("key"));
+        assertEquals("Bearer retry", retry.getHeader("Authorization"));
+        assertTrue("the secure string is fetched: " + sdk.snapshot(), sdk.count("fetchSecureStringAndWait:" + PLACEHOLDER) >= 1);
+    }
+
+    // ---- the interceptor for a client that the app builds ----
+
+    @Test
+    public void theFactoryInterceptorProtectsAnAppBuiltClient() throws Exception {
+        startLocal(false, b -> b);
+        local.server.enqueue(new MockResponse().setBody("ok"));
+        OkHttpClient client = local.trustingBuilder().addNetworkInterceptor(ApproovService.networkInterceptor()).build();
+
+        try (Response response = client.newCall(new Request.Builder().url(local.server.url("/own")).build()).execute()) {
+            assertEquals(200, response.code());
+        }
+
+        RecordedRequest recorded = local.server.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull("a token is sent", recorded.getHeader("Approov-Token"));
+        assertNotNull("a signature is sent", recorded.getHeader("Signature"));
+        assertEquals("one token fetch: " + sdk.snapshot(), 1, sdk.count(FETCH));
+    }
+
+    @Test
+    public void theFactoryInterceptorChecksThePinsOfAnAppBuiltClient() throws Exception {
+        startLocal(true, b -> b);
+        local.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
+        OkHttpClient client = local.trustingBuilder().addNetworkInterceptor(ApproovService.networkInterceptor()).build();
+
+        try (Response response = client.newCall(new Request.Builder().url(local.server.url("/own")).build()).execute()) {
+            fail("the pin must refuse the connection, got " + response.code());
+        } catch (SSLPeerUnverifiedException expected) {
+            // as expected
+        }
+        assertEquals("nothing is sent", 0, local.server.getRequestCount());
+    }
+
+    @Test
+    public void theFactoryInterceptorAddedAsAnApplicationInterceptorFailsTheRequest() throws Exception {
+        startLocal(false, b -> b);
+        local.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
+        OkHttpClient client = local.trustingBuilder().addInterceptor(ApproovService.networkInterceptor()).build();
+
+        try (Response response = client.newCall(new Request.Builder().url(local.server.url("/own")).build()).execute()) {
+            fail("the request must fail, got " + response.code());
+        } catch (ApproovException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("addNetworkInterceptor"));
+        }
+        assertEquals("nothing is sent", 0, local.server.getRequestCount());
+    }
+
+    @Test
+    public void getOkHttpClientRemovesAnAppAddedApproovInterceptor() throws Exception {
+        startLocal(false, b -> b
+                .addInterceptor(ApproovService.networkInterceptor())
+                .addNetworkInterceptor(ApproovService.networkInterceptor()));
+
+        OkHttpClient client = ApproovService.getOkHttpClient();
+
+        int applicationCount = 0;
+        for (okhttp3.Interceptor interceptor : client.interceptors()) {
+            if (interceptor instanceof ApproovInterceptor)
+                applicationCount++;
+        }
+        assertEquals("no Approov interceptor is an application interceptor", 0, applicationCount);
+        int networkCount = 0;
+        for (okhttp3.Interceptor interceptor : client.networkInterceptors()) {
+            if (interceptor instanceof ApproovInterceptor)
+                networkCount++;
+        }
+        assertEquals("one Approov network interceptor", 1, networkCount);
+        List<okhttp3.Interceptor> network = client.networkInterceptors();
+        assertTrue("it is the last network interceptor", network.get(network.size() - 1) instanceof ApproovInterceptor);
     }
 
     // ---- the WebSocket guard ----

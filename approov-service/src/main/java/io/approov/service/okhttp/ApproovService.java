@@ -25,6 +25,7 @@ import com.criticalblue.approovsdk.Approov;
 import java.io.IOException;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1649,12 +1650,15 @@ public class ApproovService {
                 okHttpBuilder = new OkHttpClient.Builder();
             }
 
-            // remove any existing ApproovInterceptor from a builder that the app reuses
-            List<Interceptor> interceptors = okHttpBuilder.networkInterceptors();
-            Iterator<Interceptor> iter = interceptors.iterator();
-            while (iter.hasNext()) {
-                if (iter.next() instanceof ApproovInterceptor)
-                    iter.remove();
+            // remove any existing ApproovInterceptor from a builder that the app reuses, or to which the app added
+            // one, so that only the one added below processes the requests
+            for (List<Interceptor> interceptors : Arrays.asList(okHttpBuilder.interceptors(),
+                    okHttpBuilder.networkInterceptors())) {
+                Iterator<Interceptor> iter = interceptors.iterator();
+                while (iter.hasNext()) {
+                    if (iter.next() instanceof ApproovInterceptor)
+                        iter.remove();
+                }
             }
 
             // the Approov interceptor is always added, even before initialization and in bypass mode, as it
@@ -1688,6 +1692,21 @@ public class ApproovService {
     public static synchronized OkHttpClient getOkHttpClient() {
         return getOkHttpClient(DEFAULT_BUILDER_NAME);
     }
+
+    /**
+     * Gets a new Approov interceptor for an OkHttpClient that the app builds itself. Add it once, with
+     * addNetworkInterceptor, as the last network interceptor of the builder, so that it processes each network
+     * attempt immediately before it is sent. It adds the Approov token and any secure strings and message
+     * signature, and checks the pins. A request fails with an ApproovException if the interceptor is added with
+     * addInterceptor. OkHttp does not run network interceptors for a WebSocket upgrade or for a response served
+     * fully from its cache, so those get no Approov processing. A client from getOkHttpClient already has the
+     * interceptor.
+     *
+     * @return the Approov network interceptor
+     */
+    public static Interceptor networkInterceptor() {
+        return new ApproovInterceptor();
+    }
 }
 
 // network interceptor that adds Approov tokens, substitutes headers and query parameters, signs and pins; it is
@@ -1699,15 +1718,16 @@ class ApproovInterceptor implements Interceptor {
 
     /**
      * The state that the attempts of one call share: the service mutator in force at the first attempt, so that
-     * a mutator change while the call is in flight never applies to its later attempts, and the target of a
-     * redirect that the previous attempt received, whose query is the server's and not the app's.
+     * a mutator change while the call is in flight never applies to its later attempts, and the URL of the first
+     * attempt, as the app's query placeholders are only substituted on an attempt to that URL.
      */
     private static final class CallState {
         final ApproovServiceMutator mutator;
-        HttpUrl redirectTarget;
+        final HttpUrl firstURL;
 
-        CallState(ApproovServiceMutator mutator) {
+        CallState(ApproovServiceMutator mutator, HttpUrl firstURL) {
             this.mutator = mutator;
+            this.firstURL = firstURL;
         }
     }
 
@@ -1722,40 +1742,68 @@ class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Gets the state of a call, creating it at the first attempt with the current service mutator.
+     * Gets the state of a call, creating it at the first attempt with the current service mutator and the URL of
+     * that attempt.
      *
      * @param call is the call of the attempt, or null if there is none
+     * @param url is the URL of the attempt
      * @return the state of the call
      */
-    private CallState callState(Call call) {
+    private CallState callState(Call call, HttpUrl url) {
         if (call == null)
-            return new CallState(ApproovService.getServiceMutator());
+            return new CallState(ApproovService.getServiceMutator(), url);
         synchronized (callStates) {
             CallState state = callStates.get(call);
             if (state == null) {
-                state = new CallState(ApproovService.getServiceMutator());
+                state = new CallState(ApproovService.getServiceMutator(), url);
                 callStates.put(call, state);
             }
             return state;
         }
     }
 
+    /**
+     * Determines if the query of the first attempt of a call is the app's own. It is not if the attempt URL has
+     * a scheme, host, port or path that differs from the request the app passed to the call, as OkHttp can follow
+     * a redirect from its cache without a network attempt, so that the first attempt goes to the redirect target.
+     * The query is not compared, as an app interceptor can add to it, so a cached redirect that only changes the
+     * query is not detected.
+     *
+     * @param call is the call of the attempt, or null if there is none
+     * @param url is the URL of the first attempt
+     * @return true if the query of the first attempt is the app's own
+     */
+    private static boolean isAppURL(Call call, HttpUrl url) {
+        if (call == null)
+            return true;
+        HttpUrl app = call.request().url();
+        return app.scheme().equals(url.scheme()) && app.host().equals(url.host()) && (app.port() == url.port())
+                && app.encodedPath().equals(url.encodedPath());
+    }
+
     @Override
     public Response intercept(Chain chain) throws IOException {
+        // a network interceptor always runs on a connection, so an interceptor added with addInterceptor is a
+        // configuration error, as it would add the token without the pin check
+        if (chain.connection() == null) {
+            ApproovLog.e(TAG, "Approov interceptor added as an application interceptor: use addNetworkInterceptor");
+            throw new ApproovException("Approov interceptor added as an application interceptor: use addNetworkInterceptor");
+        }
+
         // before initialization and in bypass mode the request is sent without any Approov processing
         Request request = chain.request();
         if (!ApproovService.isApproovProtectionEnabled())
             return chain.proceed(request);
 
-        // the query of a redirect target is the server's, so none of its values is looked up as a secure string
-        // key; the URL of the request is compared before any substitution, as each attempt arrives without one
+        // the query placeholders are only those of the app: they are substituted on the first attempt of the call,
+        // if it goes to the URL the app requested, and on a later attempt to the same URL, such as an Authenticator
+        // retry; any other attempt, such as a redirect, has a query that can be the server's, so none of its values
+        // is looked up as a secure string key. The URL is compared before any substitution, as each attempt arrives
+        // without one
         Call call = chain.call();
-        CallState state = callState(call);
         HttpUrl url = request.url();
-        boolean appQuery;
-        synchronized (callStates) {
-            appQuery = !url.equals(state.redirectTarget);
-        }
+        CallState state = callState(call, url);
+        boolean appQuery = url.equals(state.firstURL) && isAppURL(call, state.firstURL);
 
         // OkHttp does not pass a WebSocket upgrade through the network interceptors, so a request that carries
         // the upgrade header is not a WebSocket call; it is forwarded without Approov changes, as before, but
@@ -1768,20 +1816,7 @@ class ApproovInterceptor implements Interceptor {
 
         // the pins are checked after the token fetch of this attempt, so that the pins it brings are used
         ApproovService.checkPins(chain, attempt, state.mutator);
-        Response response = chain.proceed(attempt);
-
-        // a redirect to another URL makes the next attempt of the call a redirect target
-        HttpUrl target = null;
-        String location = response.isRedirect() ? response.header("Location") : null;
-        if (location != null) {
-            target = url.resolve(location);
-            if (url.equals(target))
-                target = null;
-        }
-        synchronized (callStates) {
-            state.redirectTarget = target;
-        }
-        return response;
+        return chain.proceed(attempt);
     }
 
     /**

@@ -282,6 +282,27 @@ public class TargetUriWireUrl370Test {
     }
 
     @Test
+    public void theSignatureCoversTheContentTypeOnTheWire() throws Exception {
+        // an app network interceptor replaces the Content-Type after OkHttp sets it: the layer signs last, so the
+        // covered value is the one the server receives
+        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
+                .protocols(Collections.singletonList(Protocol.HTTP_1_1))
+                .addNetworkInterceptor(chain -> chain.proceed(chain.request().newBuilder()
+                        .header("Content-Type", "application/vnd.example+json").build())));
+        Received received = execute(new Request.Builder().url(url("/body"))
+                .post(RequestBody.create("{\"a\":1}", MediaType.get("application/json; charset=utf-8")))
+                .build());
+        assertEquals("application/vnd.example+json", received.header("Content-Type"));
+        for (Map.Entry<String, String> input : members(received.header("Signature-Input")).entrySet()) {
+            List<String> components = components(input.getValue());
+            assertTrue(input.getKey() + " must cover content-type: " + components, components.contains("content-type"));
+        }
+        // the signature base is rebuilt from the received headers, so it verifies only if the signed value is
+        // the one on the wire
+        verifyBothSignatures(received);
+    }
+
+    @Test
     public void contentLengthOkHttpRemovesForAChunkedBodyIsNotSigned() throws Exception {
         RequestBody unknownLength = new RequestBody() {
             @Override

@@ -6,18 +6,22 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ## [Unreleased]
 
+### Added
+- `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`. If you use `addInterceptor`, each request fails with an `ApproovException`.
+
 ### Changed
-- The package now does all of its request work in one OkHttp network interceptor, which is the last network interceptor of the client. It adds no application interceptor. Each network attempt gets its token, secure strings and signature immediately before it is sent, and the pins are checked after the token fetch of that attempt.
-- The mutator hooks run once for each network attempt (a retry, a redirect, an `Authenticator` retry), and each time on a request that carries no Approov change.
+- The package now uses one OkHttp network interceptor and adds no application interceptor. The network interceptor runs last. Immediately before each network attempt, it fetches the token, substitutes secure strings and signs the request. It then checks the pins for that attempt.
+- The mutator hooks run once per network attempt, including redirects and `Authenticator` retries. Each attempt starts with a request that has no Approov changes.
 - `Response.request()` shows the request without Approov headers or substituted secure strings. `Response.networkResponse().request()` shows the request that was sent.
 - A request that the mutator aborts now opens its connection first, because a network interceptor runs on an open connection. No HTTP request is sent. On HTTP/1.1 the abort closes that socket.
-- The default signer now covers `Content-Length` and `Content-Type` when the request carries them, because they are present at the network layer. A verifier that checks the headers it receives is not affected.
-- A call that the app cancels during the token fetch is not sent and fails with `IOException("Canceled")`.
+- The default signer now covers `Content-Length` and `Content-Type` when the request carries them, because they are present at the network layer. It signs the header values that are sent, also when an app network interceptor changes them. A verifier that checks the headers it receives is not affected.
+- The package substitutes secure strings in query parameters on the first network attempt and on later attempts to that same URL. The first attempt must match the scheme, host, port and path of the request passed to `newCall`. If an app interceptor changes any of these, the package sends the placeholder. It also sends the placeholder on later attempts to a different URL. This includes redirects and URL changes when an app interceptor resends a request. Header substitutions do not change.
+- If the app cancels a call during the token fetch, the package does not send the request. The call fails with `IOException("Canceled")`.
 - A `handleInterceptorProcessedRequest` that changes the host, the port, the method or the body fails the request with an `ApproovException`.
 - The interceptor logs under the `ApproovInterceptor` tag in place of `ApproovTokenInterceptor` and `ApproovFreshness`.
 
 ### Deprecated
-- `ApproovService.setStaleProtectionRefreshPeriod` has no effect. A held request gets fresh protection when it is sent.
+- `ApproovService.setStaleProtectionRefreshPeriod` has no effect. The package protects a held request immediately before OkHttp sends it.
 - The package does not call `ApproovServiceMutator.supportsProtectionRefresh`. The method stays so that existing overrides compile.
 
 ## [3.7.2] - 2026-12-07

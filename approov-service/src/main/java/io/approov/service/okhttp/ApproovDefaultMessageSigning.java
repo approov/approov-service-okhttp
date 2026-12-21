@@ -1156,34 +1156,14 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         }
 
         /**
-         * Gets the values of a header field as OkHttp will send them. The request is signed at the network layer,
-         * after the OkHttp BridgeInterceptor, which sets Content-Type from the media type of any body and
-         * Content-Length from its length, removing Content-Length if the body is sent chunked, whatever the app
-         * set. Those two fields are reported from the body as it sets them, so that the signature covers the
-         * values on the wire, while every other field is taken from the request.
+         * Gets the values of a header field as OkHttp will send them. The request is signed by the last network
+         * interceptor, after the OkHttp BridgeInterceptor and the app's own network interceptors, so its headers,
+         * Content-Type and Content-Length included, are the headers on the wire.
          *
          * @param name is the field name
          * @return the values of the field, or an empty list if it is not sent
          */
         private List<String> fieldValues(String name) {
-            RequestBody body = request.body();
-            if (body != null) {
-                if ("Content-Type".equalsIgnoreCase(name)) {
-                    okhttp3.MediaType type = body.contentType();
-                    if (type != null)
-                        return Collections.singletonList(type.toString());
-                } else if ("Content-Length".equalsIgnoreCase(name)) {
-                    long length;
-                    try {
-                        length = body.contentLength();
-                    } catch (IOException e) {
-                        // OkHttp fails the request on the same exception before sending
-                        return request.headers(name);
-                    }
-                    return (length != -1) ? Collections.singletonList(Long.toString(length))
-                            : Collections.<String>emptyList();
-                }
-            }
             return request.headers(name);
         }
 

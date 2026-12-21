@@ -102,9 +102,9 @@ public class ProtectedRequestReentry370Test {
     }
 
     @Test
-    public void aRequestSentAgainWithAChangedURLKeepsItsSecret() throws Exception {
-        // an app that builds the next page from response.request() changes the URL, so the layer cannot
-        // restore the placeholder; the secret is then not a key and is left as it is, as in 3.5.x
+    public void aRequestSentAgainWithAChangedURLIsNotSubstitutedAgain() throws Exception {
+        // an app that builds the next page from response.request() changes the URL, so the second network
+        // attempt goes to another URL than the first: its query is not looked up, and the placeholder is sent
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
         sdk = RecordingSdk.install();
@@ -133,6 +133,6 @@ public class ProtectedRequestReentry370Test {
         fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest again = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("2", again.getRequestUrl().queryParameter("page"));
-        assertEquals("the query keeps the secret", SECRET, again.getRequestUrl().queryParameter("key"));
+        assertEquals("the placeholder is not substituted again", PLACEHOLDER, again.getRequestUrl().queryParameter("key"));
     }
 }

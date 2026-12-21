@@ -321,6 +321,7 @@ public class SdkRuntimeException370Test {
             for (boolean enqueued : new boolean[] {true, false}) {
                 int before = fixture.server.getRequestCount();
                 sdk.fail("fetchApproovTokenAndWait", failure, 2);
+                fixture.server.enqueue(new MockResponse().setBody("ok"));
                 RequestPathProbe.Outcome outcome = probe.run(get("/p"), enqueued);
                 RuntimeException thrown = sdk.lastThrown;
                 sdk.clear();
