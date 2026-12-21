@@ -179,6 +179,13 @@ public class PublicSurface370Test {
     }
 
     @Test
+    public void theStaleProtectionRefreshIsRemoved() {
+        assertFalse(hasPublicMethod(ApproovService.class, "setStaleProtectionRefreshPeriod"));
+        assertFalse(hasPublicMethod(ApproovServiceMutator.class, "supportsProtectionRefresh"));
+        assertFalse(hasPublicMethod(ApproovDefaultMessageSigning.class, "supportsProtectionRefresh"));
+    }
+
+    @Test
     public void messageSigningIsTheServiceMutatorWithNoApproovServiceMethods() throws Exception {
         for (String name : new String[] {"enableMessageSigning", "disableMessageSigning", "isMessageSigningEnabled",
                 "putMessageSigningHostFactory"}) {
@@ -206,8 +213,7 @@ public class PublicSurface370Test {
         assertTrue("OkHttpComponentProvider is protected",
                 Modifier.isProtected(OkHttpComponentProvider.class.getModifiers()));
 
-        // signing is reapplied on a protection refresh, and the deprecated 3.5.8 entry point remains
-        assertTrue(new ApproovDefaultMessageSigning().supportsProtectionRefresh());
+        // the deprecated 3.5.8 entry point remains
         Method processedRequest = ApproovDefaultMessageSigning.class.getMethod("processedRequest", Request.class,
                 ApproovRequestMutations.class);
         assertTrue("processedRequest is deprecated", processedRequest.isAnnotationPresent(Deprecated.class));

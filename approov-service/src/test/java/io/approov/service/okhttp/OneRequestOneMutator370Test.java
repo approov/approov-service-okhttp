@@ -51,7 +51,6 @@ public class OneRequestOneMutator370Test {
     private static final class NamedMutator implements ApproovServiceMutator {
         final String name;
         final AtomicInteger processed = new AtomicInteger();
-        final AtomicInteger refreshAsked = new AtomicInteger();
         final AtomicInteger pinningAsked = new AtomicInteger();
         // the mutator to switch to during the first processed request callback, if any
         volatile ApproovServiceMutator switchTo;
@@ -68,12 +67,6 @@ public class OneRequestOneMutator370Test {
         }
 
         @Override
-        public boolean supportsProtectionRefresh() {
-            refreshAsked.incrementAndGet();
-            return true;
-        }
-
-        @Override
         public boolean handlePinningShouldProcessRequest(Request request) {
             pinningAsked.incrementAndGet();
             return true;
@@ -85,7 +78,7 @@ public class OneRequestOneMutator370Test {
     private TwoOriginFixture fixture;
 
     // starts the layer under the first mutator, which switches to the second during the first network attempt;
-    // if held, an app network interceptor also advances the clock past the old refresh period
+    // if held, an app network interceptor also advances the clock
     private void start(boolean held) throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
@@ -110,7 +103,6 @@ public class OneRequestOneMutator370Test {
 
     private void assertSecondNeverAsked() {
         assertEquals("the second mutator processed an attempt", 0, second.processed.get());
-        assertEquals("the second mutator was asked about refresh", 0, second.refreshAsked.get());
         assertEquals("the second mutator was asked about pinning", 0, second.pinningAsked.get());
     }
 
@@ -143,7 +135,6 @@ public class OneRequestOneMutator370Test {
         RecordedRequest held = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("the request is processed by the first mutator", "first", held.getHeader("Mutator"));
         assertEquals("processed once, at send time", 1, first.processed.get());
-        assertEquals("no refresh is asked", 0, first.refreshAsked.get());
         assertEquals("pinned under the first mutator", 1, first.pinningAsked.get());
         assertSecondNeverAsked();
     }

@@ -159,7 +159,7 @@ public class CleartextBadUrl371Test {
         assertSentAsWritten("signing", "REJECTED");
     }
 
-    // a mutator that makes the ALWAYS_PROCEED token decisions, does not support a refresh, and adds a header in
+    // a mutator that makes the ALWAYS_PROCEED token decisions and adds a header in
     // its processed request hook, counting the calls to it
     static final class ProceedingMutator implements ApproovServiceMutator {
         final AtomicInteger processed = new AtomicInteger();

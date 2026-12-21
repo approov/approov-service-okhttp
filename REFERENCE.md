@@ -82,7 +82,6 @@ Every `initialize` that is not ignored resets the configuration to its defaults,
 * the token header and prefix, and the trace header
 * `setUseApproovStatusIfNoToken`
 * the binding header
-* the stale protection refresh period
 * the service mutator, and so any message signing
 * substitution headers and query parameters, and exclusions
 * the value of `getLastARC()`
@@ -514,21 +513,6 @@ void setBindingHeader(String header)
 **Kotlin:**
 ```kotlin
 fun setBindingHeader(header: String)
-```
-
-## setStaleProtectionRefreshPeriod
-**Deprecated.** This method has no effect.
-
-The package processes each network attempt immediately before OkHttp sends it. Device doze or an app queue can delay a request. The package gets the token and any message signature when it sends the request, so no refresh is necessary. Existing calls still compile. A later major release will remove this method.
-
-**Java:**
-```Java
-void setStaleProtectionRefreshPeriod(long periodMS)
-```
-
-**Kotlin:**
-```kotlin
-fun setStaleProtectionRefreshPeriod(periodMS: Long)
 ```
 
 ## addSubstitutionHeader
@@ -965,7 +949,6 @@ If a direct method hook (`handleFetchTokenResult`, `handleFetchSecureStringResul
 | `boolean handleInterceptorHeaderSubstitutionResult(TokenFetchResult, String header) throws ApproovException` | Consulted only on a `SUCCESS` or `UNPROTECTED_URL` request over `https`. `true` for `SUCCESS`. `false` for every other status; the status name then replaces the placeholder, after any required prefix, and the request goes ahead. Never throws. An override may throw an `ApproovException` to abort. An override that returns `true` for a result with no secure string is treated as `false`. One that returns `false` on `SUCCESS` leaves the placeholder |
 | `boolean handleInterceptorQueryParamSubstitutionResult(TokenFetchResult, String queryKey) throws ApproovException` | as for headers |
 | `Request handleInterceptorProcessedRequest(Request, ApproovRequestMutations) throws ApproovException` | returns the request unchanged; `ApproovDefaultMessageSigning` signs here |
-| `boolean supportsProtectionRefresh()` | Returns `false` by default. `DEFAULT`, `CLOSE_FAILURE` and `ALWAYS_PROCEED` return `true`. The package does not call this method. Existing overrides still compile. |
 | `boolean handlePinningShouldProcessRequest(Request)` | `true` |
 | `void handlePrecheckResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` and `UNKNOWN_KEY` |
 | `void handleFetchTokenResult(TokenFetchResult) throws ApproovException` | throws for every status except `SUCCESS` |
@@ -1059,7 +1042,6 @@ A signature that cannot be produced is left out, and the request goes ahead with
 | `ApproovDefaultMessageSigning putHostFactory(String hostName, SignatureParametersFactory)` | the factory for one host, matched without regard to case and without the port. `null` removes it, so the default applies again. Returns the signer |
 | `protected SignatureParameters buildSignatureParameters(OkHttpComponentProvider, ApproovRequestMutations)` | The override point for choosing parameters per request. The default builds them with the factory for the request's host. Returning `null` leaves the request unsigned. Let a `RequiredBodyDigestException` from `super` propagate. See [choosing parameters per request](ADVANCED.md#message-signing) |
 | `Request handleInterceptorProcessedRequest(Request, ApproovRequestMutations) throws ApproovException` | signs the request. A mutator that calls it from its own `handleInterceptorProcessedRequest` makes its changes first; a subclass that overrides it makes its changes, then calls `super` |
-| `boolean supportsProtectionRefresh()` | `true`. The package does not call it |
 | `Request processedRequest(Request, ApproovRequestMutations) throws ApproovException` | deprecated; the same as `handleInterceptorProcessedRequest` |
 | `static SignatureParametersFactory generateDefaultSignatureParametersFactory()` | The default factory. It produces the install signature only. It covers the method and target URI; the token and trace headers; `Authorization`, `Content-Length` and `Content-Type` when present (the last two as OkHttp sends them, from the body); and a SHA-256 body digest when one can be computed (an empty body included). It adds `created` and a 15 second `expires` |
 | `static ApproovDefaultMessageSigning combined()` | a signer whose default factory adds both the install and the account signature. It makes the `ApproovServiceMutator.DEFAULT` decisions. Install it with `setServiceMutator` |

@@ -42,10 +42,9 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * Message signing under other decisions by composition, as ADVANCED.md documents it: an app mutator that
  * implements ApproovServiceMutator, makes the ALWAYS_PROCEED token decision, calls an
- * ApproovDefaultMessageSigning from its own processed request hook and supports a protection refresh. A
+ * ApproovDefaultMessageSigning from its own processed request hook. A
  * request is signed on SUCCESS, a failure that proceeds to an Approov API domain is signed over its empty
- * token header, and a same-origin redirect is signed again. A redirect calls the processed request hook again
- * whatever supportsProtectionRefresh returns, so it is signed again without the refresh support too.
+ * token header, and a same-origin redirect is signed again.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -70,21 +69,8 @@ public class SignerComposition370Test {
         }
 
         @Override
-        public boolean supportsProtectionRefresh() {
-            return true;
-        }
-
-        @Override
         public String toString() {
             return "ProceedAndSign";
-        }
-    }
-
-    // the same mutator without the refresh support, which the documentation warns against
-    static class ProceedAndSignWithoutRefresh extends ProceedAndSign {
-        @Override
-        public boolean supportsProtectionRefresh() {
-            return false;
         }
     }
 
@@ -183,21 +169,5 @@ public class SignerComposition370Test {
         assertInstallSigned("same-origin redirect", second);
         // the target URI is covered, so a signature made afresh for the target differs from the first hop's
         assertNotEquals("signed afresh for the target", first.getHeader("Signature"), second.getHeader("Signature"));
-    }
-
-    @Test
-    public void withoutRefreshSupportASameOriginRedirectIsStillSignedAgain() throws Exception {
-        start(new ProceedAndSignWithoutRefresh());
-        fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
-                .setHeader("Location", fixture.protectedServer.url("/next")));
-        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
-            assertEquals(200, response.code());
-        }
-        assertInstallSigned("control: first hop", fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS));
-        RecordedRequest second = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
-        assertNotNull("redirect not followed", second);
-        assertNotNull("the redirect is protected again", second.getHeader("Approov-Token"));
-        assertInstallSigned("same-origin redirect", second);
     }
 }

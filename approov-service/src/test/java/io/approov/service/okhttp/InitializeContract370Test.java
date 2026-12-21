@@ -366,7 +366,6 @@ public class InitializeContract370Test {
         ApproovService.addSubstitutionQueryParam("api_key");
         ApproovService.addExclusionURLRegex("^https://excluded\\.example\\.com/");
         ApproovService.setServiceMutator(mutator);
-        ApproovService.setStaleProtectionRefreshPeriod(1234);
         ApproovService.setOkHttpClientBuilder(builder);
         ApproovService.recordLastARC(resultWithArc("CONFIGUREDARC"));
         ApproovService.setLoggingLevel(ApproovLogLevel.ERROR);
@@ -382,7 +381,6 @@ public class InitializeContract370Test {
         assertEquals("Authorization", ApproovService.getBindingHeader());
         assertSame("the message signing mutator and its host factories are kept", mutator,
                 ApproovService.getServiceMutator());
-        assertEquals(1234, ApproovService.getStaleProtectionRefreshPeriod());
         assertSame("the cached client is kept", configuredClient, ApproovService.getOkHttpClient());
         assertEquals("the builder set before is the one used", 4321, ApproovService.getOkHttpClient().callTimeoutMillis());
         assertEquals("CONFIGUREDARC", ApproovService.getLastARC());
@@ -419,7 +417,6 @@ public class InitializeContract370Test {
         assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());
         assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
         assertFalse("message signing is off", ApproovService.getServiceMutator() instanceof ApproovDefaultMessageSigning);
-        assertEquals(3000, ApproovService.getStaleProtectionRefreshPeriod());
         assertEquals("", ApproovService.getLastARC());
         assertEquals("the logging level is not reset", ApproovLogLevel.ERROR, ApproovLog.getLevel());
         OkHttpClient client = ApproovService.getOkHttpClient();

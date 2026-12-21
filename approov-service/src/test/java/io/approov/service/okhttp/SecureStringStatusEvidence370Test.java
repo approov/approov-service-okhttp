@@ -341,7 +341,7 @@ public class SecureStringStatusEvidence370Test {
         assertEquals("the header goes back to the app's placeholder", PLACEHOLDER, second.getHeader("Api-Key"));
     }
 
-    // a client whose network layer holds every attempt for longer than the old refresh period, and then
+    // a client whose network layer holds every attempt, and then
     // answers the secure string fetches, made after the hold, with the given status, or the SDK value if null
     private OkHttpClient heldClient(Approov.TokenFetchStatus fetchStatus) {
         Interceptor hold = chain -> {

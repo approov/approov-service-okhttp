@@ -192,7 +192,6 @@ public class RebuiltAttemptMutator372Test {
         start();
         RenamingMutator mutator = new RenamingMutator();
         ApproovService.setServiceMutator(mutator);
-        ApproovService.setStaleProtectionRefreshPeriod(500);
         AtomicInteger attempts = new AtomicInteger();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
             if (attempts.getAndIncrement() == 0)

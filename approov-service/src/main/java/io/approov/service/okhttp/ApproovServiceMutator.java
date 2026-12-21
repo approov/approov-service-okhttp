@@ -56,13 +56,6 @@ public interface ApproovServiceMutator {
         public String toString() {
             return "ApproovServiceMutator.CLOSE_FAILURE";
         }
-
-        @Override
-        public boolean supportsProtectionRefresh() {
-            // the default handleInterceptorProcessedRequest makes no changes so it is trivially safe to
-            // invoke again
-            return true;
-        }
     };
 
     /**
@@ -101,13 +94,6 @@ public interface ApproovServiceMutator {
         public boolean handleInterceptorQueryParamSubstitutionResult(Approov.TokenFetchResult approovResults,
                 String queryKey) {
             return closeFailureSubstitution(approovResults, "Query parameter substitution for " + queryKey);
-        }
-
-        @Override
-        public boolean supportsProtectionRefresh() {
-            // the default handleInterceptorProcessedRequest makes no changes so it is trivially safe to
-            // invoke again
-            return true;
         }
     };
 
@@ -372,7 +358,9 @@ public interface ApproovServiceMutator {
     }
 
     /**
-     * Called after Approov has processed a network request, allowing further modifications.
+     * Called after Approov has processed a network request, allowing further modifications. It is called once
+     * for each network attempt (a retry, a redirect, an Authenticator retry), each time on a request that
+     * carries no Approov change from an earlier attempt, so it must be safe to repeat.
      *
      * @param request is the processed request
      * @param changes is the mutations applied to the request by Approov
@@ -383,19 +371,6 @@ public interface ApproovServiceMutator {
             throws ApproovException {
         // no further changes to the request are required
         return request;
-    }
-
-    /**
-     * Gets whether this mutator supports the stale protection refresh, which no longer exists. The package
-     * never calls this method: it processes every network attempt immediately before it is sent, so there is
-     * no stale protection refresh. Each attempt (a retry, a redirect, an Authenticator retry) calls
-     * handleInterceptorProcessedRequest once, on a request that carries no Approov change, so the callback
-     * must be safe to invoke once per attempt. The method is kept so that existing overrides still compile.
-     *
-     * @return the value is not used
-     */
-    default boolean supportsProtectionRefresh() {
-        return false;
     }
 
     /**

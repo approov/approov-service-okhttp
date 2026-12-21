@@ -20,7 +20,6 @@ package io.approov.service.okhttp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -37,15 +36,12 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLog;
-import org.robolectric.shadows.ShadowSystemClock;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
 import okhttp3.Request;
-import okhttp3.mockwebserver.MockResponse;
 
 /**
  * A RuntimeException thrown by the app's own service mutator
@@ -65,8 +61,7 @@ public class MutatorRuntimeException370Test {
     private RequestPathProbe probe;
 
     /**
-     * A mutator with the default decisions that throws from one chosen hook. It
-     * also reports support for protection refresh, which the layer must not ask.
+     * A mutator with the default decisions that throws from one chosen hook.
      */
     static final class ThrowingMutator implements ApproovServiceMutator {
         final String hook;
@@ -165,12 +160,6 @@ public class MutatorRuntimeException370Test {
         }
 
         @Override
-        public boolean supportsProtectionRefresh() {
-            tripUnchecked("supportsProtectionRefresh");
-            return true;
-        }
-
-        @Override
         public boolean handlePinningShouldProcessRequest(Request request) {
             tripUnchecked("handlePinningShouldProcessRequest");
             return ApproovServiceMutator.super.handlePinningShouldProcessRequest(request);
@@ -228,7 +217,6 @@ public class MutatorRuntimeException370Test {
             case "handleInterceptorQueryParamSubstitutionResult":
                 return new Request.Builder().url(fixture.server.url("/p?key=the-key")).build();
             default:
-                RequestPathProbe.networkInterceptor = null;
                 return new Request.Builder().url(fixture.server.url("/p")).build();
         }
     }
@@ -282,30 +270,6 @@ public class MutatorRuntimeException370Test {
             }
         }
         assertEquals(0, fixture.server.getRequestCount());
-    }
-
-    @Test
-    public void supportsProtectionRefreshIsNeverCalled() throws Exception {
-        // a request held past the old refresh period is processed once, at send time,
-        // and the layer does not ask the mutator about a refresh
-        ApproovService.setStaleProtectionRefreshPeriod(1);
-        RequestPathProbe.networkInterceptor = chain -> {
-            ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
-            return chain.proceed(chain.request());
-        };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
-                .addNetworkInterceptor(RequestPathProbe.networkInterceptor));
-        for (boolean enqueued : new boolean[] {true, false}) {
-            ThrowingMutator mutator = new ThrowingMutator("supportsProtectionRefresh",
-                    () -> new IllegalStateException("must not be called"));
-            ApproovService.setServiceMutator(mutator);
-            fixture.server.enqueue(new MockResponse().setBody("ok"));
-            RequestPathProbe.Outcome outcome = probe.run(
-                    new Request.Builder().url(fixture.server.url("/p")).build(), enqueued);
-            assertNull("supportsProtectionRefresh was called: " + outcome, mutator.lastThrown);
-            assertNull(outcome.toString(), outcome.failure);
-            fixture.server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
-        }
     }
 
     @Test

@@ -96,7 +96,7 @@ public class ChannelReapply370Test {
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
     }
 
-    // a client whose network layer holds every attempt for longer than the old refresh period, and
+    // a client whose network layer holds every attempt for 10 seconds, and
     // answers the token fetch, which is made after the hold, with the status
     private static OkHttpClient heldClient(String fetchStatus) {
         Interceptor hold = chain -> {

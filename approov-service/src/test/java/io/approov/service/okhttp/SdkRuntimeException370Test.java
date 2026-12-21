@@ -313,10 +313,8 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    public void staleRefreshPeriodAddsNoTokenFetch() throws Exception {
-        // the deprecated period has no effect: one network attempt makes one token
-        // fetch, so a failure armed for the second fetch is never reached
-        ApproovService.setStaleProtectionRefreshPeriod(1);
+    public void oneNetworkAttemptMakesOneTokenFetch() throws Exception {
+        // a failure armed for the second token fetch is never reached
         for (Supplier<RuntimeException> failure : FAILURES) {
             for (boolean enqueued : new boolean[] {true, false}) {
                 int before = fixture.server.getRequestCount();

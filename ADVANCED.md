@@ -224,7 +224,6 @@ You normally initialize the package once. Call `initialize` and handle any excep
 * exclusion regular expressions
 * the service mutator, and so message signing
 * the logging level
-* the stale protection refresh period
 * the `OkHttpClient` builders
 
 Until your configuration calls run, requests use the defaults.
@@ -242,7 +241,6 @@ Each `initialize` that succeeds resets these settings to their defaults:
 * `setUseApproovStatusIfNoToken`
 * the substitutions and the exclusions
 * the service mutator
-* the stale protection refresh period
 * the client builders
 
 It also drops cached clients and clears `getLastARC()`. It keeps the logging level. Any other setting made before `initialize` is lost.
@@ -341,7 +339,6 @@ The hooks:
 | `handleInterceptorFetchTokenResult` | given the token fetch result, whether to send the request with its Approov headers, send it without them, or abort it |
 | `handleInterceptorHeaderSubstitutionResult`, `handleInterceptorQueryParamSubstitutionResult` | whether to apply a secure string substitution |
 | `handleInterceptorProcessedRequest` | final changes to the processed request. The signer signs here, so a mutator that calls it makes its own changes first. A change to the host, the port, the method or the body fails the request |
-| `supportsProtectionRefresh` | not called. It stays so that existing overrides compile (see [setStaleProtectionRefreshPeriod](REFERENCE.md#setstaleprotectionrefreshperiod)) |
 | `handlePinningShouldProcessRequest` | whether Approov connection checks (Managed Trust Roots or configured public keys) apply to a request |
 | `handlePrecheckResult`, `handleFetchTokenResult`, `handleFetchSecureStringResult`, `handleFetchCustomJWTResult` | how the direct methods turn a result into an exception |
 

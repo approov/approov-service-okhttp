@@ -62,7 +62,7 @@ import okio.Okio;
  *         ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
  * </pre>
  * Every request carrying the Approov token header is signed after all the other changes Approov makes, so
- * that the signature covers what is sent, and again whenever its protection is refreshed. It makes the
+ * that the signature covers what is sent. Each network attempt is signed. It makes the
  * standard request decisions of the interface defaults; subclass it to change them as well.
  * <p>
  * The default factory produces the install signature (ECDSA P-256 with a per app installation key held in
@@ -328,16 +328,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             // the signing decisions keep their own type rather than being reported as a failing mutator hook
             throw ApproovService.standardDecision(e);
         }
-    }
-
-    /**
-     * The package no longer calls this method (see ApproovServiceMutator.supportsProtectionRefresh).
-     *
-     * @return true
-     */
-    @Override
-    public boolean supportsProtectionRefresh() {
-        return true;
     }
 
     /**

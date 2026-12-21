@@ -20,9 +20,9 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - A `handleInterceptorProcessedRequest` that changes the host, the port, the method or the body fails the request with an `ApproovException`.
 - The interceptor logs under the `ApproovInterceptor` tag in place of `ApproovTokenInterceptor` and `ApproovFreshness`.
 
-### Deprecated
-- `ApproovService.setStaleProtectionRefreshPeriod` has no effect. The package protects a held request immediately before OkHttp sends it.
-- The package does not call `ApproovServiceMutator.supportsProtectionRefresh`. The method stays so that existing overrides compile.
+### Removed
+- `ApproovService.setStaleProtectionRefreshPeriod`. Remove the call from your app. The package protects a held request immediately before OkHttp sends it, so no refresh is necessary.
+- `ApproovServiceMutator.supportsProtectionRefresh`. Remove the override from your mutator. The package calls `handleInterceptorProcessedRequest` for each network attempt.
 
 ## [3.7.2] - 2026-12-07
 

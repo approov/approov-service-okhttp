@@ -57,7 +57,7 @@ import okhttp3.mockwebserver.RecordedRequest;
  * The signer makes the decisions of another mutator: every decision hook calls the hook of that mutator, and
  * its processed request hook calls the one of that mutator first and then signs the result. Each network
  * attempt, such as a redirect, calls the processed request hook of that mutator and is signed. A request held
- * before it is sent is processed once, at send time, whatever that mutator says about a refresh.
+ * before it is sent is processed once, at send time.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -162,12 +162,6 @@ public class CombinedSigning371Test {
         }
 
         @Override
-        public boolean supportsProtectionRefresh() {
-            record("supportsProtectionRefresh");
-            return false;
-        }
-
-        @Override
         public boolean handlePinningShouldProcessRequest(Request request) {
             record("handlePinningShouldProcessRequest", request);
             return false;
@@ -188,7 +182,7 @@ public class CombinedSigning371Test {
     }
 
     @Test
-    public void everyHookOfTheMutatorInterfaceIsForwardedOnTheFirstPassExceptTheRefreshSupport() throws Exception {
+    public void everyHookOfTheMutatorInterfaceIsForwarded() throws Exception {
         start();
         Approov.TokenFetchResult success = success();
         Request request = request("/data");
@@ -196,7 +190,7 @@ public class CombinedSigning371Test {
         ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning(decisions);
         Set<String> hooks = new TreeSet<>();
         for (Method hook : ApproovServiceMutator.class.getDeclaredMethods()) {
-            if (!hook.isDefault() || hook.getName().equals("supportsProtectionRefresh"))
+            if (!hook.isDefault())
                 continue;
             hooks.add(hook.getName());
             Class<?>[] types = hook.getParameterTypes();
@@ -264,48 +258,14 @@ public class CombinedSigning371Test {
                 decisions.hooks);
     }
 
-    @Test
-    public void theSignerSupportsAProtectionRefreshWhateverTheDecisions() {
-        RecordingDecisions decisions = new RecordingDecisions();
-        assertFalse("control: the app's mutator does not support a refresh", decisions.supportsProtectionRefresh());
-        decisions.hooks.clear();
-        assertTrue(new ApproovDefaultMessageSigning(decisions).supportsProtectionRefresh());
-        assertEquals("the signer answers itself", Collections.emptyList(), decisions.hooks);
-    }
-
-    @Test
-    public void theProcessedRequestHookIsCalledForDecisionsThatDoNotSupportARefresh() throws Exception {
-        start();
-        Request request = request("/data");
-        ApproovRequestMutations changes = new ApproovRequestMutations();
-        RecordingDecisions decisions = new RecordingDecisions();
-        ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning(decisions);
-        // a request without a token header is not signed, so the result is the request of the decisions
-        assertSame("the decisions made their change", decisions.processed,
-                signer.handleInterceptorProcessedRequest(request, changes));
-        assertEquals("the decisions were not asked whether they support a refresh",
-                Collections.singletonList("handleInterceptorProcessedRequest"), decisions.hooks);
-    }
-
-    // an app mutator that adds a header in its processed request hook, counts the calls to that hook and answers
-    // the refresh question as it is told (the layer does not ask it)
+    // an app mutator that adds a header in its processed request hook and counts the calls to that hook
     static final class CountingDecisions implements ApproovServiceMutator {
-        final boolean refresh;
         final AtomicInteger processed = new AtomicInteger();
-
-        CountingDecisions(boolean refresh) {
-            this.refresh = refresh;
-        }
 
         @Override
         public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
             processed.incrementAndGet();
             return request.newBuilder().header("Decisions", "app").build();
-        }
-
-        @Override
-        public boolean supportsProtectionRefresh() {
-            return refresh;
         }
     }
 
@@ -328,7 +288,7 @@ public class CombinedSigning371Test {
         return recorded;
     }
 
-    // sends a request that an app network interceptor holds for longer than the old stale protection refresh period, under a
+    // sends a request that an app network interceptor holds for 10 seconds, under a
     // combined signer that makes the given decisions, and gets the request as the server received it
     private RecordedRequest sendHeld(ApproovServiceMutator decisions) throws Exception {
         start();
@@ -356,8 +316,8 @@ public class CombinedSigning371Test {
     }
 
     @Test
-    public void aSameOriginRedirectIsProcessedAgainByDecisionsThatDoNotSupportARefresh() throws Exception {
-        CountingDecisions decisions = new CountingDecisions(false);
+    public void aSameOriginRedirectIsProcessedAgainByTheDecisions() throws Exception {
+        CountingDecisions decisions = new CountingDecisions();
         List<RecordedRequest> recorded = sendRedirected(decisions);
         assertEquals("the processed request hook of the decisions runs for each request", 2,
                 decisions.processed.get());
@@ -369,19 +329,8 @@ public class CombinedSigning371Test {
     }
 
     @Test
-    public void aSameOriginRedirectIsProcessedAgainByDecisionsThatSupportARefresh() throws Exception {
-        CountingDecisions decisions = new CountingDecisions(true);
-        List<RecordedRequest> recorded = sendRedirected(decisions);
-        assertEquals("the processed request hook of the decisions runs for each request", 2,
-                decisions.processed.get());
-        assertEquals("app", recorded.get(1).getHeader("Decisions"));
-        assertSignedWithBoth("the redirect", recorded.get(1));
-    }
-
-    @Test
-    public void aHeldRequestIsProcessedAndSignedOnceByDecisionsThatDoNotSupportARefresh()
-            throws Exception {
-        CountingDecisions decisions = new CountingDecisions(false);
+    public void aHeldRequestIsProcessedAndSignedOnce() throws Exception {
+        CountingDecisions decisions = new CountingDecisions();
         RecordedRequest recorded = sendHeld(decisions);
         assertEquals("the processed request hook of the decisions runs once", 1, decisions.processed.get());
         assertEquals("the request is signed once, at send time", 1,
@@ -393,7 +342,7 @@ public class CombinedSigning371Test {
 
     @Test
     public void aHeldRequestThatIsRedirectedIsProcessedOncePerAttempt() throws Exception {
-        CountingDecisions decisions = new CountingDecisions(false);
+        CountingDecisions decisions = new CountingDecisions();
         start();
         ApproovService.setServiceMutator(ApproovDefaultMessageSigning.combined(decisions));
         AtomicInteger attempts = new AtomicInteger();
@@ -418,16 +367,6 @@ public class CombinedSigning371Test {
         assertEquals("the processed request hook of the decisions runs once for each attempt",
                 2, decisions.processed.get());
         assertSignedWithBoth("the redirect", redirect);
-    }
-
-    @Test
-    public void aHeldRequestIsProcessedOnceByDecisionsThatSupportARefresh() throws Exception {
-        CountingDecisions decisions = new CountingDecisions(true);
-        RecordedRequest recorded = sendHeld(decisions);
-        assertEquals("the processed request hook of the decisions runs once", 1,
-                decisions.processed.get());
-        assertEquals("app", recorded.getHeader("Decisions"));
-        assertSignedWithBoth("the held request", recorded);
     }
 
     @Test

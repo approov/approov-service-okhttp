@@ -75,11 +75,6 @@ public class ApproovService {
     // name for the default builder
     private static final String DEFAULT_BUILDER_NAME = "_default";
 
-    // default period in milliseconds after which a request held between being protected and being sent
-    // has its protection refreshed, which must be comfortably less than both the Approov token lifetime
-    // and the default message signature expiry (15s)
-    private static final long DEFAULT_STALE_PROTECTION_REFRESH_MS = 3000;
-
     // true once any initialize has succeeded, including bypass mode with an empty account ID
     private static boolean approovServiceEnabled = false;
 
@@ -113,9 +108,6 @@ public class ApproovService {
 
     // any header to be used for binding in Approov tokens or null if not set
     private static String bindingHeader = null;
-
-    // the value last set with the deprecated setStaleProtectionRefreshPeriod, which has no effect
-    private static long staleProtectionRefreshMS = DEFAULT_STALE_PROTECTION_REFRESH_MS;
 
     // the mutator used to control the ApproovService behaviour at key points in the flow
     private static ApproovServiceMutator serviceMutator = ApproovServiceMutator.DEFAULT;
@@ -566,7 +558,6 @@ public class ApproovService {
         useApproovStatusIfNoToken = false;
         approovTokenPrefix = APPROOV_TOKEN_PREFIX;
         bindingHeader = null;
-        staleProtectionRefreshMS = DEFAULT_STALE_PROTECTION_REFRESH_MS;
         serviceMutator = ApproovServiceMutator.DEFAULT;
         substitutionHeaders = new HashMap<>();
         substitutionQueryParams = new HashMap<>();
@@ -590,7 +581,6 @@ public class ApproovService {
         useApproovStatusIfNoToken = false;
         approovTokenPrefix = APPROOV_TOKEN_PREFIX;
         bindingHeader = null;
-        staleProtectionRefreshMS = DEFAULT_STALE_PROTECTION_REFRESH_MS;
         serviceMutator = ApproovServiceMutator.DEFAULT;
         substitutionHeaders = new HashMap<>();
         substitutionQueryParams = new HashMap<>();
@@ -943,29 +933,6 @@ public class ApproovService {
      */
     static synchronized String getBindingHeader() {
         return bindingHeader;
-    }
-
-    /**
-     * Sets the stale protection refresh period. This has no effect: the Approov interceptor processes every
-     * network attempt immediately before it is sent, so a held request never carries an old token or
-     * signature. The value is kept only so that existing calls still compile.
-     *
-     * @param periodMS is the refresh period in milliseconds, which is not used
-     * @deprecated the period has no effect and this method will be removed in a later major release
-     */
-    @Deprecated
-    public static synchronized void setStaleProtectionRefreshPeriod(long periodMS) {
-        ApproovLog.d(TAG, "setStaleProtectionRefreshPeriod " + periodMS);
-        staleProtectionRefreshMS = periodMS;
-    }
-
-    /**
-     * Gets the stale protection refresh period last set, which has no effect.
-     *
-     * @return the refresh period in milliseconds
-     */
-    static synchronized long getStaleProtectionRefreshPeriod() {
-        return staleProtectionRefreshMS;
     }
 
     /**

@@ -182,7 +182,7 @@ public class TokenBindingAtomicity370Test {
     @Test
     public void aHeldRequestBindsAndFetchesAtomicallyToo() throws Exception {
         ApproovService.setBindingHeader("Authorization");
-        // every attempt is held past the old refresh period, so the token on the wire
+        // every attempt is held for 10 seconds, so the token on the wire
         // is the one fetched at send time, after the hold
         Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
