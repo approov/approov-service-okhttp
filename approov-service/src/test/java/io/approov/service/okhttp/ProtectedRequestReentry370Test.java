@@ -41,7 +41,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  * auth-refresh interceptor does on a 401, hands the layer a request it already
  * protected: its substitution header and query parameter hold the secure string,
  * not the placeholder. The layer protects it again from the placeholders and sends
- * one token, one status header and one signature of each kind.
+ * one token, one status header and one signature of each kind. A request sent again
+ * with a changed URL has the app's query, so its placeholders are substituted too.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -109,9 +110,9 @@ public class ProtectedRequestReentry370Test {
     }
 
     @Test
-    public void aRequestSentAgainWithAChangedURLIsNotSubstitutedAgain() throws Exception {
-        // an app that builds the next page from response.request() changes the URL, so the second network
-        // attempt goes to another URL than the first: its query is not looked up, and the placeholder is sent
+    public void aRequestSentAgainWithAChangedURLIsSubstituted() throws Exception {
+        // an app that builds the next page from response.request() changes the URL: a request that an app
+        // interceptor sends has the app's query, so its placeholder is substituted
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
         sdk = RecordingSdk.install();
@@ -140,6 +141,8 @@ public class ProtectedRequestReentry370Test {
         fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest again = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("2", again.getRequestUrl().queryParameter("page"));
-        assertEquals("the placeholder is not substituted again", PLACEHOLDER, again.getRequestUrl().queryParameter("key"));
+        assertEquals("the app's placeholder is substituted", SECRET, again.getRequestUrl().queryParameter("key"));
+        assertEquals("every secure string fetch is for the placeholder", sdk.count("fetchSecureStringAndWait"),
+                sdk.count("fetchSecureStringAndWait:" + PLACEHOLDER));
     }
 }

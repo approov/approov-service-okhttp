@@ -358,6 +358,9 @@ public class SingleNetworkInterceptorTest {
         assertNotNull(first.getHeader("Approov-Token"));
         assertNotNull(second.getHeader("Approov-Token"));
         assertNotNull(second.getHeader("Signature-Input"));
+        // Signature-Input can be the same for two hops in one second, so the signatures are compared
+        assertNotNull(first.getHeader("Signature"));
+        assertNotEquals("each hop has its own signature", first.getHeader("Signature"), second.getHeader("Signature"));
         assertEquals("the app's placeholder is substituted for each attempt", SECRET, second.getHeader("Api-Key"));
         assertEquals("one token fetch for each attempt: " + sdk.snapshot(), 2, sdk.count(FETCH));
     }
@@ -543,7 +546,7 @@ public class SingleNetworkInterceptorTest {
         assertTrue("at least the first request arrived", count >= 1);
     }
 
-    // ---- the query of the app is substituted only on the first attempt of a call ----
+    // ---- the query of the app is substituted on each attempt that has the app's query ----
 
     // the Authenticator of these tests adds one credential and then gives up
     private static okhttp3.Authenticator addCredentialOnce() {

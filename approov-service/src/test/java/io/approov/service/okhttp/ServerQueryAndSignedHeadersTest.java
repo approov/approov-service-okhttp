@@ -45,8 +45,9 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * The query of a redirect target is the server's, so its values are never looked up as secure string keys: not on
- * an Authenticator retry of the target, not when an app network interceptor adds a parameter to it, and not when
- * the redirect comes from the OkHttp cache. The signature covers the headers that the server receives.
+ * an Authenticator retry of the target, and not when an app network interceptor adds a parameter to it. A redirect
+ * that OkHttp follows from its cache never reaches the layer, so the next attempt counts as the app's. The
+ * signature covers the headers that the server receives.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -134,19 +135,22 @@ public class ServerQueryAndSignedHeadersTest {
     }
 
     @Test
-    public void redirectQueryStaysLiteralWhenTheRedirectComesFromCache() throws Exception {
+    public void aRedirectFromTheCacheIsNotSeenSoTheTargetQueryCountsAsTheApps() throws Exception {
+        // OkHttp follows a cached redirect without a network attempt, so the layer does not see it: the first
+        // network attempt of the second call goes to the target, and its query counts as the app's
         try (Cache cache = new Cache(temporaryFolder.newFolder(), 1024 * 1024)) {
             builder.cache(cache);
             server.enqueue(redirect().setHeader("Cache-Control", "max-age=3600").setBody("go"));
             server.enqueue(new MockResponse().setBody("ok").setHeader("Cache-Control", "no-store"));
             followRedirect();
             assertEquals("/initial", nextRequest().getPath());
-            assertEquals(TARGET, nextRequest().getPath());
+            assertEquals("a redirect the layer sees keeps the server's query", TARGET, nextRequest().getPath());
 
             server.enqueue(new MockResponse().setBody("ok"));
             followRedirect();
             assertEquals(1, cache.hitCount());
-            assertEquals(TARGET, nextRequest().getPath());
+            assertEquals("the documented limit: the value is looked up as the app's", "/target?key=sample-value",
+                    nextRequest().getPath());
         }
     }
 

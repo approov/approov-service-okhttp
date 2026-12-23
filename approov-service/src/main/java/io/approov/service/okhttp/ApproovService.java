@@ -1532,16 +1532,76 @@ class ApproovInterceptor implements Interceptor {
 
     /**
      * The state that the attempts of one call share: the request configuration read at the first attempt, so that a
-     * change while the call is in flight never applies to its later attempts, and the URL of the first attempt, as
-     * the app's query placeholders are only substituted on an attempt to that URL.
+     * change while the call is in flight never applies to its later attempts, and what decides who owns the query of
+     * each attempt. The query of a redirect target is the server's, and so is the query of a follow-up to the same
+     * URL, such as an Authenticator retry or a 408 retry. Every other attempt has the app's query: the first attempt,
+     * a request that an app interceptor sends, also with a changed URL, and a follow-up to the same URL as one of
+     * those. The attempts of one call are sequential, and the state is only read and changed under its own lock.
      */
     private static final class CallState {
         final ApproovService.RequestConfig config;
-        final HttpUrl firstURL;
 
-        CallState(ApproovService.RequestConfig config, HttpUrl firstURL) {
+        // the URL of the latest attempt, before any substitution, or null before the first attempt
+        private HttpUrl lastURL;
+
+        // true if the query of the latest attempt is the app's own
+        private boolean lastAppQuery = true;
+
+        // the resolved Location of a redirect response to the latest attempt, or null if it was not a redirect
+        private HttpUrl redirectTarget;
+
+        CallState(ApproovService.RequestConfig config) {
             this.config = config;
-            this.firstURL = firstURL;
+        }
+
+        /**
+         * Starts an attempt and determines if its query is the app's own.
+         *
+         * @param url is the URL of the attempt, before any substitution
+         * @return true if the query is the app's own, false if it is the server's
+         */
+        synchronized boolean startAttempt(HttpUrl url) {
+            boolean appQuery;
+            if ((redirectTarget != null) && isSameResource(url, redirectTarget) && !url.equals(lastURL)) {
+                // a redirect target that the server sent; the query is not compared, as an app network interceptor
+                // can add to it
+                appQuery = false;
+            } else if (url.equals(lastURL)) {
+                // a follow-up to the same URL keeps the owner of the query, which includes a redirect to the same URL,
+                // as its query is the one already sent
+                appQuery = lastAppQuery;
+            } else {
+                // the first attempt, or a request that an app interceptor sends
+                appQuery = true;
+            }
+            lastURL = url;
+            lastAppQuery = appQuery;
+            redirectTarget = null;
+            return appQuery;
+        }
+
+        /**
+         * Determines if two URLs have the same scheme, host, port and path, whatever their queries.
+         *
+         * @param a is the first URL
+         * @param b is the second URL
+         * @return true if only the queries or the fragments can differ
+         */
+        private static boolean isSameResource(HttpUrl a, HttpUrl b) {
+            return a.scheme().equals(b.scheme()) && a.host().equals(b.host()) && (a.port() == b.port())
+                    && a.encodedPath().equals(b.encodedPath());
+        }
+
+        /**
+         * Records the response to an attempt, so that the next attempt is known to be a redirect target if it goes
+         * to the scheme, host, port and path of the resolved Location.
+         *
+         * @param url is the URL of the attempt, before any substitution
+         * @param response is the response to the attempt
+         */
+        synchronized void endAttempt(HttpUrl url, Response response) {
+            String location = response.isRedirect() ? response.header("Location") : null;
+            redirectTarget = (location != null) ? url.resolve(location) : null;
         }
     }
 
@@ -1556,20 +1616,18 @@ class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Gets the state of a call, creating it at the first attempt with the current request configuration and the URL
-     * of that attempt.
+     * Gets the state of a call, creating it at the first attempt with the current request configuration.
      *
      * @param call is the call of the attempt, or null if there is none
-     * @param url is the URL of the attempt
      * @return the state of the call
      */
-    private CallState callState(Call call, HttpUrl url) {
+    private CallState callState(Call call) {
         if (call == null)
-            return new CallState(ApproovService.snapshotRequestConfig(), url);
+            return new CallState(ApproovService.snapshotRequestConfig());
         synchronized (callStates) {
             CallState state = callStates.get(call);
             if (state == null) {
-                state = new CallState(ApproovService.snapshotRequestConfig(), url);
+                state = new CallState(ApproovService.snapshotRequestConfig());
                 callStates.put(call, state);
             }
             return state;
@@ -1577,22 +1635,19 @@ class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Determines if the query of the first attempt of a call is the app's own. It is not if the attempt URL has
-     * a scheme, host, port or path that differs from the request the app passed to the call, as OkHttp can follow
-     * a redirect from its cache without a network attempt, so that the first attempt goes to the redirect target.
-     * The query is not compared, as an app interceptor can add to it, so a cached redirect that only changes the
-     * query is not detected.
+     * Sends an attempt and records its response in the state of the call.
      *
-     * @param call is the call of the attempt, or null if there is none
-     * @param url is the URL of the first attempt
-     * @return true if the query of the first attempt is the app's own
+     * @param chain is the network chain of the attempt
+     * @param attempt is the attempt as it is to be sent
+     * @param state is the state of the call
+     * @param url is the URL of the attempt, before any substitution
+     * @return the response
+     * @throws IOException if the attempt fails
      */
-    private static boolean isAppURL(Call call, HttpUrl url) {
-        if (call == null)
-            return true;
-        HttpUrl app = call.request().url();
-        return app.scheme().equals(url.scheme()) && app.host().equals(url.host()) && (app.port() == url.port())
-                && app.encodedPath().equals(url.encodedPath());
+    private static Response proceed(Chain chain, Request attempt, CallState state, HttpUrl url) throws IOException {
+        Response response = chain.proceed(attempt);
+        state.endAttempt(url, response);
+        return response;
     }
 
     /**
@@ -1625,22 +1680,21 @@ class ApproovInterceptor implements Interceptor {
         if (!ApproovService.isApproovProtectionEnabled())
             return chain.proceed(request);
 
-        // the query placeholders are only those of the app: they are substituted on the first attempt of the call,
-        // if it goes to the URL the app requested, and on a later attempt to the same URL, such as an Authenticator
-        // retry; any other attempt, such as a redirect, has a query that can be the server's, so none of its values
-        // is looked up as a secure string key. The URL is compared before any substitution, as each attempt arrives
-        // without one
+        // the query placeholders are only those of the app, so the values of a query that the server sent, in a
+        // redirect, are never looked up as secure string keys. The URL is compared before any substitution, as each
+        // attempt arrives without one. A redirect that OkHttp follows from its cache never reaches this interceptor,
+        // so the next attempt counts as the app's
         Call call = chain.call();
         HttpUrl url = request.url();
-        CallState state = callState(call, url);
+        CallState state = callState(call);
+        boolean appQuery = state.startAttempt(url);
 
         // an excluded request is sent untouched and is not pinned: the pins are only updated by a token fetch,
         // which an excluded request does not make, so pinning it could make its host unreachable after a pin change
         if (state.config.isExcluded(url)) {
             ApproovLog.d(TAG, "Request to " + url.host() + " excluded from Approov processing and pinning");
-            return chain.proceed(request);
+            return proceed(chain, request, state, url);
         }
-        boolean appQuery = url.equals(state.firstURL) && isAppURL(call, state.firstURL);
 
         // OkHttp does not pass a WebSocket upgrade through the network interceptors, so a request that carries
         // the upgrade header is not a WebSocket call; it is forwarded without Approov changes, as before, but
@@ -1654,7 +1708,7 @@ class ApproovInterceptor implements Interceptor {
         // the pins are checked after the token fetch of this attempt, so that the pins it brings are used
         ApproovService.checkPins(chain, attempt);
         checkCanceled(call, "before the attempt is sent", url);
-        return chain.proceed(attempt);
+        return proceed(chain, attempt, state, url);
     }
 
     /**
@@ -1670,8 +1724,8 @@ class ApproovInterceptor implements Interceptor {
      *
      * @param request is the attempt to protect, carrying no Approov protection
      * @param config is the request configuration of the call
-     * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
-     * target the server sent
+     * @param appQuery is true if the query of the request URL is the app's own, false if it is the server's, as
+     * for a redirect target, in which case the URL is logged by its host only
      * @param call is the call of the attempt, checked for cancellation after each fetch, or null
      * @return the protected request
      * @throws IOException if the request policy fails the request, or the call was canceled during a fetch
@@ -1687,8 +1741,10 @@ class ApproovInterceptor implements Interceptor {
         // provide information about the obtained token or error (note "approov token -check" can be used to
         // check the validity of the token and if you use token annotations they will appear here to determine
         // why a request is being rejected), only at debug level as the loggable token carries the device ID
+        // the URL of a redirect target is the server's, so only its host is logged
         if (ApproovLog.isDebugEnabled())
-            ApproovLog.d(TAG, "Token for " + ApproovLog.loggableURL(url) + ": " + approovResults.getLoggableToken());
+            ApproovLog.d(TAG, "Token for " + (appQuery ? ApproovLog.loggableURL(url) : url.host()) + ": "
+                    + approovResults.getLoggableToken());
 
         // force a pinning rebuild if there is any dynamic config update
         ApproovService.updatePinsIfConfigChanged(approovResults);
