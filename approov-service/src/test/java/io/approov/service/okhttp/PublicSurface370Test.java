@@ -254,8 +254,14 @@ public class PublicSurface370Test {
     public void thePublicTypesAreExactlyThe400Ones() throws Exception {
         for (String name : PUBLIC_TYPES) {
             assertTrue(name + " is public", isPublicType(name));
-            assertEquals(name + " has no public nested type", 0,
-                    Class.forName(PACKAGE + "." + name).getClasses().length);
+            // getClasses() also lists inherited member classes, such as Enum.EnumDesc since JDK 12, so only the
+            // classes the type declares itself are counted
+            int nested = 0;
+            for (Class<?> declared : Class.forName(PACKAGE + "." + name).getDeclaredClasses()) {
+                if (Modifier.isPublic(declared.getModifiers()))
+                    nested++;
+            }
+            assertEquals(name + " has no public nested type", 0, nested);
         }
         for (String name : NON_PUBLIC_TYPES)
             assertFalse(name + " is not public API", isPublicType(name));

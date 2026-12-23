@@ -104,7 +104,8 @@ public class StatusHeader400Test {
         ApproovService.setTokenHeader("Authorization", "Bearer ");
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "NO_NETWORK");
         RecordedRequest recorded = sendProtected();
-        assertEquals("Bearer ", recorded.getHeader("Authorization"));
+        // OkHttp trims a header value, so the prefix with an empty token reaches the server without its space
+        assertEquals("Bearer", recorded.getHeader("Authorization"));
         assertEquals("NO_NETWORK", recorded.getHeader("Approov-Status"));
     }
 

@@ -21,7 +21,7 @@ package io.approov.service.okhttp;
 import android.content.Context;
 
 import io.approov.sdk.Approov;
-import io.approov.sdk.MiniSdkCallHook;
+import io.approov.sdk.MockSdkCallHook;
 import io.approov.mocksdk.testing.AttesterProxyController;
 
 import java.util.ArrayList;
@@ -37,7 +37,7 @@ import java.util.Map;
  * mini-sdk with the arguments it is given. Install with install() and remove with
  * uninstall(), which every test class that installs one calls when it finishes.
  */
-class RecordingSdk implements MiniSdkCallHook {
+class RecordingSdk implements MockSdkCallHook {
     // the mini-sdk's handling of the call this thread is in
     private final ThreadLocal<Call> current = new ThreadLocal<>();
 

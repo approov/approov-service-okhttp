@@ -199,7 +199,14 @@ public class BodyDigestStreaming370Test {
         WrittenOnceBody body = new WrittenOnceBody(false, -1);
         RecordedRequest recorded = post(body);
         assertSignedWithoutADigest("unknown length", body, recorded);
-        assertEquals("OkHttp sends a body of unknown length chunked", "chunked",
-                recorded.getHeader("Transfer-Encoding"));
+        // the framing depends on the protocol that the TLS server negotiates: chunked on HTTP/1.1, and on HTTP/2,
+        // whose recorded headers carry the pseudo-header :scheme, data frames with no Content-Length
+        if (recorded.getHeader(":scheme") != null) {
+            assertNull("HTTP/2 sends no Content-Length for a body of unknown length",
+                    recorded.getHeader("Content-Length"));
+        } else {
+            assertEquals("HTTP/1.1 sends a body of unknown length chunked", "chunked",
+                    recorded.getHeader("Transfer-Encoding"));
+        }
     }
 }
