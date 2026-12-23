@@ -209,8 +209,9 @@ public class CanonicalMessages370Test {
     public void nullArgumentsNameTheMethod() {
         assertEquals("initialize: null context", assertThrows(IllegalArgumentException.class,
                 () -> ApproovService.initialize(null, TwoOriginFixture.CONFIG)).getMessage());
-        assertEquals("config must not be null; pass \"\" for bypass mode", assertThrows(IllegalArgumentException.class,
-                () -> ApproovService.initialize(fixture.context, null)).getMessage());
+        assertEquals("Approov config string must not be null; pass \"\" for bypass mode",
+                assertThrows(IllegalArgumentException.class,
+                        () -> ApproovService.initialize(fixture.context, null)).getMessage());
         assertEquals("setLoggingLevel: null level", assertThrows(IllegalArgumentException.class,
                 () -> ApproovService.setLoggingLevel(null)).getMessage());
         assertEquals("addSubstitutionHeader: null header", assertThrows(IllegalArgumentException.class,
@@ -228,5 +229,23 @@ public class CanonicalMessages370Test {
                 warnings++;
         }
         assertEquals("one warning naming the method", 1, warnings);
+    }
+
+    @Test
+    public void theApproovConfigStringIsNeverLogged() {
+        // the layer names the Approov config string in its messages, and never quotes its value
+        ApproovService.reset();
+        ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
+        ShadowLog.reset();
+        ApproovService.initialize(fixture.context, "");
+        ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG);
+        ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG);
+        ApproovService.initialize(fixture.context, "");
+        boolean named = false;
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            assertFalse("config logged: " + item.msg, item.msg.contains(TwoOriginFixture.CONFIG));
+            named |= item.msg.contains("Approov config string");
+        }
+        assertTrue("a log line names the Approov config string", named);
     }
 }

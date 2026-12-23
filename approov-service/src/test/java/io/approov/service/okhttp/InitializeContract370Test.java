@@ -340,7 +340,7 @@ public class InitializeContract370Test {
     public void nullConfigIsRejectedWithNoStateChange() {
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
                 () -> ApproovService.initialize(context, null));
-        assertEquals("config must not be null; pass \"\" for bypass mode", thrown.getMessage());
+        assertEquals("Approov config string must not be null; pass \"\" for bypass mode", thrown.getMessage());
         assertFalse(ApproovService.isApproovServiceEnabled());
         assertEquals(Collections.<String>emptyList(), sdk.snapshot());
     }

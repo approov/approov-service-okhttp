@@ -76,7 +76,7 @@ public class ApproovService {
     // name for the default builder
     private static final String DEFAULT_BUILDER_NAME = "_default";
 
-    // true once any initialize has succeeded, including bypass mode with an empty account ID
+    // true once any initialize has succeeded, including bypass mode with an empty Approov config string
     private static boolean approovServiceEnabled = false;
 
     // true once the Approov SDK is initialized and Approov protection is active
@@ -281,10 +281,10 @@ public class ApproovService {
      * clients are rebuilt.
      *
      * @param context is the Application context
-     * @param config is your Approov account ID, or an empty string for bypass mode with no SDK initialization
+     * @param config is your Approov config string, or an empty string for bypass mode with no SDK initialization
      * @param comment is the comment passed to the SDK unchanged, or null for no comment
-     * @throws IllegalArgumentException if the context or account ID is null, or the SDK rejects the account ID
-     * @throws IllegalStateException if the SDK is already initialized with a different account ID or comment
+     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the Approov config string
+     * @throws IllegalStateException if the SDK is already initialized with a different Approov config string or comment
      */
     public static void initialize(Context context, String config, String comment) {
         // the pins are rebuilt once the lock is released, keeping the lock order ApproovService then
@@ -305,7 +305,7 @@ public class ApproovService {
      * thrown before any state is changed.
      *
      * @param context is the Application context
-     * @param config is your Approov account ID, or an empty string for bypass mode
+     * @param config is your Approov config string, or an empty string for bypass mode
      * @param comment is the comment passed to the SDK unchanged, or null for no comment
      * @return true if the pins must be rebuilt, false otherwise
      */
@@ -313,12 +313,13 @@ public class ApproovService {
         if (context == null)
             throw new IllegalArgumentException("initialize: null context");
         if (config == null)
-            throw new IllegalArgumentException("config must not be null; pass \"\" for bypass mode");
+            throw new IllegalArgumentException("Approov config string must not be null; pass \"\" for bypass mode");
 
         if (config.isEmpty()) {
             if (approovProtectionEnabled) {
-                // an empty account ID never downgrades active Approov protection and is not passed to the SDK
-                ApproovLog.i(TAG, "initialize: empty config ignored, Approov protection already enabled");
+                // an empty Approov config string never downgrades active Approov protection and is not passed to the SDK
+                ApproovLog.i(TAG,
+                        "initialize: empty Approov config string ignored, Approov protection already enabled");
             } else {
                 ApproovLog.i(TAG, "initialize: bypass mode, Approov protection not active");
                 approovServiceEnabled = true;
@@ -326,7 +327,7 @@ public class ApproovService {
             return false;
         }
 
-        // pass every non-empty account ID to the SDK with the comment exactly as given, as the SDK is the
+        // pass every non-empty Approov config string to the SDK with the comment exactly as given, as the SDK is the
         // only judge of a repeat call and any exception it throws reaches the caller with the state untouched
         boolean newlyInitialized;
         try {
@@ -341,7 +342,8 @@ public class ApproovService {
         if (newlyInitialized)
             ApproovLog.i(TAG, "initialize: Approov protection enabled");
         else
-            ApproovLog.d(TAG, "initialize: Approov SDK already initialized with the same config and comment");
+            ApproovLog.d(TAG,
+                    "initialize: Approov SDK already initialized with the same Approov config string and comment");
         if (!protectionWasEnabled) {
             // the cached clients are rebuilt when protection is first enabled, from the builders that are kept
             okHttpClients = new HashMap<>();
@@ -359,12 +361,12 @@ public class ApproovService {
     }
 
     /**
-     * Initializes the ApproovService with an Approov account ID and no comment.
+     * Initializes the ApproovService with an Approov config string and no comment.
      *
      * @param context is the Application context
-     * @param config is your Approov account ID, or an empty string for bypass mode with no SDK initialization
-     * @throws IllegalArgumentException if the context or account ID is null, or the SDK rejects the account ID
-     * @throws IllegalStateException if the SDK is already initialized with a different account ID or comment
+     * @param config is your Approov config string, or an empty string for bypass mode with no SDK initialization
+     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the Approov config string
+     * @throws IllegalStateException if the SDK is already initialized with a different Approov config string or comment
      */
     public static void initialize(Context context, String config) {
         // default uses null comment
@@ -373,7 +375,7 @@ public class ApproovService {
 
     /**
      * Determines if the ApproovService is enabled, which is true once any initialize has succeeded,
-     * including bypass mode with an empty account ID. Before that, requests made through the OkHttpClient
+     * including bypass mode with an empty Approov config string. Before that, requests made through the OkHttpClient
      * are sent without Approov processing.
      *
      * @return true if the service has been enabled by a successful initialize, false otherwise
@@ -384,7 +386,7 @@ public class ApproovService {
 
     /**
      * Determines if Approov protection is enabled, which is true once the Approov SDK has been initialized
-     * by a successful initialize with a non-empty account ID. It is false before initialization and in
+     * by a successful initialize with a non-empty Approov config string. It is false before initialization and in
      * bypass mode, where requests are sent without Approov processing.
      *
      * @return true if the Approov SDK is initialized and requests are protected, false otherwise
@@ -405,7 +407,7 @@ public class ApproovService {
 
     /**
      * Indicates whether Approov protection is enabled for this service layer instance. If initialization
-     * used an empty account ID then the layer is initialized but Approov protection is bypassed. This is
+     * used an empty Approov config string then the layer is initialized but Approov protection is bypassed. This is
      * the same as isApproovProtectionEnabled().
      *
      * @return true if Approov protection is enabled, false otherwise
