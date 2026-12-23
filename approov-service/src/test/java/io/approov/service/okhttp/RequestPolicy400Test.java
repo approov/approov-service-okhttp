@@ -279,7 +279,7 @@ public class RequestPolicy400Test {
         } catch (ApproovRejectionException e) {
             assertSame(Approov.TokenFetchStatus.REJECTED, e.getTokenFetchStatus());
         }
-        // NO_APPROOV_SERVICE and UNKNOWN_KEY are failures for a direct method too
+        // NO_APPROOV_SERVICE is a failure for a direct method too, while UNKNOWN_KEY means no secure string
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "NO_APPROOV_SERVICE");
         try {
             ApproovService.fetchToken(two.a.url("/p").toString());
@@ -288,11 +288,6 @@ public class RequestPolicy400Test {
             assertSame(Approov.TokenFetchStatus.NO_APPROOV_SERVICE, e.getTokenFetchStatus());
         }
         TwoProtectedOrigins.nextStatus("fetchSecureString", "UNKNOWN_KEY");
-        try {
-            ApproovService.fetchSecureString("no-such-key", null);
-            org.junit.Assert.fail("fetchSecureString must throw on UNKNOWN_KEY");
-        } catch (ApproovFetchStatusException e) {
-            assertSame(Approov.TokenFetchStatus.UNKNOWN_KEY, e.getTokenFetchStatus());
-        }
+        org.junit.Assert.assertNull(ApproovService.fetchSecureString("no-such-key", null));
     }
 }

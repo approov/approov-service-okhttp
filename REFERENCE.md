@@ -444,7 +444,7 @@ fun fetchToken(url: String): String
 The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread. It does not update the pins that the client applies.
 
 ## fetchSecureString
-Fetches the [secure string](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) with the given `key`, or defines a new one. With `newDef` set to `null`, it looks up the secure string. With `newDef` not `null`, it defines a secure string for this app instance and returns the new value. An empty `newDef` removes the entry. Never cache the returned string.
+Fetches the [secure string](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) with the given `key`, or defines a new one. With `newDef` set to `null`, it looks up the secure string. It returns `null` if no secure string is defined for `key`. With `newDef` not `null`, it defines a secure string for this app instance and returns the new value. An empty `newDef` removes the entry. Never cache the returned string.
 
 **Java:**
 ```Java
@@ -457,7 +457,7 @@ String fetchSecureString(String key, String newDef) throws ApproovException
 fun fetchSecureString(key: String, newDef: String?): String?
 ```
 
-The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, `UNKNOWN_KEY` included, with the message `fetchSecureString <lookup|definition> for <key>: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread.
+The request policy does not apply. `UNKNOWN_KEY` returns `null`. Every other status than `SUCCESS` throws an `ApproovFetchStatusException`, with the message `fetchSecureString <lookup|definition> for <key>: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread.
 
 ## fetchCustomJWT
 Fetches a [custom JWT](https://approov.io/docs/latest/approov-usage-documentation/#custom-jwts) with the given `payload`, a marshaled JSON string.

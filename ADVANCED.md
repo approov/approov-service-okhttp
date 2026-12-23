@@ -75,7 +75,7 @@ Under both policies:
 
 A call reads the request policy, the host policies and the exclusions once, at its first network attempt. That reading applies to each attempt of the call: a retry, a redirect and an authenticator retry. A change applies only to calls that start after it.
 
-The direct methods, such as `fetchToken`, do not use the request policy. They throw for every status other than `SUCCESS`.
+The direct methods, such as `fetchToken`, do not use the request policy. They throw for every status other than `SUCCESS`, except that `fetchSecureString` returns `null` for `UNKNOWN_KEY`.
 
 ## Message signing
 

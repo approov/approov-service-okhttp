@@ -1601,11 +1601,11 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Non-existent Secure String Key
      *
-     * Fetch a secure string using a non-existent key throws
-     * ApproovFetchStatusException with the UNKNOWN_KEY status.
+     * Fetch a secure string using a non-existent key returns null, and
+     * does not throw.
      */
     @Test
-    public void testFetchSecureStringThrowsForUnknownKey() throws ApproovException {
+    public void testFetchSecureStringReturnsNullForUnknownKey() throws ApproovException {
         setDirective("{" +
             "  \"operation\": \"fetchSecureString\"," +
             "  \"response\": {" +
@@ -1613,14 +1613,7 @@ public class ApproovServiceMiniSdkTest {
             "  }" +
             "}");
  
-        try {
-            String secureString = ApproovService.fetchSecureString("missing-key", null);
-            fail("Expected ApproovFetchStatusException, got " + secureString);
-        } catch (ApproovFetchStatusException e) {
-            assertSame(e.toString(), ApproovFetchStatusException.class, e.getClass());
-            assertEquals(Approov.TokenFetchStatus.UNKNOWN_KEY, e.getTokenFetchStatus());
-            assertEquals("fetchSecureString lookup for missing-key: UNKNOWN_KEY", e.getMessage());
-        }
+        assertNull(ApproovService.fetchSecureString("missing-key", null));
     }
 
     /**

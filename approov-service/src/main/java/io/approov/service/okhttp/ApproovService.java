@@ -1226,15 +1226,15 @@ public class ApproovService {
      * secure string for the particular app instance may be defined. In this case the
      * new value is returned as the secure string. Use of an empty string for newDef removes
      * the string entry. Note that this call may require network transaction and thus may block
-     * for some time, so should not be called from the UI thread. The request policy does not apply: every
-     * status other than SUCCESS throws an ApproovFetchStatusException with the status, UNKNOWN_KEY included, as
+     * for some time, so should not be called from the UI thread. The request policy does not apply: UNKNOWN_KEY
+     * returns null, and every other status than SUCCESS throws an ApproovFetchStatusException with the status, as
      * ApproovNetworkException for a network status, where a user initiated retry of the operation should be
      * allowed, or as ApproovRejectionException for REJECTED. Note that the returned string should NEVER be cached
      * by your app, you should call this function when it is needed.
      *
      * @param key is the secure string key to be looked up
      * @param newDef is any new definition for the secure string, or null for lookup only
-     * @return secure string (should not be cached by your app)
+     * @return secure string (should not be cached by your app) or null if it was not defined
      * @throws ApproovException if there was a problem, or if Approov protection is not enabled
      */
     public static String fetchSecureString(String key, String newDef) throws ApproovException {
@@ -1248,6 +1248,9 @@ public class ApproovService {
         Approov.TokenFetchResult approovResults = directFetch("fetchSecureStringAndWait",
                 () -> Approov.fetchSecureStringAndWait(key, newDef));
         ApproovLog.d(TAG, "fetchSecureString " + type + " for " + key + ": " + approovResults.getStatus());
+        // UNKNOWN_KEY means that no secure string is defined for the key, which is not a failure
+        if (approovResults.getStatus() == Approov.TokenFetchStatus.UNKNOWN_KEY)
+            return null;
         if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
             throw statusFailure("fetchSecureString " + type + " for " + key, approovResults);
         return approovResults.getSecureString();

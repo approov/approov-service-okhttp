@@ -19,6 +19,7 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -129,10 +130,16 @@ public class ErrorStatus370Test {
     }
 
     @Test
-    public void fetchSecureStringThrowsOnAnUnknownKey() {
-        assertThrowsWithStatus("fetchSecureString", "fetchSecureString lookup for the-key",
-                () -> ApproovService.fetchSecureString("the-key", null), "UNKNOWN_KEY",
-                ApproovFetchStatusException.class);
+    public void fetchSecureStringReturnsNullOnAnUnknownKey() throws Exception {
+        // no secure string is defined for the key, which is not a failure, for a lookup and for a definition
+        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
+            ApproovService.setRequestPolicy(policy);
+            for (String newDef : new String[] {null, "new-secret"}) {
+                AttesterProxyController.setNextAttestationDirectiveJson(
+                        "{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"UNKNOWN_KEY\"}}");
+                assertNull(policy + " " + newDef, ApproovService.fetchSecureString("the-key", newDef));
+            }
+        }
     }
 
     @Test

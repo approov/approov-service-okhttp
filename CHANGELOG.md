@@ -32,7 +32,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 ### Changed
 - Each request that carries the token header has the `install` and the `account` signature. They cover the method, the target URI, the token, trace and status headers, and `Authorization`, `Content-Length`, `Content-Type` and `Content-Digest` when present.
 - Under `CLOSE_FAILURE`, `REJECTED` fails a request with `ApproovRejectionException`.
-- The direct methods throw for every status other than `SUCCESS`. `fetchSecureString` now throws for `UNKNOWN_KEY`, and `fetchToken` throws `ApproovRejectionException` for `REJECTED`.
+- `fetchToken` throws `ApproovRejectionException` for `REJECTED`.
 - `ApproovNetworkException` is no longer deprecated.
 - An excluded request is not checked against the Approov pins. It uses OS trust only.
 - The getters return the current values before `initialize`, and do not throw.
