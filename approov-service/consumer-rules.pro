@@ -1,20 +1,20 @@
 # Approov SDK Consumer Rules
 
 # Retain public interfaces for the app and service layer
--keep class com.criticalblue.approovsdk.Approov {
+-keep class io.approov.sdk.Approov {
     public *;
 }
--keep class com.criticalblue.approovsdk.Approov$* {
+-keep class io.approov.sdk.Approov$* {
     public *;
 }
 
 # Retain all native methods to ensure JNI binds correctly
--keepclasseswithmembernames class com.criticalblue.approovsdk.** {
+-keepclasseswithmembernames class io.approov.sdk.** {
     native <methods>;
 }
 
 # Keep classes containing native methods from being renamed, as JNI often relies on class names
--keepnames class com.criticalblue.approovsdk.** {
+-keepnames class io.approov.sdk.** {
     native <methods>;
 }
 

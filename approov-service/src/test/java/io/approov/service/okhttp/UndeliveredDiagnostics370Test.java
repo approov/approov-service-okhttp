@@ -21,7 +21,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -177,9 +177,9 @@ public class UndeliveredDiagnostics370Test {
         // a custom mutator that lets a failure proceed with no Approov header at all
         ApproovService.setServiceMutator(new ApproovServiceMutator() {
             @Override
-            public boolean handleInterceptorFetchTokenResult(com.criticalblue.approovsdk.Approov.TokenFetchResult
+            public boolean handleInterceptorFetchTokenResult(io.approov.sdk.Approov.TokenFetchResult
                     approovResults, String url) {
-                return approovResults.getStatus() == com.criticalblue.approovsdk.Approov.TokenFetchStatus.SUCCESS;
+                return approovResults.getStatus() == io.approov.sdk.Approov.TokenFetchStatus.SUCCESS;
             }
         });
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);

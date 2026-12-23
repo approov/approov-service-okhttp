@@ -17,7 +17,7 @@
 
 package io.approov.service.okhttp;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import io.approov.service.okhttp.ApproovDefaultMessageSigning.SignatureParametersFactory;
 

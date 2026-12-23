@@ -18,7 +18,7 @@
 
 package io.approov.service.okhttp;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 import okhttp3.Request;
 import java.util.regex.Pattern;
 import java.util.regex.Matcher;
@@ -107,8 +107,8 @@ public interface ApproovServiceMutator {
     /**
      * Determines if a token fetch status is a network failure, meaning that the attestation could not be
      * performed because of the network rather than because of the app or device. These are NO_NETWORK,
-     * POOR_NETWORK and MITM_DETECTED, which reports a fundamental TLS trust failure to the Approov cloud or
-     * a captive portal.
+     * POOR_NETWORK, UNTRUSTED_NETWORK and CAPTIVE_PORTAL. A status that the layer does not know is not a
+     * network failure.
      *
      * @param status is the token fetch status to classify
      * @return true if the status is a network failure, false otherwise
@@ -117,7 +117,8 @@ public interface ApproovServiceMutator {
         switch (status) {
             case NO_NETWORK:
             case POOR_NETWORK:
-            case MITM_DETECTED:
+            case UNTRUSTED_NETWORK:
+            case CAPTIVE_PORTAL:
                 return true;
             default:
                 return false;

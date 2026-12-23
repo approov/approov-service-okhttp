@@ -25,8 +25,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Test;
@@ -541,7 +541,7 @@ public class SingleNetworkInterceptorTest {
         startTwo(false, b -> b);
         ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
         AttesterProxyController.setNextAttestationDirectiveJson(
-                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"MITM_DETECTED\"}}");
+                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"UNTRUSTED_NETWORK\"}}");
         two.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
 
         try (Response response = ApproovService.getOkHttpClient().newCall(

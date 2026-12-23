@@ -22,7 +22,7 @@ import static org.junit.Assert.assertThrows;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;

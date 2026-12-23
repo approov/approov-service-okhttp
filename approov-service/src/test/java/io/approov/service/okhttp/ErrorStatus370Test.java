@@ -26,8 +26,8 @@ import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -91,7 +91,7 @@ public class ErrorStatus370Test {
     }
 
     private void assertStatuses(String operation, String method, DirectCall call, Class<?> rejected) {
-        for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED"})
+        for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"})
             assertThrowsWithStatus(operation, method, call, status, ApproovNetworkException.class);
         assertThrowsWithStatus(operation, method, call, "REJECTED", rejected);
         for (String status : new String[] {"INTERNAL_ERROR", "DISABLED", "BAD_URL"})

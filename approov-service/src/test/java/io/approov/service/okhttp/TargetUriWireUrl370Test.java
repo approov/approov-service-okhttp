@@ -25,7 +25,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

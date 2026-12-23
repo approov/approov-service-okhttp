@@ -25,8 +25,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Test;
@@ -77,13 +77,13 @@ public class ProtectedChannels370Test {
 
     // every token fetch status other than SUCCESS, UNKNOWN_URL and UNPROTECTED_URL
     // that the SDK can report on the request path
-    private static final String[] NETWORK_FAILURES = {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED"};
+    private static final String[] NETWORK_FAILURES = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
     private static final String[] OTHER_FAILURES = {"REJECTED", "INTERNAL_ERROR", "BAD_URL",
             "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
 
     // every secure string fetch status other than SUCCESS
     private static final String[] SECURE_STRING_FAILURES = {"UNKNOWN_KEY", "REJECTED", "NO_APPROOV_SERVICE",
-            "NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED", "INTERNAL_ERROR", "DISABLED", "BAD_URL",
+            "NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL", "INTERNAL_ERROR", "DISABLED", "BAD_URL",
             "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY"};
 
     private TwoOriginFixture fixture;

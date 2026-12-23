@@ -111,7 +111,7 @@ def relocatedTinkJar = tasks.register('relocatedTinkJar', com.github.jengelman.g
 
 dependencies {
     implementation "com.squareup.okhttp3:okhttp:${okhttpVersion}"
-    implementation 'io.approov:approov-android-sdk:3.7.0'
+    implementation 'io.approov:approov-android-sdk:4.0.0'
     relocatedTink('com.google.crypto.tink:tink-android:1.23.0') {
         // androidx.annotation is a regular dependency of this library below
         exclude group: 'androidx.annotation'
@@ -170,7 +170,7 @@ tasks.register('verifyReleaseAar') {
                     'com/google/': 'unrelocated Google (Tink, protobuf, Gson, Error Prone)',
                     'javax/annotation/': 'unrelocated JSR-305',
                     'okhttp3/': 'OkHttp (a dependency, never bundled)',
-                    'com/criticalblue/': 'the Approov SDK (a dependency, never bundled)',
+                    'io/approov/sdk/': 'the Approov SDK (a dependency, never bundled)',
                     // the pre-relocation names that other Approov Android layers ship
                     'io/approov/util/http/': 'colliding Structured Fields',
                     'io/approov/util/sig/': 'colliding message-signature',
@@ -263,6 +263,14 @@ tasks.register('verifyReleaseSdkVersion') {
         if ((major > 3) || ((major == 3) && (minor >= 7))) {
             sdkVersions.each { where, version ->
                 if (version ==~ /3\.5(\..*)?/)
+                    throw new GradleException("verifyReleaseSdkVersion: release ${releaseVersion} depends on " +
+                            "Approov SDK ${version} in ${where}, older than this release line is built for")
+            }
+        }
+        // a 4.x or later release imports the SDK from io.approov.sdk, which only the SDK 4.x and later have
+        if (major >= 4) {
+            sdkVersions.each { where, version ->
+                if ((version.tokenize('.')[0] as int) < 4)
                     throw new GradleException("verifyReleaseSdkVersion: release ${releaseVersion} depends on " +
                             "Approov SDK ${version} in ${where}, older than this release line is built for")
             }

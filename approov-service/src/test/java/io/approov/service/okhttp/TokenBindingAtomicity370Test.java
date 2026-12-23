@@ -21,7 +21,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import org.junit.After;
 import org.junit.Before;

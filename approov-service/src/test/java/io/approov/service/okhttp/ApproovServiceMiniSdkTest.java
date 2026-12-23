@@ -2,7 +2,7 @@ package io.approov.service.okhttp;
  
 import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 import okhttp3.CertificatePinner;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
  
 import static org.junit.Assert.*;
 
@@ -368,7 +368,7 @@ public class ApproovServiceMiniSdkTest {
      */
     @Test
     public void testEveryTokenFetchFailureProceedsWithEmptyTokenOrStatus() throws Exception {
-        String[] statuses = {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED", "NO_APPROOV_SERVICE",
+        String[] statuses = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE",
             "INTERNAL_ERROR", "REJECTED", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
         for (boolean useStatus : new boolean[] {false, true}) {
             for (String status : statuses) {
@@ -822,66 +822,66 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * MITM_DETECTED (a fundamental TLS trust failure to the Approov cloud) is a
-     * network failure for the direct methods: fetchToken,
-     * fetchSecureString, fetchCustomJWT and precheck throw ApproovNetworkException.
+     * The SDK 4.0 network statuses UNTRUSTED_NETWORK and CAPTIVE_PORTAL are
+     * network failures for the direct methods: fetchToken, fetchSecureString and
+     * fetchCustomJWT throw ApproovNetworkException with the status.
      */
     @Test
-    @SuppressWarnings("deprecation")
-    public void testDirectMethodsClassifyMitmDetectedAsNetworkFailure() throws Exception {
+    public void testDirectMethodsClassifyTheSdk4NetworkStatusesAsNetworkFailures() throws Exception {
         reinitializeServiceWithTargetHost("");
         String[][] ops = {
             {"fetchApproovToken", "fetchToken"},
             {"fetchSecureString", "fetchSecureString"},
-            {"fetchCustomJWT", "fetchCustomJWT"},
-            {"fetchSecureString", "precheck"}};
-        for (String[] op : ops) {
-            setDirective("{\"operation\": \"" + op[0] + "\", \"response\": {\"status\": \"MITM_DETECTED\"}}");
-            try {
-                switch (op[1]) {
-                    case "fetchToken": ApproovService.fetchToken(getTargetURL()); break;
-                    case "fetchSecureString": ApproovService.fetchSecureString("header-key", null); break;
-                    case "fetchCustomJWT": ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"); break;
-                    default: ApproovService.precheck();
+            {"fetchCustomJWT", "fetchCustomJWT"}};
+        for (String status : new String[] {"UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"}) {
+            for (String[] op : ops) {
+                setDirective("{\"operation\": \"" + op[0] + "\", \"response\": {\"status\": \"" + status + "\"}}");
+                try {
+                    switch (op[1]) {
+                        case "fetchToken": ApproovService.fetchToken(getTargetURL()); break;
+                        case "fetchSecureString": ApproovService.fetchSecureString("header-key", null); break;
+                        default: ApproovService.fetchCustomJWT("{\"role\":\"tester\"}");
+                    }
+                    fail(op[1] + ": expected ApproovNetworkException for " + status);
+                } catch (ApproovNetworkException e) {
+                    assertTrue(op[1] + ": " + e.getMessage(), e.getMessage().contains(status));
+                    assertEquals(Approov.TokenFetchStatus.valueOf(status), e.getTokenFetchStatus());
                 }
-                fail(op[1] + ": expected ApproovNetworkException");
-            } catch (ApproovNetworkException e) {
-                assertTrue(op[1] + ": " + e.getMessage(), e.getMessage().contains("MITM_DETECTED"));
-                assertEquals(Approov.TokenFetchStatus.MITM_DETECTED, e.getTokenFetchStatus());
             }
         }
     }
 
     /**
-     * On the request path MITM_DETECTED proceeds like
+     * On the request path UNTRUSTED_NETWORK and CAPTIVE_PORTAL proceed like
      * NO_NETWORK under the ALWAYS_PROCEED decision, with an empty token header (the SDK's
-     * status with setUseApproovStatusIfNoToken), and with message signing installed it
-     * is signed over that token header. An interception on the
-     * attestation path no longer blocks the request.
+     * status with setUseApproovStatusIfNoToken), and with message signing installed the
+     * request is signed over that token header.
      */
     @Test
-    public void testMitmDetectedProceedsOnTheWire() throws Exception {
+    public void testTheSdk4NetworkStatusesProceedOnTheWire() throws Exception {
         reinitializeServiceWithTargetHost("");
         // message signing subclassed to make the ALWAYS_PROCEED token decision
         TestSigning.installAlwaysProceed();
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"MITM_DETECTED\"}}");
         OkHttpClient client = ApproovService.getOkHttpClient();
-        try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
-            assertEquals(200, response.code());
-            JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
-            assertInstallSignatureOnly(reply);
-            assertTrue(getHeader(reply, "Signature-Input").contains("\"approov-token\""));
-        }
-        ApproovService.setUseApproovStatusIfNoToken(true);
-        // the mini SDK's token fetch interception directive now yields the same status
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"attesterChannelMitm\": true}}");
-        try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
-            assertEquals(200, response.code());
-            JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("MITM_DETECTED", getHeader(reply, "Approov-Token"));
-            assertInstallSignatureOnly(reply);
-            assertTrue(getHeader(reply, "Signature-Input").contains("\"approov-token\""));
+        for (String status : new String[] {"UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"}) {
+            ApproovService.setUseApproovStatusIfNoToken(false);
+            setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
+            try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
+                assertEquals(status, 200, response.code());
+                JSONObject reply = new JSONObject(response.body().string());
+                assertEquals(status, "", getHeader(reply, "Approov-Token"));
+                assertInstallSignatureOnly(reply);
+                assertTrue(status, getHeader(reply, "Signature-Input").contains("\"approov-token\""));
+            }
+            ApproovService.setUseApproovStatusIfNoToken(true);
+            setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
+            try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
+                assertEquals(status, 200, response.code());
+                JSONObject reply = new JSONObject(response.body().string());
+                assertEquals(status, status, getHeader(reply, "Approov-Token"));
+                assertInstallSignatureOnly(reply);
+                assertTrue(status, getHeader(reply, "Signature-Input").contains("\"approov-token\""));
+            }
         }
     }
 
@@ -1062,7 +1062,7 @@ public class ApproovServiceMiniSdkTest {
             }
         });
         assertTokenFetchAborts("REJECTED", ApproovFetchStatusException.class, attempts);
-        assertTokenFetchAborts("MITM_DETECTED", ApproovNetworkException.class, attempts);
+        assertTokenFetchAborts("CAPTIVE_PORTAL", ApproovNetworkException.class, attempts);
     }
 
     /**
@@ -1088,7 +1088,7 @@ public class ApproovServiceMiniSdkTest {
             assertNull(status, getHeader(reply, "Approov-Token"));
             assertNull(status, getHeader(reply, "Approov-TraceID"));
         }
-        String[] network = {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED"};
+        String[] network = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
         for (String status : network)
             assertTokenFetchAborts(status, ApproovNetworkException.class, attempts);
         String[] others = {"REJECTED", "INTERNAL_ERROR", "BAD_URL", "NO_NETWORK_PERMISSION",
@@ -1099,7 +1099,7 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * Under CLOSE_FAILURE with setUseApproovStatusIfNoToken(true) the network
-     * failures (NO_NETWORK, POOR_NETWORK, MITM_DETECTED) proceed with the status in
+     * failures (NO_NETWORK, POOR_NETWORK, UNTRUSTED_NETWORK, CAPTIVE_PORTAL) proceed with the status in
      * the token header instead of throwing, as does NO_APPROOV_SERVICE, while every
      * other failure still aborts with the fetch status exception.
      */
@@ -1110,7 +1110,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.setUseApproovStatusIfNoToken(true);
         AtomicInteger attempts = countNetworkAttempts();
 
-        for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED", "NO_APPROOV_SERVICE"}) {
+        for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE"}) {
             JSONObject reply = sendWithTokenStatus(status);
             assertEquals(status, status, getHeader(reply, "Approov-Token"));
             assertNotNull(status, getHeader(reply, "Approov-TraceID"));
@@ -1176,7 +1176,7 @@ public class ApproovServiceMiniSdkTest {
                 assertSuccessToken(status, reply);
             }
 
-            for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED",
+            for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL",
                     "INTERNAL_ERROR", "BAD_URL", "DISABLED"}) {
                 int before = attempts.get();
                 String expected = status;
@@ -1208,7 +1208,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
         OkHttpClient client = ApproovService.getOkHttpClient();
-        for (String status : new String[] {"REJECTED", "NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED",
+        for (String status : new String[] {"REJECTED", "NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL",
                 "NO_APPROOV_SERVICE", "INTERNAL_ERROR", "UNKNOWN_KEY"}) {
             setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
             String expected = "UNKNOWN_KEY".equals(status) ? "the-key" : status;

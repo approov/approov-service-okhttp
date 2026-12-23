@@ -19,7 +19,7 @@ package io.approov.service.okhttp;
 
 import android.util.Base64;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import io.approov.util.okhttp.tink.subtle.EllipticCurves;
 

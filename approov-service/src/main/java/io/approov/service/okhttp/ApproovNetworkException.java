@@ -17,7 +17,7 @@
 
 package io.approov.service.okhttp;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 // ApproovNetworkException indicates an exception caused by networking conditions which is likely to be
 // temporary so a user initiated retry should be performed. Deprecated: catch ApproovFetchStatusException

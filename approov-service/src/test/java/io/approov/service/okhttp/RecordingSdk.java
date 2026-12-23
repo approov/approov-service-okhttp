@@ -20,9 +20,9 @@ package io.approov.service.okhttp;
 
 import android.content.Context;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.approovsdk.MiniSdkCallHook;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.sdk.MiniSdkCallHook;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import java.util.ArrayList;
 import java.util.Collections;

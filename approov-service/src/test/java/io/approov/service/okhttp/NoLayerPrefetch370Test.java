@@ -27,7 +27,7 @@ import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -124,7 +124,7 @@ public class NoLayerPrefetch370Test {
             ApproovService.fetchToken("https://api.example.com/");
             fail("REJECTED must throw from fetchToken");
         } catch (ApproovFetchStatusException e) {
-            assertEquals(com.criticalblue.approovsdk.Approov.TokenFetchStatus.REJECTED, e.getTokenFetchStatus());
+            assertEquals(io.approov.sdk.Approov.TokenFetchStatus.REJECTED, e.getTokenFetchStatus());
         }
         assertEquals("ARC-1", ApproovService.getLastARC());
 

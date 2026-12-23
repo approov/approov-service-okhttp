@@ -20,7 +20,7 @@ package io.approov.service.okhttp;
 import android.content.Context;
 import androidx.annotation.VisibleForTesting;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import java.io.IOException;
 import java.security.cert.Certificate;
