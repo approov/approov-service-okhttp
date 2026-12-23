@@ -270,14 +270,15 @@ public class ApproovService {
     }
 
     /**
-     * Initializes the ApproovService with an Approov account ID and comment. Any caller in the process may
-     * call this and all of them share the same service state. A non-empty account ID is always passed to
-     * the Approov SDK with the comment unchanged and the SDK decides: a repeat with the same account ID and
-     * comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
-     * state untouched. An empty account ID enables the service in bypass mode, without Approov protection,
-     * and is ignored once protection is enabled. Each initialization that is not ignored resets the
-     * configuration to its defaults (headers, substitutions, exclusions, the request policy, message signing,
-     * and OkHttp client builders), so make any configuration calls after initialize.
+     * Initializes the ApproovService with an Approov config string and comment. Any caller in the process may
+     * call this and all of them share the same service state. A non-empty Approov config string is always passed
+     * to the Approov SDK with the comment unchanged and the SDK decides: a repeat with the same Approov config
+     * string and comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
+     * state untouched. An empty Approov config string enables the service in bypass mode, without Approov
+     * protection, and is ignored once protection is enabled. initialize never resets the configuration: the
+     * headers, substitutions, exclusions, the request policy, message signing, the logging level and the OkHttp
+     * client builders set before or after it are kept. When protection is first enabled, the pins and the cached
+     * clients are rebuilt.
      *
      * @param context is the Application context
      * @param config is your Approov account ID, or an empty string for bypass mode with no SDK initialization
@@ -320,7 +321,6 @@ public class ApproovService {
                 ApproovLog.i(TAG, "initialize: empty config ignored, Approov protection already enabled");
             } else {
                 ApproovLog.i(TAG, "initialize: bypass mode, Approov protection not active");
-                resetConfiguration();
                 approovServiceEnabled = true;
             }
             return false;
@@ -336,7 +336,6 @@ public class ApproovService {
             throw e;
         }
         boolean protectionWasEnabled = approovProtectionEnabled;
-        resetConfiguration();
         approovServiceEnabled = true;
         approovProtectionEnabled = true;
         if (newlyInitialized)
@@ -344,6 +343,8 @@ public class ApproovService {
         else
             ApproovLog.d(TAG, "initialize: Approov SDK already initialized with the same config and comment");
         if (!protectionWasEnabled) {
+            // the cached clients are rebuilt when protection is first enabled, from the builders that are kept
+            okHttpClients = new HashMap<>();
             try {
                 Approov.setUserProperty("approov-service-okhttp/" + BuildConfig.APPROOV_SERVICE_VERSION);
             } catch (RuntimeException e) {
@@ -411,27 +412,6 @@ public class ApproovService {
      */
     public static synchronized boolean isApproovEnabled() {
         return approovProtectionEnabled;
-    }
-
-    /**
-     * Resets the configuration to its defaults, as each initialization does. The service and protection
-     * flags, the pinning interceptor shared by clients already built and the logging level are kept.
-     */
-    private static synchronized void resetConfiguration() {
-        lastARC = "";
-        okHttpBuilders = new HashMap<>();
-        okHttpClients = new HashMap<>();
-        approovTokenHeader = APPROOV_TOKEN_HEADER;
-        approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
-        approovStatusHeader = APPROOV_STATUS_HEADER;
-        approovTokenPrefix = APPROOV_TOKEN_PREFIX;
-        bindingHeader = null;
-        requestPolicy = ApproovRequestPolicy.ALWAYS_PROCEED;
-        hostRequestPolicies = new HashMap<>();
-        messageSigningEnabled = true;
-        substitutionHeaders = new HashMap<>();
-        substitutionQueryParams = new HashMap<>();
-        exclusionURLRegexs = new HashMap<>();
     }
 
     /**
@@ -995,8 +975,6 @@ public class ApproovService {
      * @return a map of headers that are subject to substitution, mapped to the required prefix
      */
     public static synchronized Map<String, String> getSubstitutionHeaders() {
-        if (!approovServiceEnabled)
-            throw new IllegalStateException("ApproovService is not initialized");
         return new HashMap<>(substitutionHeaders);
     }
 
@@ -1039,8 +1017,6 @@ public class ApproovService {
      * @return a map of query parameters to be substituted, mapped to the compiled Pattern
      */
     public static synchronized Map<String, Pattern> getSubstitutionQueryParams() {
-        if (!approovServiceEnabled)
-            throw new IllegalStateException("ApproovService is not initialized");
         return new HashMap<>(substitutionQueryParams);
     }
 
@@ -1081,8 +1057,6 @@ public class ApproovService {
      * @return Map<String, Pattern> of the exclusion regexs to their respective Patterns
      */
     public static synchronized Map<String, Pattern> getExclusionURLRegexs() {
-        if (!approovServiceEnabled)
-            throw new IllegalStateException("ApproovService is not initialized");
         return new HashMap<>(exclusionURLRegexs);
     }
 

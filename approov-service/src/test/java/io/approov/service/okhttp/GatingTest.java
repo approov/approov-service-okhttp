@@ -49,17 +49,14 @@ public class GatingTest {
 
     @Test
     public void testGetMethodsBeforeInitialization() {
-        // the substitution and exclusion maps cannot be read before initialize, as initialize resets them
-        for (Runnable getter : new Runnable[] {ApproovService::getSubstitutionHeaders,
-                ApproovService::getSubstitutionQueryParams, ApproovService::getExclusionURLRegexs}) {
-            try {
-                getter.run();
-                fail("Expected IllegalStateException before initialize");
-            } catch (IllegalStateException e) {
-                assertEquals("ApproovService is not initialized", e.getMessage());
-            }
-        }
+        // the substitution and exclusion maps can be read before initialize, which keeps them
+        assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
+        assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
+        assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());
+        ApproovService.addExclusionURLRegex("^https://before\\.example\\.com/");
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
+        assertEquals("kept by initialize", 1, ApproovService.getExclusionURLRegexs().size());
+        ApproovService.removeExclusionURLRegex("^https://before\\.example\\.com/");
         assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
         assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
         assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());

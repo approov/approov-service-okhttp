@@ -1366,11 +1366,11 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * initialize() resets the message signing switch to its default, so that a
-     * protected request is signed again after it.
+     * initialize() keeps the message signing switch, so that a protected request
+     * stays unsigned after it until the app turns signing on again.
      */
     @Test
-    public void testInitializeResetsTheMessageSigningSwitch() throws Exception {
+    public void testInitializeKeepsTheMessageSigningSwitch() throws Exception {
         reinitializeServiceWithTargetHost("");
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         ApproovService.setMessageSigningEnabled(false);
@@ -1380,9 +1380,12 @@ public class ApproovServiceMiniSdkTest {
         assertNull(getHeader(reply, "Signature-Input"));
 
         ApproovService.initialize(context, validInitialConfig);
-        assertTrue(ApproovService.isMessageSigningEnabled());
+        assertFalse(ApproovService.isMessageSigningEnabled());
         reply = send(ApproovService.getOkHttpClient(), request);
         assertSuccessToken(reply);
+        assertNull(getHeader(reply, "Signature"));
+        ApproovService.setMessageSigningEnabled(true);
+        reply = send(ApproovService.getOkHttpClient(), request);
         assertBothSignatures(reply);
     }
 

@@ -96,7 +96,6 @@ public class StrictBypassPinning370Test {
     public void connectsOnOsTrustInBypassModeWithoutReadingPins() throws Exception {
         ApproovService.initialize(fixture.context, "");
         assertFalse(ApproovService.isApproovProtectionEnabled());
-        // bypass mode resets the configuration, so the builder is set again
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
 
         sendAndExpectDelivered(ApproovService.getOkHttpClient());

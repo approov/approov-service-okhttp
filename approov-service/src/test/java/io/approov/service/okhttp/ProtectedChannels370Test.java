@@ -97,7 +97,7 @@ public class ProtectedChannels370Test {
         configure();
     }
 
-    // the configuration of every test, made after each initialize since initialize resets it
+    // the configuration of every test
     private void configure() {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
@@ -337,7 +337,7 @@ public class ProtectedChannels370Test {
                 + "\"pins\": {\"public-key-sha256\": {" + pinEntries + "}},"
                 + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG);
-        // initialize resets the configuration, so the test's configuration and request policy are set again
+        // the test's configuration and request policy are set again after the new scenario
         configure();
         ApproovService.setRequestPolicy(policy);
     }

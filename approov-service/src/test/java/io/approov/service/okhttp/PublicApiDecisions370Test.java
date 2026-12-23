@@ -105,10 +105,10 @@ public class PublicApiDecisions370Test {
         ApproovService.setRequestPolicy((ApproovRequestPolicy) null);
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
 
-        // each initialization resets the configuration, the request policy included
+        // initialize keeps the configuration, the request policy included
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
-        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
 
         // the setter declares no checked exception
         Method method = ApproovService.class.getMethod("setRequestPolicy", ApproovRequestPolicy.class);
