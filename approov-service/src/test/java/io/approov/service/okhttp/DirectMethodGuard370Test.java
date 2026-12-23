@@ -119,7 +119,6 @@ public class DirectMethodGuard370Test {
             {"getDeviceID", new Class<?>[] {}},
             {"setDataHashInToken", new Class<?>[] {String.class}},
             {"fetchToken", new Class<?>[] {String.class}},
-            {"getMessageSignature", new Class<?>[] {String.class}},
             {"getAccountMessageSignature", new Class<?>[] {String.class}},
             {"getInstallMessageSignature", new Class<?>[] {String.class}},
             {"fetchSecureString", new Class<?>[] {String.class, String.class}},
@@ -156,12 +155,6 @@ public class DirectMethodGuard370Test {
     @Test
     public void fetchTokenIsGuarded() {
         assertGuarded("fetchToken", () -> ApproovService.fetchToken("https://api.example.com/"));
-    }
-
-    @Test
-    @SuppressWarnings("deprecation")
-    public void getMessageSignatureIsGuarded() {
-        assertGuarded("getMessageSignature", () -> ApproovService.getMessageSignature("message"));
     }
 
     @Test

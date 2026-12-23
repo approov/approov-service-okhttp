@@ -63,7 +63,7 @@ Many methods throw an `ApproovException` when there is a problem. It is an `IOEx
 * `ApproovNetworkException`, a subclass of `ApproovFetchStatusException`, means a network problem caused the failure (`NO_NETWORK`, `POOR_NETWORK` or `MITM_DETECTED`). Your app should let the user retry. This class is deprecated: catch `ApproovFetchStatusException` and check `getTokenFetchStatus()` instead. It is still thrown, so existing handlers keep working.
 * `ApproovRejectionException`, a subclass of `ApproovFetchStatusException`, means the app failed attestation. `getARC()` returns the [Attestation Response Code](https://approov.io/docs/latest/approov-usage-documentation/#attestation-response-code). Your user can give it to your app support, who can then find the reason for the failure without it being revealed to the user. `getRejectionReasons()` returns the [Rejection Reasons](https://approov.io/docs/latest/approov-usage-documentation/#rejection-reasons) as a comma separated list, if the feature is enabled.
 
-Every method that calls the Approov SDK first checks [isApproovProtectionEnabled](#isapproovprotectionenabled). While it is `false`, the method throws `ApproovException` with the message `<method>: SDK not initialized`, without calling the SDK. These methods are `setDevKey`, `precheck`, `getDeviceID`, `getServerAdjustedCurrentTimeMS`, `setDataHashInToken`, `fetchToken`, `getMessageSignature`, `getAccountMessageSignature`, `getInstallMessageSignature`, `fetchSecureString`, `fetchCustomJWT`, `setInstallAttributes` and `setInstallAttrsInToken`.
+Every method that calls the Approov SDK first checks [isApproovProtectionEnabled](#isapproovprotectionenabled). While it is `false`, the method throws `ApproovException` with the message `<method>: SDK not initialized`, without calling the SDK. These methods are `setDevKey`, `precheck`, `getDeviceID`, `getServerAdjustedCurrentTimeMS`, `setDataHashInToken`, `fetchToken`, `getAccountMessageSignature`, `getInstallMessageSignature`, `fetchSecureString`, `fetchCustomJWT`, `setInstallAttributes` and `setInstallAttrsInToken`.
 
 ## initialize
 Initializes the Approov SDK, which turns on the Approov features.
@@ -465,15 +465,6 @@ boolean getUseApproovStatusIfNoToken()
 fun getUseApproovStatusIfNoToken(): Boolean
 ```
 
-## Deprecated header aliases
-These older names still work, but are deprecated. Each one calls the method with the name that every Approov package now uses:
-
-* `setApproovHeader(header, prefix)` calls `setTokenHeader`
-* `setApproovTraceIDHeader(header)` calls `setTraceIDHeader`
-* `getApproovTokenHeader()` calls `getTokenHeader`
-* `getApproovTokenPrefix()` calls `getTokenPrefix`
-* `getApproovTraceIDHeader()` calls `getTraceIDHeader`
-
 ## setLoggingLevel
 Sets the level of the package's own logging. The levels are: `io.approov.service.okhttp.ApproovLogLevel.OFF`, `ERROR`, `WARNING`, `INFO` (the default) and `DEBUG`.
 
@@ -767,22 +758,6 @@ Before `initialize` and in bypass mode it throws `ApproovException` with the mes
 
 It does not update the pins that the client applies. Only requests made through the client do that.
 
-## getMessageSignature
-Deprecated: use `getAccountMessageSignature` instead. It is kept in the 3.7.x releases as an alias, and returns the same value as `getAccountMessageSignature`. The first call in your app's process logs a deprecation warning that names `getAccountMessageSignature`.
-
-**Java:**
-```Java
-String getMessageSignature(String message) throws ApproovException
-```
-
-**Kotlin:**
-```kotlin
-@Throws(ApproovException::class)
-fun getMessageSignature(message: String): String
-```
-
-Before `initialize` and in bypass mode it throws `ApproovException` with the message `getMessageSignature: SDK not initialized`, without calling the SDK.
-
 ## getAccountMessageSignature
 Gets the [account message signature](https://approov.io/docs/latest/approov-usage-documentation/#account-message-signing) for the given message, as a base64 encoded string.
 
@@ -1042,7 +1017,6 @@ A signature that cannot be produced is left out, and the request goes ahead with
 | `ApproovDefaultMessageSigning putHostFactory(String hostName, SignatureParametersFactory)` | the factory for one host, matched without regard to case and without the port. `null` removes it, so the default applies again. Returns the signer |
 | `protected SignatureParameters buildSignatureParameters(OkHttpComponentProvider, ApproovRequestMutations)` | The override point for choosing parameters per request. The default builds them with the factory for the request's host. Returning `null` leaves the request unsigned. Let a `RequiredBodyDigestException` from `super` propagate. See [choosing parameters per request](ADVANCED.md#message-signing) |
 | `Request handleInterceptorProcessedRequest(Request, ApproovRequestMutations) throws ApproovException` | signs the request. A mutator that calls it from its own `handleInterceptorProcessedRequest` makes its changes first; a subclass that overrides it makes its changes, then calls `super` |
-| `Request processedRequest(Request, ApproovRequestMutations) throws ApproovException` | deprecated; the same as `handleInterceptorProcessedRequest` |
 | `static SignatureParametersFactory generateDefaultSignatureParametersFactory()` | The default factory. It produces the install signature only. It covers the method and target URI; the token and trace headers; `Authorization`, `Content-Length` and `Content-Type` when present (the last two as OkHttp sends them, from the body); and a SHA-256 body digest when one can be computed (an empty body included). It adds `created` and a 15 second `expires` |
 | `static ApproovDefaultMessageSigning combined()` | a signer whose default factory adds both the install and the account signature. It makes the `ApproovServiceMutator.DEFAULT` decisions. Install it with `setServiceMutator` |
 | `static ApproovDefaultMessageSigning combined(ApproovServiceMutator decisions)` | as `combined()`, but it makes the decisions of `decisions`, for example `ApproovServiceMutator.CLOSE_FAILURE` or `ALWAYS_PROCEED`. Each call returns a new signer. Throws `IllegalArgumentException` if `decisions` is `null` |

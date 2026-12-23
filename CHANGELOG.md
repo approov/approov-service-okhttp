@@ -23,6 +23,10 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 ### Removed
 - `ApproovService.setStaleProtectionRefreshPeriod`. Remove the call from your app. The package protects a held request immediately before OkHttp sends it, so no refresh is necessary.
 - `ApproovServiceMutator.supportsProtectionRefresh`. Remove the override from your mutator. The package calls `handleInterceptorProcessedRequest` for each network attempt.
+- `ApproovService.getMessageSignature`. Use `getAccountMessageSignature`.
+- `ApproovService.setApproovHeader`, `getApproovTokenHeader` and `getApproovTokenPrefix`. Use `setTokenHeader`, `getTokenHeader` and `getTokenPrefix`.
+- `ApproovService.setApproovTraceIDHeader` and `getApproovTraceIDHeader`. Use `setTraceIDHeader` and `getTraceIDHeader`.
+- `ApproovDefaultMessageSigning.processedRequest`. Use `handleInterceptorProcessedRequest`.
 
 ## [3.7.2] - 2026-12-07
 

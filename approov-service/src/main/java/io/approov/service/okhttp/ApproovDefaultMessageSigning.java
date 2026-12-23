@@ -330,20 +330,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         }
     }
 
-    /**
-     * Signs the request as handleInterceptorProcessedRequest does.
-     *
-     * @param request is the request to sign
-     * @param changes is the mutations applied to the request by Approov
-     * @return the signed request
-     * @throws ApproovException if the request cannot be signed as configured
-     * @deprecated use handleInterceptorProcessedRequest
-     */
-    @Deprecated
-    public Request processedRequest(Request request, ApproovRequestMutations changes) throws ApproovException {
-        return handleInterceptorProcessedRequest(request, changes);
-    }
-
     private SignatureParametersFactory factoryFor(OkHttpComponentProvider provider) {
         SignatureParametersFactory factory = hostFactories.get(provider.getHost().toLowerCase(Locale.ROOT));
         return (factory != null) ? factory : defaultFactory;

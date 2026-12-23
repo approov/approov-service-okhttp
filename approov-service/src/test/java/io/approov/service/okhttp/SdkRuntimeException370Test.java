@@ -463,7 +463,6 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    @SuppressWarnings("deprecation")
     public void directMethodsNeverLeakASdkRuntimeException() {
         assertDirectFailure("setDevKey", "setDevKey", () -> ApproovService.setDevKey("dev-key"));
         assertDirectFailure("precheck", "fetchSecureStringAndWait", ApproovService::precheck);
@@ -472,8 +471,6 @@ public class SdkRuntimeException370Test {
                 () -> ApproovService.setDataHashInToken("data"));
         assertDirectFailure("fetchToken", "fetchApproovTokenAndWait",
                 () -> ApproovService.fetchToken(fixture.server.url("/p").toString()));
-        assertDirectFailure("getMessageSignature", "getAccountMessageSignature",
-                () -> ApproovService.getMessageSignature("message"));
         assertDirectFailure("getAccountMessageSignature", "getAccountMessageSignature",
                 () -> ApproovService.getAccountMessageSignature("message"));
         assertDirectFailure("getInstallMessageSignature", "getInstallMessageSignature",

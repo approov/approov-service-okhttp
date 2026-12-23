@@ -36,7 +36,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -569,7 +568,6 @@ public class ApproovService {
      */
     @VisibleForTesting
     static synchronized void reset() {
-        messageSignatureDeprecationLogged.set(false);
         approovServiceEnabled = false;
         approovProtectionEnabled = false;
         lastARC = "";
@@ -794,61 +792,6 @@ public class ApproovService {
                 return true;
         }
         return false;
-    }
-
-    /**
-     * Sets the header that the Approov token is added on, as well as an optional prefix String.
-     * Deprecated: use setTokenHeader instead.
-     *
-     * @param header is the header to place the Approov token on
-     * @param prefix is any prefix String for the Approov token header, or null for none
-     */
-    @Deprecated
-    public static void setApproovHeader(String header, String prefix) {
-        setTokenHeader(header, prefix);
-    }
-
-    /**
-     * Sets the header that any optional Approov TraceID debug value is added on.
-     * Deprecated: use setTraceIDHeader instead.
-     *
-     * @param header is the header to place the Approov TraceID on, or null to disable the header
-     */
-    @Deprecated
-    public static void setApproovTraceIDHeader(String header) {
-        setTraceIDHeader(header);
-    }
-
-    /**
-     * Gets the header that is used to add the Approov token. Deprecated: use getTokenHeader instead.
-     *
-     * @return String of the header used for the Approov token
-     */
-    @Deprecated
-    public static String getApproovTokenHeader() {
-        return getTokenHeader();
-    }
-
-    /**
-     * Gets the header that is used to add the optional Approov TraceID. Deprecated: use getTraceIDHeader
-     * instead.
-     *
-     * @return String of the header used for the Approov TraceID, or null if disabled
-     */
-    @Deprecated
-    public static String getApproovTraceIDHeader() {
-        return getTraceIDHeader();
-    }
-
-    /**
-     * Gets the prefix that is added before the Approov token in the header. Deprecated: use getTokenPrefix
-     * instead.
-     *
-     * @return String of the prefix added before the Approov token
-     */
-    @Deprecated
-    public static String getApproovTokenPrefix() {
-        return getTokenPrefix();
     }
 
     /**
@@ -1275,32 +1218,6 @@ public class ApproovService {
         }
         return approovResults.getToken();
     }
-
-    /**
-     * Gets the signature for the given message. This uses an account specific message signing key that is
-     * transmitted to the SDK after a successful fetch if the facility is enabled for the account. Note
-     * that if the attestation failed then the signing key provided is actually random so that the
-     * signature will be incorrect. An Approov token should always be included in the message
-     * being signed and sent alongside this signature to prevent replay attacks. If no signature is
-     * available, because there has been no prior fetch or the feature is not enabled, then an
-     * ApproovException is thrown.
-     * <p>
-     * Deprecated: use getAccountMessageSignature instead. The first call logs a deprecation warning.
-     *
-     * @param message is the message whose content is to be signed
-     * @return String of the base64 encoded message signature
-     * @throws ApproovException if there was a problem, or if Approov protection is not enabled
-     */
-    @Deprecated
-    public static String getMessageSignature(String message) throws ApproovException {
-        if (messageSignatureDeprecationLogged.compareAndSet(false, true))
-            ApproovLog.w(TAG, "getMessageSignature is deprecated: use getAccountMessageSignature");
-        requireProtection("getMessageSignature");
-        return getAccountMessageSignature(message);
-    }
-
-    // true once the deprecation warning of getMessageSignature has been logged
-    private static final AtomicBoolean messageSignatureDeprecationLogged = new AtomicBoolean();
 
     /**
      * Gets the signature for the given message. This uses an account specific message signing key that is

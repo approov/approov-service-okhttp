@@ -683,12 +683,10 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * Common service layer interface names: setTokenHeader / setTraceIDHeader
-     * are the names, and the okhttp-specific setApproovHeader /
-     * setApproovTraceIDHeader remain as deprecated aliases.
+     * and their getters.
      */
     @Test
-    @SuppressWarnings("deprecation")
-    public void testHeaderSetterNamesAndDeprecatedAliases() throws Exception {
+    public void testHeaderSetterNames() throws Exception {
         reinitializeServiceWithTargetHost("");
         assertEquals("Approov-Token", ApproovService.getTokenHeader());
         assertEquals("", ApproovService.getTokenPrefix());
@@ -696,12 +694,12 @@ public class ApproovServiceMiniSdkTest {
 
         ApproovService.setTokenHeader("Authorization", "Bearer ");
         ApproovService.setTraceIDHeader("X-Trace");
-        assertEquals("Authorization", ApproovService.getApproovTokenHeader());
-        assertEquals("Bearer ", ApproovService.getApproovTokenPrefix());
-        assertEquals("X-Trace", ApproovService.getApproovTraceIDHeader());
+        assertEquals("Authorization", ApproovService.getTokenHeader());
+        assertEquals("Bearer ", ApproovService.getTokenPrefix());
+        assertEquals("X-Trace", ApproovService.getTraceIDHeader());
 
-        ApproovService.setApproovHeader("X-Token", null);
-        ApproovService.setApproovTraceIDHeader(null);
+        ApproovService.setTokenHeader("X-Token", null);
+        ApproovService.setTraceIDHeader(null);
         assertEquals("X-Token", ApproovService.getTokenHeader());
         assertEquals("", ApproovService.getTokenPrefix());
         assertNull(ApproovService.getTraceIDHeader());
@@ -2593,25 +2591,26 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * The removed APIs are absent from the public surface
-     * and the deprecated ones that must stay are present.
+     * and the ones that must stay are present.
      */
     @Test
-    public void testRemovedApisAreAbsentAndRetainedDeprecatedOnesPresent() throws Exception {
+    public void testRemovedApisAreAbsentAndRetainedOnesPresent() throws Exception {
         java.util.Set<String> names = new java.util.HashSet<>();
         for (java.lang.reflect.Method m : ApproovService.class.getMethods())
             names.add(m.getName());
         for (String removed : new String[] {
                 "setStatusHeader", "getStatusHeader",
                 "setApproovInterceptorExtensions", "getApproovInterceptorExtensions",
-                "setProceedOnNetworkFail", "getProceedOnNetworkFail", "prefetch"})
-            assertFalse(removed + " must be removed on 3.7.x", names.contains(removed));
+                "setProceedOnNetworkFail", "getProceedOnNetworkFail", "prefetch",
+                "getMessageSignature", "setApproovHeader", "setApproovTraceIDHeader",
+                "getApproovTokenHeader", "getApproovTokenPrefix", "getApproovTraceIDHeader"})
+            assertFalse(removed + " must be removed", names.contains(removed));
         // signing is the ApproovDefaultMessageSigning mutator (3.5.8), with no ApproovService methods
         assertFalse("createDefaultServiceMutator must be removed", names.contains("createDefaultServiceMutator"));
         for (String removed : new String[] {"enableMessageSigning", "disableMessageSigning",
                 "isMessageSigningEnabled", "putMessageSigningHostFactory"})
             assertFalse(removed + " must be absent on 3.7.x", names.contains(removed));
-        for (String retained : new String[] {"getMessageSignature", "setApproovHeader",
-                "setApproovTraceIDHeader", "setTokenHeader", "setTraceIDHeader",
+        for (String retained : new String[] {"getAccountMessageSignature", "setTokenHeader", "setTraceIDHeader",
                 "setUseApproovStatusIfNoToken", "getUseApproovStatusIfNoToken",
                 "getLastARC", "isInitialized", "isApproovEnabled", "setInstallAttrsInToken"})
             assertTrue(retained + " must be present", names.contains(retained));
@@ -2621,10 +2620,9 @@ public class ApproovServiceMiniSdkTest {
         } catch (ClassNotFoundException expected) {
             // removed
         }
-        // the signer is a mutator with the 3.5.8 entry points, constructed by the app
-        for (String retained : new String[] {"processedRequest", "handleInterceptorProcessedRequest"})
-            assertEquals(retained, Request.class, ApproovDefaultMessageSigning.class.getMethod(retained, Request.class,
-                ApproovRequestMutations.class).getReturnType());
+        // the signer is a mutator, constructed by the app
+        assertEquals(Request.class, ApproovDefaultMessageSigning.class.getMethod("handleInterceptorProcessedRequest",
+                Request.class, ApproovRequestMutations.class).getReturnType());
         assertNotNull("a public constructor", ApproovDefaultMessageSigning.class.getConstructor());
     }
 

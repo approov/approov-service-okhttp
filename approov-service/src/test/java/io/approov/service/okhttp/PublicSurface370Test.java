@@ -213,14 +213,27 @@ public class PublicSurface370Test {
         assertTrue("OkHttpComponentProvider is protected",
                 Modifier.isProtected(OkHttpComponentProvider.class.getModifiers()));
 
-        // the deprecated 3.5.8 entry point remains
-        Method processedRequest = ApproovDefaultMessageSigning.class.getMethod("processedRequest", Request.class,
-                ApproovRequestMutations.class);
-        assertTrue("processedRequest is deprecated", processedRequest.isAnnotationPresent(Deprecated.class));
+        // the 3.5.8 entry point is removed: handleInterceptorProcessedRequest signs
+        assertFalse(hasPublicMethod(ApproovDefaultMessageSigning.class, "processedRequest"));
     }
 
     @Test
-    public void theDeprecatedProcessedRequestSignsAsTheProcessedRequestHookDoes() throws Exception {
+    public void getAccountMessageSignatureReturnsTheSignatureOfTheSdk() throws Exception {
+        ApproovService.reset();
+        RecordingSdk.install(new RecordingSdk() {
+            @Override
+            public String getAccountMessageSignature(String message) {
+                return "ACCOUNT-SIGNATURE of " + message;
+            }
+        });
+        AttesterProxyController.resetSdkForTesting();
+        AttesterProxyController.reset();
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG);
+        assertEquals("ACCOUNT-SIGNATURE of message", ApproovService.getAccountMessageSignature("message"));
+    }
+
+    @Test
+    public void theProcessedRequestHookSignsOnlyWithATokenHeaderKey() throws Exception {
         ApproovService.reset();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
@@ -232,16 +245,13 @@ public class PublicSurface370Test {
         ApproovRequestMutations changes = new ApproovRequestMutations();
         changes.setTokenHeaderKey("Approov-Token");
         changes.setTokenHeaderPrefix("");
-        @SuppressWarnings("deprecation")
-        Request viaDeprecated = signing.processedRequest(request, changes);
-        Request viaHook = signing.handleInterceptorProcessedRequest(request, changes);
-        String input = viaDeprecated.header("Signature-Input");
+        Request signed = signing.handleInterceptorProcessedRequest(request, changes);
+        String input = signed.header("Signature-Input");
         assertTrue("signed: " + input, (input != null) && input.startsWith("install=(")
                 && input.contains("\"approov-token\""));
-        assertTrue("the hook signs too: " + viaHook.header("Signature-Input"),
-                viaHook.header("Signature-Input") != null);
+        assertTrue("a signature", signed.header("Signature") != null);
         // without the token header key nothing is signed
-        Request unsigned = signing.processedRequest(request, new ApproovRequestMutations());
+        Request unsigned = signing.handleInterceptorProcessedRequest(request, new ApproovRequestMutations());
         assertNull(unsigned.header("Signature-Input"));
         assertNull(unsigned.header("Signature"));
     }
