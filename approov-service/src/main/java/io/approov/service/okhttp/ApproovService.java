@@ -1045,16 +1045,12 @@ public class ApproovService {
     }
 
     /**
-     * Adds an exclusion URL regular expression. If a URL for a request matches this regular expression
-     * then it will not be subject to any Approov protection. Note that this facility must be used with
-     * EXTREME CAUTION due to the impact of dynamic pinning. Pinning may be applied to all domains added
-     * using Approov, and updates to the pins are received when an Approov fetch is performed. If you
-     * exclude some URLs on domains that are protected with Approov, then these will be protected with
-     * Approov pins but without a path to update the pins until a URL is used that is not excluded. Thus
-     * you are responsible for ensuring that there is always a possibility of calling a non-excluded
-     * URL through an OkHttpClient from getOkHttpClient, since a direct fetchToken call does not update the
-     * pins. Conversely, use of those option may allow a connection to be established before any dynamic
-     * pins have been received via Approov, thus potentially opening the channel to a MitM.
+     * Adds an exclusion URL regular expression. A request whose URL contains a match for it is sent untouched: the
+     * layer fetches no token, adds no header, substitutes no secure string, adds no signature and does not check
+     * the connection against the Approov pins, so it uses OS trust only. The pins are only updated by a token
+     * fetch, which an excluded request does not make, so an excluded request that was pinned could become unable
+     * to connect after a pin change. Excluding a URL on an Approov API domain therefore also removes its pinning.
+     * A call reads the exclusions once, at its first network attempt.
      *
      * @param urlRegex is the regular expression that will be compared against URLs to exclude them; an
      * invalid regular expression is logged as an error and nothing is added
@@ -1663,6 +1659,13 @@ class ApproovInterceptor implements Interceptor {
         Call call = chain.call();
         HttpUrl url = request.url();
         CallState state = callState(call, url);
+
+        // an excluded request is sent untouched and is not pinned: the pins are only updated by a token fetch,
+        // which an excluded request does not make, so pinning it could make its host unreachable after a pin change
+        if (state.config.isExcluded(url)) {
+            ApproovLog.d(TAG, "Request to " + url.host() + " excluded from Approov processing and pinning");
+            return chain.proceed(request);
+        }
         boolean appQuery = url.equals(state.firstURL) && isAppURL(call, state.firstURL);
 
         // OkHttp does not pass a WebSocket upgrade through the network interceptors, so a request that carries
@@ -1701,12 +1704,7 @@ class ApproovInterceptor implements Interceptor {
      */
     static Request applyProtection(Request request, ApproovService.RequestConfig config, boolean appQuery, Call call)
             throws IOException {
-        // an excluded request is not processed
         HttpUrl url = request.url();
-        if (config.isExcluded(url)) {
-            ApproovLog.d(TAG, "Request to " + url.host() + " excluded from Approov processing");
-            return request;
-        }
 
         // request an Approov token for the request URL, bound to the value of any token binding header
         // (presence is optional)
