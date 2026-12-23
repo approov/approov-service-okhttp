@@ -44,7 +44,7 @@ import static org.junit.Assert.assertNull;
 final class LocalHttpsFixture {
     static final String CONFIG = "#test-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
     static final String WRONG_PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-    // the headers the layer may add, and the removed status header so that it never reappears
+    // the headers the layer may add to a request, none of which an untouched request carries
     static final String[] APPROOV_HEADERS = {
             "Approov-Token", "Approov-TraceID", "Approov-Status",
             "Signature", "Signature-Input", "Content-Digest"

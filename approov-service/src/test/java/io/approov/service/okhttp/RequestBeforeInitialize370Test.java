@@ -42,7 +42,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * A request made before any initialize, or in bypass mode, goes out without
- * Approov processing: no token, trace or signature headers, no
+ * Approov processing: no token, trace, status or signature headers, no
  * substitutions and no Approov pins. The layer neither throws nor holds it, and
  * makes no SDK call, even though the SDK was initialized elsewhere in the process
  * and protects the host. A client obtained before initialize is protected once
@@ -135,5 +135,6 @@ public class RequestBeforeInitialize370Test {
         RecordedRequest recorded = fixture.server.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("a token, not an empty one: " + recorded.getHeader("Approov-Token"), 3,
                 recorded.getHeader("Approov-Token").split("\\.").length);
+        assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));
     }
 }

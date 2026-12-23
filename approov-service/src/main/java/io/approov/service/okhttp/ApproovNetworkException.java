@@ -19,10 +19,9 @@ package io.approov.service.okhttp;
 
 import io.approov.sdk.Approov;
 
-// ApproovNetworkException indicates an exception caused by networking conditions which is likely to be
-// temporary so a user initiated retry should be performed. Deprecated: catch ApproovFetchStatusException
-// instead, this subclass is kept so that existing handlers continue to work
-@Deprecated
+// ApproovNetworkException indicates a failure caused by the network status NO_NETWORK, POOR_NETWORK,
+// UNTRUSTED_NETWORK or CAPTIVE_PORTAL, which is likely to be temporary, so a user initiated retry should be
+// performed
 public class ApproovNetworkException extends ApproovFetchStatusException {
 
     /**

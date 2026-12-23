@@ -83,18 +83,21 @@ public class CanonicalMessages370Test {
     }
 
     @Test
-    public void theStandardTokenDecisionNamesTheUrlWithoutQueryOrCredentials() throws Exception {
-        // the query and user info can hold personal data or a substituted secret, so the message leaves them out
+    public void aCloseFailureNamesTheHostWithoutQueryOrCredentials() throws Exception {
+        // the path, query and user info can hold personal data or a substituted secret, so the message names the
+        // host only
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
-                + " \"response\": {\"status\": \"REJECTED\"}}");
+                + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARC0\", \"rejectionReasons\": \"root\"}}");
         Request request = new Request.Builder()
                 .url(fixture.protectedServer.url("/users/someone?email=someone@example.com").newBuilder()
                         .username("user").password("pass").fragment("part").build()).build();
         try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
-            fail("CLOSE_FAILURE must abort on REJECTED, got " + response.code());
-        } catch (ApproovFetchStatusException e) {
-            assertEquals("Approov token fetch for " + fixture.protectedServer.url("/users/someone") + ": REJECTED",
-                    e.getMessage());
+            fail("CLOSE_FAILURE must fail the request on REJECTED, got " + response.code());
+        } catch (ApproovRejectionException e) {
+            assertEquals("Approov token fetch for localhost: REJECTED: ARC0 root", e.getMessage());
+            assertFalse(e.getMessage(), e.getMessage().contains("someone"));
+            assertFalse(e.getMessage(), e.getMessage().contains("pass"));
         }
     }
 
@@ -105,11 +108,6 @@ public class CanonicalMessages370Test {
         ApproovRejectionException e = assertThrows(ApproovRejectionException.class,
                 () -> ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"));
         assertEquals("fetchCustomJWT: REJECTED: ARC1 root", e.getMessage());
-
-        AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchSecureString\","
-                + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARC2\", \"rejectionReasons\": \"emulator\"}}");
-        e = assertThrows(ApproovRejectionException.class, ApproovService::precheck);
-        assertEquals("precheck: REJECTED: ARC2 emulator", e.getMessage());
 
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchSecureString\","
                 + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARC3\", \"rejectionReasons\": \"root\"}}");
@@ -154,10 +152,10 @@ public class CanonicalMessages370Test {
         assertTrue(logged("fetchApproovTokenAndWait: Wrapped java.lang.IllegalStateException: sdk failure in test"));
         e = assertThrows(ApproovException.class, () -> ApproovService.fetchCustomJWT("{}"));
         assertEquals("Approov SDK fetchCustomJWTAndWait returned no result", e.getMessage());
-        e = assertThrows(ApproovException.class, () -> ApproovService.getAccountMessageSignature("m"));
+        e = assertThrows(ApproovException.class, () -> ApproovService.accountMessageSignature("m"));
         assertEquals("no account signature available", e.getMessage());
-        e = assertThrows(ApproovException.class, () -> ApproovService.getInstallMessageSignature("m"));
-        assertEquals("no device signature available", e.getMessage());
+        e = assertThrows(ApproovException.class, () -> ApproovService.installMessageSignature("m"));
+        assertEquals("no install signature available", e.getMessage());
     }
 
     @Test

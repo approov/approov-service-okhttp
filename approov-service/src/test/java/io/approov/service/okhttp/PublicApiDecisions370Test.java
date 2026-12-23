@@ -33,17 +33,14 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLog;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.Collections;
 
 /**
  * Public API decisions, the same on every Approov package:
  * addExclusionURLRegex logs an error for an invalid regular expression and adds
- * nothing, without throwing (as in 3.5.8), and
- * ApproovServiceMutator.DEFAULT is declared as the interface, pointing at the
- * decisions the release considers default (CLOSE_FAILURE in 3.7.0).
+ * nothing, without throwing (as in 3.5.8), and the request policy for every host
+ * is ALWAYS_PROCEED until the app sets another.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -95,14 +92,26 @@ public class PublicApiDecisions370Test {
     }
 
     @Test
-    public void defaultIsDeclaredAsTheInterfaceAndIsCloseFailureIn370() throws Exception {
-        Field field = ApproovServiceMutator.class.getField("DEFAULT");
-        assertSame("DEFAULT is typed as the interface, not as the class it points at",
-                ApproovServiceMutator.class, field.getType());
-        assertTrue(Modifier.isStatic(field.getModifiers()) && Modifier.isFinal(field.getModifiers()));
-        assertSame("3.7.0 default behaviour", ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.DEFAULT);
-        assertSame(ApproovServiceMutator.class, ApproovServiceMutator.class.getField("CLOSE_FAILURE").getType());
-        assertSame(ApproovServiceMutator.class, ApproovServiceMutator.class.getField("ALWAYS_PROCEED").getType());
-        assertSame("the out-of-the-box mutator", ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
+    public void theDefaultRequestPolicyIsAlwaysProceed() throws Exception {
+        assertEquals("two policies", java.util.Arrays.asList(ApproovRequestPolicy.ALWAYS_PROCEED,
+                ApproovRequestPolicy.CLOSE_FAILURE), java.util.Arrays.asList(ApproovRequestPolicy.values()));
+        assertSame("the out-of-the-box policy", ApproovRequestPolicy.ALWAYS_PROCEED,
+                ApproovService.getRequestPolicy());
+        assertSame("a host without a policy of its own", ApproovRequestPolicy.ALWAYS_PROCEED,
+                ApproovService.getRequestPolicy("api.example.com"));
+
+        // null restores the default
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestPolicy((ApproovRequestPolicy) null);
+        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+
+        // each initialization resets the configuration, the request policy included
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
+        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+
+        // the setter declares no checked exception
+        Method method = ApproovService.class.getMethod("setRequestPolicy", ApproovRequestPolicy.class);
+        assertEquals(0, method.getExceptionTypes().length);
     }
 }

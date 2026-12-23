@@ -44,7 +44,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -56,10 +55,8 @@ import okhttp3.Callback;
 import okhttp3.CertificatePinner;
 import okhttp3.EventListener;
 import okhttp3.HttpUrl;
-import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
-import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -123,18 +120,6 @@ public class SingleNetworkInterceptorTest {
             Map<String, List<String>> pins = super.getPins(pinType);
             return (deliveredPin == null) ? pins
                     : Collections.singletonMap("localhost", Collections.singletonList(deliveredPin));
-        }
-    }
-
-    // a signing mutator that counts how often the processed request hook runs
-    static final class CountingSigning extends ApproovDefaultMessageSigning {
-        final AtomicInteger hookRuns = new AtomicInteger();
-
-        @Override
-        public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes)
-                throws ApproovException {
-            hookRuns.incrementAndGet();
-            return super.handleInterceptorProcessedRequest(request, changes);
         }
     }
 
@@ -455,9 +440,6 @@ public class SingleNetworkInterceptorTest {
     @Test
     public void aRetryAfterADroppedConnectionGetsANewTokenAndSignature() throws Exception {
         startTwo(false, b -> b.retryOnConnectionFailure(true));
-        CountingSigning signing = new CountingSigning();
-        signing.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
-        ApproovService.setServiceMutator(signing);
         Request request = apiRequest(two.protectedServer.url("/drop"));
 
         // a first request, so that its connection is in the pool
@@ -466,7 +448,7 @@ public class SingleNetworkInterceptorTest {
             assertEquals("one", response.body().string());
         }
         int fetchesBefore = sdk.count(FETCH);
-        int hooksBefore = signing.hookRuns.get();
+        int signaturesBefore = sdk.count("getInstallMessageSignature");
 
         // the server drops the pooled connection after it reads the next request, and OkHttp sends it again
         two.protectedServer.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
@@ -477,7 +459,8 @@ public class SingleNetworkInterceptorTest {
 
         assertEquals("the server saw the request twice more", 3, two.protectedServer.getRequestCount());
         assertEquals("a token fetch for each attempt: " + sdk.snapshot(), 2, sdk.count(FETCH) - fetchesBefore);
-        assertEquals("the hooks ran for each attempt", 2, signing.hookRuns.get() - hooksBefore);
+        assertEquals("a signature is made for each attempt: " + sdk.snapshot(), 2,
+                sdk.count("getInstallMessageSignature") - signaturesBefore);
         two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest dropped = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest retried = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -486,67 +469,19 @@ public class SingleNetworkInterceptorTest {
         assertNotNull(retried.getHeader("Approov-Token"));
     }
 
-    // ---- a hook that changes what OkHttp does not allow it to change ----
-
-    // runs a request whose processed request hook applies the change; the call must fail with a message that
-    // names the hook, and nothing must reach the server
-    private void assertHookRejects(String path, boolean post, Function<Request, Request> change) throws Exception {
-        startTwo(false, b -> b);
-        two.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request r, ApproovRequestMutations changes) {
-                return change.apply(r);
-            }
-        });
-        Request.Builder builder = new Request.Builder().url(two.protectedServer.url(path));
-        if (post)
-            builder.post(RequestBody.create("a", MediaType.parse("text/plain")));
-        try (Response response = ApproovService.getOkHttpClient().newCall(builder.build()).execute()) {
-            fail("the request must fail, got " + response.code());
-        } catch (ApproovException e) {
-            assertTrue(e.getMessage(), e.getMessage().contains("handleInterceptorProcessedRequest"));
-        }
-        assertEquals("nothing is sent", 0, two.protectedServer.getRequestCount());
-        assertEquals("no retry", 1, attempts.get());
-    }
-
-    @Test
-    public void aHookThatChangesTheHostFailsTheRequest() throws Exception {
-        assertHookRejects("/host", false, r -> r.newBuilder()
-                .url(r.url().newBuilder().host("example.org").build()).build());
-    }
-
-    @Test
-    public void aHookThatChangesThePortFailsTheRequest() throws Exception {
-        assertHookRejects("/port", false, r -> r.newBuilder()
-                .url(r.url().newBuilder().port(r.url().port() == 65535 ? 65534 : r.url().port() + 1).build()).build());
-    }
-
-    @Test
-    public void aHookThatChangesTheBodyFailsTheRequest() throws Exception {
-        assertHookRejects("/body", true, r -> r.newBuilder()
-                .post(RequestBody.create("b", MediaType.parse("text/plain"))).build());
-    }
-
-    @Test
-    public void aHookThatChangesTheMethodFailsTheRequest() throws Exception {
-        assertHookRejects("/method", true, r -> r.newBuilder().method("PUT", r.body()).build());
-    }
-
     // ---- an abort reaches the app once ----
 
     @Test
     public void aCloseFailureAbortReachesTheAppOnceWithoutARetry() throws Exception {
         startTwo(false, b -> b);
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         AttesterProxyController.setNextAttestationDirectiveJson(
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"UNTRUSTED_NETWORK\"}}");
         two.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
 
         try (Response response = ApproovService.getOkHttpClient().newCall(
                 apiRequest(two.protectedServer.url("/abort"))).execute()) {
-            fail("CLOSE_FAILURE must abort, got " + response.code());
+            fail("CLOSE_FAILURE must fail the request, got " + response.code());
         } catch (ApproovNetworkException expected) {
             // as expected
         }

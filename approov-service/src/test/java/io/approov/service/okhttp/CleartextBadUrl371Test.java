@@ -19,8 +19,9 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+
+import android.util.Log;
 
 import io.approov.sdk.Approov;
 import io.approov.mocksdk.testing.AttesterProxyController;
@@ -31,10 +32,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 
 import java.net.InetAddress;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -45,11 +46,12 @@ import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A cleartext (http) request to an Approov API domain that a mutator lets proceed after a failed token
- * fetch goes out exactly as the app wrote it: no token header (empty or with the status), no trace header,
- * no secure string and no signature. The SDK answers BAD_URL for every http URL. The request on the wire
- * is compared with the same request sent by a plain OkHttp client. The SDK hook fetches the token for the
- * https form of the URL, so that the next-fetch directive can give the failure a trace ID.
+ * A cleartext (http) request to an Approov API domain that the request policy lets proceed after a failed token
+ * fetch goes out exactly as the app wrote it: no token, trace or status header, no secure string and no
+ * signature. Under CLOSE_FAILURE the same request fails with the status of the fetch and nothing is sent. The
+ * SDK answers BAD_URL for every http URL. The request on the wire is compared with the same request sent by a
+ * plain OkHttp client. The SDK hook fetches the token for the https form of the URL, so that the next-fetch
+ * directive can give the failure a trace ID.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -79,6 +81,7 @@ public class CleartextBadUrl371Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        ShadowLog.reset();
     }
 
     @After
@@ -87,6 +90,7 @@ public class CleartextBadUrl371Test {
         fixture.shutdown();
         ApproovService.reset();
         RecordingSdk.uninstall();
+        ShadowLog.reset();
     }
 
     // the request as the app writes it, with a placeholder in a header and in the query
@@ -131,56 +135,52 @@ public class CleartextBadUrl371Test {
                 sdk.count("fetchSecureStringAndWait"));
     }
 
+    // asserts that a warning names the placeholder left in the header and in the query, never the value
+    private static void assertPlaceholderWarnings() {
+        boolean header = false;
+        boolean query = false;
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            assertTrue("a placeholder value was logged: " + item.msg, !item.msg.contains(PLACEHOLDER));
+            if ((item.type == Log.WARN) && item.msg.contains("placeholder left")) {
+                header |= item.msg.contains("header Api-Key");
+                query |= item.msg.contains("query parameter key");
+            }
+        }
+        assertTrue("no warning names the header placeholder", header);
+        assertTrue("no warning names the query placeholder", query);
+    }
+
     @Test
     public void alwaysProceedSendsABadUrlRequestAsWritten() throws Exception {
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
-        for (boolean useStatus : new boolean[] {false, true}) {
-            ApproovService.setUseApproovStatusIfNoToken(useStatus);
-            assertSentAsWritten("ALWAYS_PROCEED, status in the token header " + useStatus, "BAD_URL");
-        }
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        assertSentAsWritten("ALWAYS_PROCEED", "BAD_URL");
+        assertPlaceholderWarnings();
+    }
+
+    @Test
+    public void alwaysProceedIsTheDefaultForABadUrlRequest() throws Exception {
+        assertEquals(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+        assertSentAsWritten("default policy", "BAD_URL");
     }
 
     @Test
     public void messageSigningDoesNotSignABadUrlRequest() throws Exception {
-        ApproovDefaultMessageSigning signing = TestSigning.installAlwaysProceed();
-        assertSame(signing, ApproovService.getServiceMutator());
-        for (boolean useStatus : new boolean[] {false, true}) {
-            ApproovService.setUseApproovStatusIfNoToken(useStatus);
-            assertSentAsWritten("signing, status in the token header " + useStatus, "BAD_URL");
-        }
+        TestSigning.installAlwaysProceed();
+        assertTrue(ApproovService.isMessageSigningEnabled());
+        assertSentAsWritten("signing", "BAD_URL");
     }
 
     @Test
     public void aCleartextRequestIsSentAsWrittenOnAnyFailureStatus() throws Exception {
-        // the decision is on the URL as well as on the status: CLOSE_FAILURE proceeds on NO_APPROOV_SERVICE
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
+        // CLOSE_FAILURE lets NO_APPROOV_SERVICE proceed, and the URL then decides that it goes untouched
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         assertSentAsWritten("CLOSE_FAILURE", "NO_APPROOV_SERVICE");
         TestSigning.installAlwaysProceed();
         assertSentAsWritten("signing", "REJECTED");
     }
 
-    // a mutator that makes the ALWAYS_PROCEED token decisions and adds a header in
-    // its processed request hook, counting the calls to it
-    static final class ProceedingMutator implements ApproovServiceMutator {
-        final AtomicInteger processed = new AtomicInteger();
-
-        @Override
-        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url)
-                throws ApproovException {
-            return ApproovServiceMutator.ALWAYS_PROCEED.handleInterceptorFetchTokenResult(approovResults, url);
-        }
-
-        @Override
-        public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
-            processed.incrementAndGet();
-            return request.newBuilder().header("Processed", "yes").build();
-        }
-    }
-
     @Test
     public void aRedirectFromCleartextToAnApproovHttpsOriginIsProtected() throws Exception {
-        ProceedingMutator mutator = new ProceedingMutator();
-        ApproovService.setServiceMutator(mutator);
         cleartext.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", fixture.protectedServer.url("/next").toString()));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
@@ -193,16 +193,16 @@ public class CleartextBadUrl371Test {
         assertNotNull("the cleartext request was not delivered", first);
         assertNotNull("the redirect was not delivered", redirect);
         LocalHttpsFixture.assertNoApproovHeaders(first);
-        assertNull("the cleartext request was not processed", first.getHeader("Processed"));
         assertNotNull("the https redirect carries the token", redirect.getHeader("Approov-Token"));
-        assertEquals("the https redirect is the first protection, so the hook runs for it", "yes",
-                redirect.getHeader("Processed"));
-        assertEquals("the processed request hook runs once", 1, mutator.processed.get());
+        assertEquals("the https redirect carries the status", "SUCCESS", redirect.getHeader("Approov-Status"));
+        assertNotNull("the https redirect is signed", redirect.getHeader("Signature"));
+        assertNotNull("the https redirect is signed", redirect.getHeader("Signature-Input"));
+        assertEquals("one token fetch for each attempt", 2, sdk.count("fetchApproovTokenAndWait"));
     }
 
     @Test
     public void control_closeFailureStillFailsABadUrlRequest() throws Exception {
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         nextTokenFetch("BAD_URL");
         try (Response response = ApproovService.getOkHttpClient().newCall(appRequest()).execute()) {
             throw new AssertionError("CLOSE_FAILURE must fail a BAD_URL request, got " + response.code());

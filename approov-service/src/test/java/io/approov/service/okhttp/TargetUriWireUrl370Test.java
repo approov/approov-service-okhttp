@@ -101,9 +101,6 @@ public class TargetUriWireUrl370Test {
 
     private LocalHttpsFixture fixture;
 
-    // the installed message signing service mutator
-    private ApproovDefaultMessageSigning signing;
-
     @Before
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
@@ -113,10 +110,8 @@ public class TargetUriWireUrl370Test {
         // HTTP/1.1 so that the server sees a real request line and Host header
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
                 .protocols(Collections.singletonList(Protocol.HTTP_1_1)));
-        // both signatures, so that each algorithm is verified against the wire URL (the default is the
-        // install signature only); message signing is the service mutator
-        signing = TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setUseInstallAndAccountMessageSigning());
+        // message signing adds both signatures, so that each algorithm is verified against the wire URL
+        TestSigning.install();
     }
 
     @After
@@ -236,17 +231,6 @@ public class TargetUriWireUrl370Test {
         verifyBothSignatures(second);
     }
 
-    @Test
-    public void hostFactoryIsChosenByHostWithoutPort() throws Exception {
-        signing.putHostFactory("LOCALHOST",
-                ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory().setUseAccountMessageSigning());
-        Received received = execute(new Request.Builder().url(url("/p?x=1|2")).get().build());
-        Map<String, String> inputs = members(received.header("Signature-Input"));
-        assertEquals("only the host factory's account signature: " + inputs,
-                Arrays.asList(ApproovDefaultMessageSigning.SIG_ID_ACCOUNT), new ArrayList<>(inputs.keySet()));
-        verifySignatures(received, 1);
-    }
-
     // ==================================================================================
     // header fields OkHttp sets after signing, and repeated components
     // ==================================================================================
@@ -321,12 +305,13 @@ public class TargetUriWireUrl370Test {
                 .build());
         assertNull("OkHttp sends a body of unknown length chunked", received.header("Content-Length"));
         assertEquals("chunked", received.header("Transfer-Encoding"));
+        assertNull("a body of unknown length has no digest", received.header("Content-Digest"));
         verifyBothSignatures(received);
     }
 
     @Test
     public void aTokenHeaderThatIsAlsoAnOptionalHeaderIsCoveredOnce() throws Exception {
-        // the token on Authorization, which the default factory also covers when present
+        // the token on Authorization, which the layer also covers when present
         ApproovService.setTokenHeader("Authorization", "Bearer ");
         Received received = execute(new Request.Builder().url(url("/p")).get().build());
         assertTrue(received.header("Authorization"), received.header("Authorization").startsWith("Bearer ey"));
@@ -341,10 +326,6 @@ public class TargetUriWireUrl370Test {
 
     @Test
     public void anEmptyBodyHasAContentDigest() throws Exception {
-        // required, so that a body digest that cannot be generated fails the request
-        TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setUseInstallAndAccountMessageSigning()
-                .setBodyDigestConfig(ApproovDefaultMessageSigning.DIGEST_SHA256, true));
         Received received = execute(new Request.Builder().url(url("/empty"))
                 .post(RequestBody.create(new byte[0], null))
                 .build());
@@ -420,7 +401,7 @@ public class TargetUriWireUrl370Test {
     private Map<String, String> verifyBothSignatures(Received received) throws Exception {
         Map<String, String> inputs = members(received.header("Signature-Input"));
         assertEquals("both signatures: " + inputs,
-                Arrays.asList(ApproovDefaultMessageSigning.SIG_ID_INSTALL, ApproovDefaultMessageSigning.SIG_ID_ACCOUNT),
+                Arrays.asList(ApproovMessageSigning.SIG_ID_INSTALL, ApproovMessageSigning.SIG_ID_ACCOUNT),
                 new ArrayList<>(inputs.keySet()));
         return verifySignatures(received, 2);
     }
@@ -461,12 +442,12 @@ public class TargetUriWireUrl370Test {
     private static boolean verify(String member, String input, String base, byte[] signature) throws Exception {
         byte[] message = base.getBytes(StandardCharsets.UTF_8);
         if (input.contains("alg=\"hmac-sha256\"")) {
-            assertEquals(ApproovDefaultMessageSigning.SIG_ID_ACCOUNT, member);
+            assertEquals(ApproovMessageSigning.SIG_ID_ACCOUNT, member);
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(Base64.getDecoder().decode(MINI_SDK_ACCOUNT_KEY_BASE64), "HmacSHA256"));
             return Arrays.equals(mac.doFinal(message), signature);
         } else if (input.contains("alg=\"ecdsa-p256-sha256\"")) {
-            assertEquals(ApproovDefaultMessageSigning.SIG_ID_INSTALL, member);
+            assertEquals(ApproovMessageSigning.SIG_ID_INSTALL, member);
             assertEquals("RFC 9421 ecdsa-p256-sha256 is the raw r||s", 64, signature.length);
             PublicKey key = KeyFactory.getInstance("EC").generatePublic(
                     new X509EncodedKeySpec(Base64.getDecoder().decode(Approov.getInstallPublicKey())));

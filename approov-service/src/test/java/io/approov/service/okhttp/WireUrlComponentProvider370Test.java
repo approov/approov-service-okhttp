@@ -38,8 +38,8 @@ import okhttp3.Request;
  */
 public class WireUrlComponentProvider370Test {
 
-    private static ApproovDefaultMessageSigning.OkHttpComponentProvider provider(String url) {
-        return new ApproovDefaultMessageSigning.OkHttpComponentProvider(
+    private static ApproovMessageSigning.OkHttpComponentProvider provider(String url) {
+        return new ApproovMessageSigning.OkHttpComponentProvider(
                 new Request.Builder().url(url).get().build());
     }
 
@@ -47,7 +47,7 @@ public class WireUrlComponentProvider370Test {
     public void targetUriIsTheUrlOkHttpSendsForPipeQueries() {
         String url = "https://maps.example.com/api/staticmap?path=color:red|weight:5&markers=a|b";
         assertEquals("OkHttp keeps | raw", url, HttpUrl.get(url).toString());
-        ApproovDefaultMessageSigning.OkHttpComponentProvider p = provider(url);
+        ApproovMessageSigning.OkHttpComponentProvider p = provider(url);
         assertEquals(url, p.getTargetUri());
         assertEquals("/api/staticmap?path=color:red|weight:5&markers=a|b", p.getRequestTarget());
         assertEquals("?path=color:red|weight:5&markers=a|b", p.getQuery());
@@ -58,7 +58,7 @@ public class WireUrlComponentProvider370Test {
         String wire = "https://example.com/caf%C3%A9/a%2Fb?q=a%20b&pct=100%25&name=caf%C3%A9&pipe=x|y&plus=a+b";
         HttpUrl url = HttpUrl.get("https://Example.COM/café/a%2Fb?q=a%20b&pct=100%25&name=café&pipe=x|y&plus=a+b");
         assertEquals("as OkHttp sends it", wire, url.toString());
-        ApproovDefaultMessageSigning.OkHttpComponentProvider p = provider(url.toString());
+        ApproovMessageSigning.OkHttpComponentProvider p = provider(url.toString());
         assertEquals(wire, p.getTargetUri());
         assertEquals("https", p.getScheme());
         assertEquals("example.com", p.getAuthority());
@@ -77,7 +77,7 @@ public class WireUrlComponentProvider370Test {
         } catch (IllegalArgumentException expected) {
             // the reason the layer must never parse the request URL with java.net.URI
         }
-        ApproovDefaultMessageSigning.OkHttpComponentProvider p = provider(url);
+        ApproovMessageSigning.OkHttpComponentProvider p = provider(url);
         assertEquals(url, p.getTargetUri());
         assertEquals("/s?f={%22a%22:1}&c=^`&p=x|y", p.getRequestTarget());
         assertEquals("?f={%22a%22:1}&c=^`&p=x|y", p.getQuery());
@@ -85,7 +85,7 @@ public class WireUrlComponentProvider370Test {
 
     @Test
     public void targetUriLeavesOutTheFragmentWhichIsNeverSent() {
-        ApproovDefaultMessageSigning.OkHttpComponentProvider p = provider("https://example.com/p?x=1|2#frag|ment");
+        ApproovMessageSigning.OkHttpComponentProvider p = provider("https://example.com/p?x=1|2#frag|ment");
         assertEquals("https://example.com/p?x=1|2", p.getTargetUri());
         assertEquals("/p?x=1|2", p.getRequestTarget());
         assertEquals("?x=1|2", p.getQuery());
@@ -103,13 +103,13 @@ public class WireUrlComponentProvider370Test {
 
     @Test
     public void absentAndEmptyQueriesFollowRfc9421() {
-        ApproovDefaultMessageSigning.OkHttpComponentProvider none = provider("https://example.com/p");
+        ApproovMessageSigning.OkHttpComponentProvider none = provider("https://example.com/p");
         assertEquals("https://example.com/p", none.getTargetUri());
         assertEquals("?", none.getQuery());
         assertEquals("/p", none.getRequestTarget());
         assertEquals("/p", none.getPath());
 
-        ApproovDefaultMessageSigning.OkHttpComponentProvider empty = provider("https://example.com/p?");
+        ApproovMessageSigning.OkHttpComponentProvider empty = provider("https://example.com/p?");
         assertEquals("https://example.com/p?", empty.getTargetUri());
         assertEquals("?", empty.getQuery());
         assertEquals("/p?", empty.getRequestTarget());
@@ -119,7 +119,7 @@ public class WireUrlComponentProvider370Test {
 
     @Test
     public void queryParamIsReEncodedAndLookedUpByItsEncodedName() {
-        ApproovDefaultMessageSigning.OkHttpComponentProvider p = provider(
+        ApproovMessageSigning.OkHttpComponentProvider p = provider(
                 "https://example.com/p?q=a%20b&pct=100%25&caf%C3%A9=caf%C3%A9&pipe=x|y&plus=a+b&safe=A-z_0.9*");
         assertEquals("a%20b", p.getQueryParam("q"));
         assertEquals("100%25", p.getQueryParam("pct"));
@@ -130,8 +130,8 @@ public class WireUrlComponentProvider370Test {
     }
 
     @Test
-    public void factoryLookupIsByHostWithoutPort() {
-        ApproovDefaultMessageSigning.OkHttpComponentProvider p = provider("https://Example.com:8443/p");
+    public void hostLeavesOutThePort() {
+        ApproovMessageSigning.OkHttpComponentProvider p = provider("https://Example.com:8443/p");
         assertEquals("example.com", p.getHost());
         assertEquals("::1", provider("http://[::1]:8080/").getHost());
     }

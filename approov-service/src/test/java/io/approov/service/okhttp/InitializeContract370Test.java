@@ -68,11 +68,8 @@ public class InitializeContract370Test {
 
     private Context context;
     private RecordingSdk sdk;
-    // the service mutator configureEverything installs, which is message signing with a host factory, so that
-    // a reset of the mutator also turns message signing off
-    private final ApproovDefaultMessageSigning mutator = new ApproovDefaultMessageSigning()
-            .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory())
-            .putHostFactory("signed.example.com", ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
+    // the host that configureEverything gives a request policy of its own
+    private static final String POLICY_HOST = "policy.example.com";
     private final OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(4321, TimeUnit.MILLISECONDS);
 
     @Before
@@ -360,12 +357,14 @@ public class InitializeContract370Test {
     private void configureEverything() {
         ApproovService.setTokenHeader("X-Approov", "Bearer ");
         ApproovService.setTraceIDHeader(null);
-        ApproovService.setUseApproovStatusIfNoToken(true);
+        ApproovService.setStatusHeader("X-Approov-Status");
         ApproovService.setBindingHeader("Authorization");
         ApproovService.addSubstitutionHeader("Api-Key", "Key ");
         ApproovService.addSubstitutionQueryParam("api_key");
         ApproovService.addExclusionURLRegex("^https://excluded\\.example\\.com/");
-        ApproovService.setServiceMutator(mutator);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestPolicy(POLICY_HOST, ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setMessageSigningEnabled(false);
         ApproovService.setOkHttpClientBuilder(builder);
         ApproovService.recordLastARC(resultWithArc("CONFIGUREDARC"));
         ApproovService.setLoggingLevel(ApproovLogLevel.ERROR);
@@ -377,10 +376,12 @@ public class InitializeContract370Test {
         assertEquals("X-Approov", ApproovService.getTokenHeader());
         assertEquals("Bearer ", ApproovService.getTokenPrefix());
         assertNull(ApproovService.getTraceIDHeader());
-        assertTrue(ApproovService.getUseApproovStatusIfNoToken());
+        assertEquals("X-Approov-Status", ApproovService.getStatusHeader());
         assertEquals("Authorization", ApproovService.getBindingHeader());
-        assertSame("the message signing mutator and its host factories are kept", mutator,
-                ApproovService.getServiceMutator());
+        assertSame("the request policy is kept", ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
+        assertSame("the policy of the host is kept", ApproovRequestPolicy.ALWAYS_PROCEED,
+                ApproovService.getRequestPolicy(POLICY_HOST));
+        assertFalse("message signing stays off", ApproovService.isMessageSigningEnabled());
         assertSame("the cached client is kept", configuredClient, ApproovService.getOkHttpClient());
         assertEquals("the builder set before is the one used", 4321, ApproovService.getOkHttpClient().callTimeoutMillis());
         assertEquals("CONFIGUREDARC", ApproovService.getLastARC());
@@ -410,13 +411,16 @@ public class InitializeContract370Test {
         assertEquals("Approov-Token", ApproovService.getTokenHeader());
         assertEquals("", ApproovService.getTokenPrefix());
         assertEquals("Approov-TraceID", ApproovService.getTraceIDHeader());
-        assertFalse(ApproovService.getUseApproovStatusIfNoToken());
+        assertEquals("Approov-Status", ApproovService.getStatusHeader());
         assertNull(ApproovService.getBindingHeader());
         assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
         assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
         assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());
-        assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
-        assertFalse("message signing is off", ApproovService.getServiceMutator() instanceof ApproovDefaultMessageSigning);
+        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+        assertTrue("the request policies of the hosts are removed",
+                ((java.util.Map<?, ?>) staticField("hostRequestPolicies")).isEmpty());
+        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy(POLICY_HOST));
+        assertTrue("message signing is on", ApproovService.isMessageSigningEnabled());
         assertEquals("", ApproovService.getLastARC());
         assertEquals("the logging level is not reset", ApproovLogLevel.ERROR, ApproovLog.getLevel());
         OkHttpClient client = ApproovService.getOkHttpClient();

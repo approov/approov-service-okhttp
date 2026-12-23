@@ -14,11 +14,12 @@
 // MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
 // ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
 // THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
@@ -36,13 +37,10 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The layer strips what it applied, whatever the mutator does to the
- * ApproovRequestMutations it is handed. Its setters are public, so a processed
- * request callback can clear or rename the header keys; the strip on a redirect
- * to an origin Approov does not protect must still remove the token and the
- * trace headers. Signing is the processed request callback of an
- * ApproovDefaultMessageSigning subclass, which clears the keys after signing,
- * and must cover the token header.
+ * The changes the layer applies to an attempt are recorded for message signing, and signing reads them only: a
+ * request is signed only if the recorded changes name the token header, and the signature covers that header. Each
+ * attempt reaches the layer without the changes it made to an earlier attempt, so a redirect to an origin Approov
+ * does not protect carries none of them.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -55,17 +53,6 @@ public class AppliedMutations370Test {
         ApproovService.reset();
         fixture.initialize();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        // message signing is the service mutator, and this subclass clears the keys once it has signed
-        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes)
-                    throws ApproovException {
-                Request signed = super.handleInterceptorProcessedRequest(request, changes);
-                changes.setTokenHeaderKey(null);
-                changes.setTraceIDHeaderKey(null);
-                return signed;
-            }
-        }.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
     }
 
     @After
@@ -85,6 +72,7 @@ public class AppliedMutations370Test {
         }
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull("control: the first hop is protected", first.getHeader("Approov-Token"));
+        assertNotNull("control: the first hop is signed", first.getHeader("Signature"));
         LocalHttpsFixture.assertNoApproovHeaders(fixture.otherServer.takeRequest(5, TimeUnit.SECONDS));
     }
 
@@ -99,5 +87,26 @@ public class AppliedMutations370Test {
         String input = recorded.getHeader("Signature-Input");
         assertNotNull("a request carrying the token is signed", input);
         assertTrue("the signature covers the token header: " + input, input.contains("\"approov-token\""));
+    }
+
+    @Test
+    public void signingNeedsTheTokenHeaderKeyOfTheAppliedChanges() throws Exception {
+        Request request = new Request.Builder().url("https://api.example.com/p").header("Approov-Token", "t.o.k")
+                .build();
+        ApproovRequestMutations changes = new ApproovRequestMutations();
+        changes.setTokenHeaderKey("Approov-Token");
+        changes.setTokenHeaderPrefix("");
+        Request signed = ApproovMessageSigning.sign(request, changes);
+        String input = signed.header("Signature-Input");
+        assertTrue("signed: " + input, (input != null) && input.startsWith("install=(")
+                && input.contains("\"approov-token\""));
+        assertNotNull("a signature", signed.header("Signature"));
+
+        // without the token header key nothing is signed, even if the request carries the header
+        assertSame(request, ApproovMessageSigning.sign(request, new ApproovRequestMutations()));
+        assertSame(request, ApproovMessageSigning.sign(request, null));
+        Request unsigned = ApproovMessageSigning.sign(request, new ApproovRequestMutations());
+        assertNull(unsigned.header("Signature-Input"));
+        assertNull(unsigned.header("Signature"));
     }
 }

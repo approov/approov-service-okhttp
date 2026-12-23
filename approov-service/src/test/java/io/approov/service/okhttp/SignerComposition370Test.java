@@ -18,12 +18,10 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import io.approov.sdk.Approov;
 import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
@@ -40,46 +38,21 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Message signing under other decisions by composition, as ADVANCED.md documents it: an app mutator that
- * implements ApproovServiceMutator, makes the ALWAYS_PROCEED token decision, calls an
- * ApproovDefaultMessageSigning from its own processed request hook. A
- * request is signed on SUCCESS, a failure that proceeds to an Approov API domain is signed over its empty
- * token header, and a same-origin redirect is signed again.
+ * Message signing under the ALWAYS_PROCEED request policy: a request is signed on SUCCESS, a failure that
+ * proceeds to an Approov API domain is signed over its empty token header and its status header, and a
+ * same-origin redirect is signed again.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
 public class SignerComposition370Test {
     private TwoOriginFixture fixture;
 
-    // the mutator from "Signing with other decisions" in ADVANCED.md, in Java
-    static class ProceedAndSign implements ApproovServiceMutator {
-        private final ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning().setDefaultFactory(
-                ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
-
-        @Override
-        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url)
-                throws ApproovException {
-            return ApproovServiceMutator.ALWAYS_PROCEED.handleInterceptorFetchTokenResult(approovResults, url);
-        }
-
-        @Override
-        public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes)
-                throws ApproovException {
-            return signer.handleInterceptorProcessedRequest(request, changes);
-        }
-
-        @Override
-        public String toString() {
-            return "ProceedAndSign";
-        }
-    }
-
-    private void start(ApproovServiceMutator mutator) throws Exception {
+    private void start() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
         RecordingSdk.install();
         fixture.initialize();
-        ApproovService.setServiceMutator(mutator);
+        TestSigning.installAlwaysProceed();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
     }
 
@@ -122,39 +95,43 @@ public class SignerComposition370Test {
         assertTrue(what + ": the token header is covered: " + input, input.contains("\"approov-token\""));
     }
 
-    @Test
-    public void theComposedSignerIsNotTheInstalledMutator() throws Exception {
-        start(new ProceedAndSign());
-        assertFalse("composition, not a subclass of the signer",
-                ApproovService.getServiceMutator() instanceof ApproovDefaultMessageSigning);
+    // the request carries both the install and the account signature, covering the token header
+    private static void assertBothSigned(String what, RecordedRequest recorded) {
+        assertInstallSigned(what, recorded);
+        assertTrue(what + ": the account member: " + recorded.getHeader("Signature-Input"),
+                recorded.getHeader("Signature-Input").contains(", account=("));
+        assertTrue(what + ": the account member: " + recorded.getHeader("Signature"),
+                recorded.getHeader("Signature").contains(", account=:"));
     }
 
     @Test
-    public void aSuccessfulRequestIsSignedWithTheInstallSignature() throws Exception {
-        start(new ProceedAndSign());
+    public void aSuccessfulRequestIsSignedWithBothSignatures() throws Exception {
+        start();
         RecordedRequest recorded = sendAndTake(request("/data"));
         assertEquals("a token: " + recorded.getHeader("Approov-Token"), 3,
                 recorded.getHeader("Approov-Token").split("\\.").length);
-        assertInstallSigned("SUCCESS", recorded);
-        assertFalse("no account signature by default: " + recorded.getHeader("Signature-Input"),
-                recorded.getHeader("Signature-Input").contains("account="));
+        assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));
+        assertBothSigned("SUCCESS", recorded);
     }
 
     @Test
     public void aNoNetworkRequestToAnApproovApiDomainProceedsWithAnEmptyTokenHeaderAndIsSigned() throws Exception {
         // localhost is a key of the fixture's pin set, so it is an Approov API domain
-        start(new ProceedAndSign());
+        start();
         nextTokenFetch("NO_NETWORK");
         RecordedRequest recorded = sendAndTake(request("/data"));
         assertNotNull("ALWAYS_PROCEED lets NO_NETWORK proceed", recorded);
         assertEquals("an empty token header", "", recorded.getHeader("Approov-Token"));
         assertEquals("the trace ID of the failure", "trace-NO_NETWORK", recorded.getHeader("Approov-TraceID"));
+        assertEquals("the status of the failure", "NO_NETWORK", recorded.getHeader("Approov-Status"));
         assertInstallSigned("NO_NETWORK", recorded);
+        assertTrue("the status header is covered: " + recorded.getHeader("Signature-Input"),
+                recorded.getHeader("Signature-Input").contains("\"approov-status\""));
     }
 
     @Test
     public void aSameOriginRedirectIsSignedAgain() throws Exception {
-        start(new ProceedAndSign());
+        start();
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", fixture.protectedServer.url("/next")));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
@@ -163,10 +140,10 @@ public class SignerComposition370Test {
         }
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest second = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
-        assertInstallSigned("first hop", first);
+        assertBothSigned("first hop", first);
         assertNotNull("redirect not followed", second);
         assertEquals("/next", second.getRequestUrl().encodedPath());
-        assertInstallSigned("same-origin redirect", second);
+        assertBothSigned("same-origin redirect", second);
         // the target URI is covered, so a signature made afresh for the target differs from the first hop's
         assertNotEquals("signed afresh for the target", first.getHeader("Signature"), second.getHeader("Signature"));
     }

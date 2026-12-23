@@ -47,8 +47,8 @@ import okhttp3.mockwebserver.MockResponse;
 @Config(manifest = Config.NONE)
 public class SdkUnsafeHeaderValue370Test {
     private static final String APP_CONFIG_MESSAGE = "invalid character in value";
-    private static final ApproovServiceMutator[] MUTATORS = {
-        ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.ALWAYS_PROCEED
+    private static final ApproovRequestPolicy[] POLICIES = {
+        ApproovRequestPolicy.CLOSE_FAILURE, ApproovRequestPolicy.ALWAYS_PROCEED
     };
 
     private LocalHttpsFixture fixture;
@@ -87,10 +87,10 @@ public class SdkUnsafeHeaderValue370Test {
     }
 
     private void assertSdkProblem(String directive, String what, String header, String marker) throws Exception {
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : POLICIES) {
+            ApproovService.setRequestPolicy(policy);
             for (boolean enqueued : new boolean[] {true, false}) {
-                String label = mutator + (enqueued ? " enqueue" : " execute");
+                String label = policy + (enqueued ? " enqueue" : " execute");
                 AttesterProxyController.setNextAttestationDirectiveJson(directive);
                 ShadowLog.reset();
                 ApproovException e = RequestPathProbe.assertFailure(label, probe.run(request(), enqueued),
@@ -132,5 +132,6 @@ public class SdkUnsafeHeaderValue370Test {
         okhttp3.mockwebserver.RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
         assertFalse(recorded.getHeader("Approov-Token").isEmpty());
         assertFalse(recorded.getHeader("Approov-TraceID").isEmpty());
+        assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));
     }
 }

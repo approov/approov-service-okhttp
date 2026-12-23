@@ -20,6 +20,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import android.content.Context;
@@ -38,12 +39,12 @@ import org.robolectric.annotation.Config;
 
 /**
  * The direct methods report a failure by throwing the layer's Approov exception
- * with the SDK status available on it: every exception they
- * throw for a fetch status is an ApproovFetchStatusException whose
+ * with the SDK status available on it, whatever the request policy: every
+ * status other than SUCCESS throws an ApproovFetchStatusException whose
  * getTokenFetchStatus() is that status. The network statuses throw
- * ApproovNetworkException, REJECTED from a secure string, custom JWT or precheck
- * throws ApproovRejectionException with the ARC and reasons, and every other
- * status ApproovFetchStatusException, as in the other Approov Android packages.
+ * ApproovNetworkException, REJECTED throws ApproovRejectionException with the
+ * ARC and reasons, and every other status ApproovFetchStatusException, as in the
+ * other Approov Android packages. The message names the operation and the status.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -85,39 +86,58 @@ public class ErrorStatus370Test {
             assertEquals(what, expected, e.getClass());
             assertSame(what, Approov.TokenFetchStatus.valueOf(status),
                     ((ApproovFetchStatusException) e).getTokenFetchStatus());
-            if (e instanceof ApproovRejectionException)
+            if (e instanceof ApproovRejectionException) {
                 assertEquals(what, "ARC-" + status, ((ApproovRejectionException) e).getARC());
+                assertTrue(what, e.getMessage().startsWith(method + ": " + status + ": ARC-" + status));
+            } else {
+                assertEquals(what, method + ": " + status, e.getMessage());
+            }
         }
     }
 
-    private void assertStatuses(String operation, String method, DirectCall call, Class<?> rejected) {
+    private void assertStatuses(String operation, String method, DirectCall call) {
         for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"})
             assertThrowsWithStatus(operation, method, call, status, ApproovNetworkException.class);
-        assertThrowsWithStatus(operation, method, call, "REJECTED", rejected);
-        for (String status : new String[] {"INTERNAL_ERROR", "DISABLED", "BAD_URL"})
+        assertThrowsWithStatus(operation, method, call, "REJECTED", ApproovRejectionException.class);
+        for (String status : new String[] {"INTERNAL_ERROR", "DISABLED", "BAD_URL", "NO_APPROOV_SERVICE"})
             assertThrowsWithStatus(operation, method, call, status, ApproovFetchStatusException.class);
+    }
+
+    // runs the checks under each request policy, which the direct methods do not consult
+    private void assertStatusesUnderEveryPolicy(String operation, String method, DirectCall call) {
+        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
+            ApproovService.setRequestPolicy(policy);
+            assertStatuses(operation, method, call);
+        }
     }
 
     @Test
     public void fetchTokenCarriesTheStatus() {
-        assertStatuses("fetchApproovToken", "fetchToken", () -> ApproovService.fetchToken(URL),
-                ApproovFetchStatusException.class);
+        assertStatusesUnderEveryPolicy("fetchApproovToken", "fetchToken", () -> ApproovService.fetchToken(URL));
     }
 
     @Test
     public void fetchSecureStringCarriesTheStatus() {
-        assertStatuses("fetchSecureString", "fetchSecureString",
-                () -> ApproovService.fetchSecureString("the-key", null), ApproovRejectionException.class);
+        assertStatusesUnderEveryPolicy("fetchSecureString", "fetchSecureString lookup for the-key",
+                () -> ApproovService.fetchSecureString("the-key", null));
+    }
+
+    @Test
+    public void fetchSecureStringDefinitionCarriesTheStatus() {
+        assertStatusesUnderEveryPolicy("fetchSecureString", "fetchSecureString definition for the-key",
+                () -> ApproovService.fetchSecureString("the-key", "new-secret"));
+    }
+
+    @Test
+    public void fetchSecureStringThrowsOnAnUnknownKey() {
+        assertThrowsWithStatus("fetchSecureString", "fetchSecureString lookup for the-key",
+                () -> ApproovService.fetchSecureString("the-key", null), "UNKNOWN_KEY",
+                ApproovFetchStatusException.class);
     }
 
     @Test
     public void fetchCustomJWTCarriesTheStatus() {
-        assertStatuses("fetchCustomJWT", "fetchCustomJWT",
-                () -> ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"), ApproovRejectionException.class);
-    }
-
-    @Test
-    public void precheckCarriesTheStatus() {
-        assertStatuses("fetchSecureString", "precheck", ApproovService::precheck, ApproovRejectionException.class);
+        assertStatusesUnderEveryPolicy("fetchCustomJWT", "fetchCustomJWT",
+                () -> ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"));
     }
 }

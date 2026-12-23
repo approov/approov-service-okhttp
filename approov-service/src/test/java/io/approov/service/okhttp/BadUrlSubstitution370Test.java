@@ -19,6 +19,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -36,7 +37,6 @@ import org.robolectric.shadows.ShadowLog;
 
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.HttpUrl;
 import okhttp3.Request;
@@ -45,15 +45,12 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A request whose token fetch returned
- * BAD_URL never receives a secure string, under every mutator that lets it
- * proceed, ALWAYS_PROCEED and custom mutators included, even when its URL is
- * https. The SDK reports BAD_URL for a URL it cannot parse,
- * so such a request is not known to go to a
- * protected domain. No secure string is fetched, the substitution hooks are not
- * consulted, the placeholder goes out in the header and the query, the request
- * carries no Approov header, and a warning names the header or parameter, never
- * the value. CLOSE_FAILURE still aborts on BAD_URL.
+ * A request whose token fetch returned BAD_URL never receives a secure string under a request policy that lets
+ * it proceed, the default ALWAYS_PROCEED and a host override included, even when its URL is https. The SDK
+ * reports BAD_URL for a URL it cannot parse, so such a request is not known to go to a protected domain. No
+ * secure string is fetched, the placeholder goes out in the header and the query, the request carries no
+ * Approov header, and a warning names the header or parameter, never the value. CLOSE_FAILURE fails the
+ * request on BAD_URL.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -63,33 +60,6 @@ public class BadUrlSubstitution370Test {
 
     private TwoOriginFixture fixture;
     private RecordingSdk sdk;
-
-    /**
-     * Lets every token status proceed and accepts every substitution result,
-     * counting the substitution hooks it is asked.
-     */
-    static final class AcceptEverything implements ApproovServiceMutator {
-        final AtomicInteger substitutionHooks = new AtomicInteger();
-
-        @Override
-        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url) {
-            return true;
-        }
-
-        @Override
-        public boolean handleInterceptorHeaderSubstitutionResult(Approov.TokenFetchResult approovResults,
-                String header) {
-            substitutionHooks.incrementAndGet();
-            return true;
-        }
-
-        @Override
-        public boolean handleInterceptorQueryParamSubstitutionResult(Approov.TokenFetchResult approovResults,
-                String queryKey) {
-            substitutionHooks.incrementAndGet();
-            return true;
-        }
-    }
 
     @Before
     public void setUp() throws Exception {
@@ -151,18 +121,21 @@ public class BadUrlSubstitution370Test {
 
     @Test
     public void control_aSuccessfulFetchIsSubstituted() throws Exception {
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         RecordedRequest recorded = sendAndTake(request());
         assertEquals("a token: " + recorded.getHeader("Approov-Token"), 3,
                 recorded.getHeader("Approov-Token").split("\\.").length);
+        assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));
+        assertNotNull("signed", recorded.getHeader("Signature"));
+        assertNotNull("signed", recorded.getHeader("Signature-Input"));
         assertEquals(SECRET, recorded.getHeader("Api-Key"));
         assertEquals(SECRET, recorded.getRequestUrl().queryParameter("key"));
     }
 
     @Test
     public void alwaysProceedNeverSubstitutesIntoABadUrlRequest() throws Exception {
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
         nextTokenFetchIsBadUrl();
@@ -170,19 +143,27 @@ public class BadUrlSubstitution370Test {
     }
 
     @Test
-    public void aCustomMutatorAcceptingEverySubstitutionIsNotConsulted() throws Exception {
-        AcceptEverything mutator = new AcceptEverything();
-        ApproovService.setServiceMutator(mutator);
+    public void aHostPolicyThatProceedsNeverSubstitutesIntoABadUrlRequest() throws Exception {
+        // the default policy fails the request, but the host override lets it proceed
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestPolicy("LOCALHOST.", ApproovRequestPolicy.ALWAYS_PROCEED);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
         nextTokenFetchIsBadUrl();
-        assertNoSecureString("custom mutator", sendAndTake(request()));
-        assertEquals("substitution hooks consulted", 0, mutator.substitutionHooks.get());
+        assertNoSecureString("host policy", sendAndTake(request()));
+    }
+
+    @Test
+    public void theDefaultPolicyNeverSubstitutesIntoABadUrlRequest() throws Exception {
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        ShadowLog.reset();
+        nextTokenFetchIsBadUrl();
+        assertNoSecureString("default policy", sendAndTake(request()));
     }
 
     @Test
     public void control_closeFailureStillAbortsOnBadUrl() throws Exception {
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         nextTokenFetchIsBadUrl();
         try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
             fail("CLOSE_FAILURE must abort on BAD_URL, got " + response.code());

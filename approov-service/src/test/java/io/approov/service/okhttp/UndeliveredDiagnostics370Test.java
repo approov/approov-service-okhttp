@@ -66,7 +66,7 @@ public class UndeliveredDiagnostics370Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
     }
 
     @After
@@ -134,12 +134,6 @@ public class UndeliveredDiagnostics370Test {
         assertDebugLine(lines, "query parameter key", "token fetch status REJECTED", ARC, REASONS);
         for (ShadowLog.LogItem item : lines)
             assertEquals(item.msg, android.util.Log.DEBUG, item.type);
-
-        // with the status used in the token header the line says so
-        ApproovService.setUseApproovStatusIfNoToken(true);
-        send("fetchApproovToken", "REJECTED");
-        assertDebugLine(diagnostics(), "Approov token fetch for localhost: REJECTED", ARC, REASONS,
-                "proceeding with the status in the token header");
     }
 
     @Test
@@ -174,24 +168,17 @@ public class UndeliveredDiagnostics370Test {
 
     @Test
     public void aTokenFailureSentWithNoApproovHeaderIsLoggedAtDebug() throws Exception {
-        // a custom mutator that lets a failure proceed with no Approov header at all
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorFetchTokenResult(io.approov.sdk.Approov.TokenFetchResult
-                    approovResults, String url) {
-                return approovResults.getStatus() == io.approov.sdk.Approov.TokenFetchStatus.SUCCESS;
-            }
-        });
+        // a request whose URL the SDK reports as BAD_URL proceeds with no Approov header at all
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        send("fetchApproovToken", "REJECTED");
-        assertDebugLine(diagnostics(), "Approov token fetch for localhost: REJECTED", ARC, REASONS,
-                "proceeding with no Approov header");
+        send("fetchApproovToken", "BAD_URL");
+        assertDebugLine(diagnostics(), "Approov token fetch for localhost: BAD_URL", ARC, REASONS,
+                "proceeding untouched");
     }
 
     @Test
-    public void anAbortIgnoredForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
-        // CLOSE_FAILURE throws for REJECTED, which is ignored for a host that is not an Approov API domain
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
+    public void closeFailureForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
+        // CLOSE_FAILURE does not apply to REJECTED for a host that is not an Approov API domain
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                 + " \"response\": {\"status\": \"REJECTED\"}}");
@@ -203,13 +190,13 @@ public class UndeliveredDiagnostics370Test {
         }
         boolean logged = false;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
-            if (item.msg.equals("handleInterceptorFetchTokenResult: abort ignored for 127.0.0.1, "
-                    + "not an Approov API domain")) {
+            if (item.msg.startsWith("Approov token fetch for 127.0.0.1: REJECTED")
+                    && item.msg.endsWith("not an Approov API domain, proceeding untouched")) {
                 assertEquals("logged above DEBUG: " + item.msg, android.util.Log.DEBUG, item.type);
                 logged = true;
             }
         }
-        assertTrue("no DEBUG line for the ignored abort", logged);
+        assertTrue("no DEBUG line for the request sent untouched", logged);
     }
 
     @Test
@@ -235,7 +222,7 @@ public class UndeliveredDiagnostics370Test {
             ApproovService.reset();
             cleartext.initialize();
             ApproovService.addSubstitutionHeader("Api-Key", null);
-            ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+            ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
             cleartext.otherServer.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
             try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()

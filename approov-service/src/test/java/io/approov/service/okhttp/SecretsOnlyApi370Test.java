@@ -55,8 +55,8 @@ import okhttp3.tls.HeldCertificate;
  * domain added with {@code approov api -add <domain> -noApproovToken}, which the
  * SDK reports as UNPROTECTED_URL ("the domain is pinned but no Approov token is
  * required"). Its requests get their secure strings substituted and its
- * connections pinned, and carry no token or trace header and no
- * signatures, with signing enabled. A wrong pin, on the host or through the
+ * connections pinned, and carry no token, trace or status header and no
+ * signatures, with signing enabled, under either request policy. A wrong pin, on the host or through the
  * {@code *} entry, fails the connection before anything is sent. Control: a host
  * not added to Approov gets nothing and is not pinned.
  *
@@ -156,6 +156,8 @@ public class SecretsOnlyApi370Test {
     @Test
     public void theSecretIsSubstitutedOnAPinnedConnectionWithNoApproovHeaders() throws Exception {
         start("[\"" + serverPin + "\"]", null, true);
+        // UNPROTECTED_URL is not a failure, so CLOSE_FAILURE lets the request proceed
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         RecordedRequest recorded = sendAndTake();
         assertEquals("secret in the header", SECRET, recorded.getHeader("Api-Key"));
         assertEquals("secret in the query", SECRET, recorded.getRequestUrl().queryParameter("key"));
@@ -165,7 +167,7 @@ public class SecretsOnlyApi370Test {
     @Test
     public void underAlwaysProceedToo() throws Exception {
         start("[\"" + serverPin + "\"]", null, true);
-        // message signing with the ALWAYS_PROCEED token decision
+        // message signing on, under the ALWAYS_PROCEED request policy
         TestSigning.installAlwaysProceed();
         RecordedRequest recorded = sendAndTake();
         assertEquals(SECRET, recorded.getHeader("Api-Key"));

@@ -49,9 +49,9 @@ import okhttp3.mockwebserver.RecordedRequest;
  * afresh by its own token fetch, made at send time: a fetch reporting
  * UNPROTECTED_URL carries no token, trace headers or signatures and has the
  * secure strings substituted from the placeholders; one reporting UNKNOWN_URL
- * carries nothing and leaves the placeholders; one reporting a failure the mutator
- * lets proceed carries the token header with an empty token (or the status) and
- * the trace ID, signed by the message signing mutator. A redirect to another
+ * carries nothing and leaves the placeholders; one reporting a failure the request
+ * policy lets proceed carries the token header with an empty token, the status
+ * header with the status and the trace ID, with both message signatures. A redirect to another
  * origin is classified for its target: a secrets-only target gets its
  * secure strings and nothing else, a target not added to Approov gets nothing.
  * The query of a redirect target is the server's and is never substituted.
@@ -155,20 +155,27 @@ public class ChannelReapply370Test {
     @Test
     public void aHeldRequestReportingAProceedingFailureCarriesAnEmptyTokenHeader() throws Exception {
         start(null);
-        // the signing mutator's default decisions (CLOSE_FAILURE's) let NO_APPROOV_SERVICE proceed, and its
-        // processed request hook signs the request over the empty token header (or the status)
-        for (boolean useStatus : new boolean[] {false, true}) {
-            ApproovService.setUseApproovStatusIfNoToken(useStatus);
+        // NO_APPROOV_SERVICE proceeds under both request policies, and the request is signed over the empty
+        // token header and the status header
+        // control: a successful fetch first, after which the SDK holds the account signing key
+        assertEquals("SUCCESS", sendHeld("SUCCESS").getHeader("Approov-Status"));
+        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
+            ApproovService.setRequestPolicy(policy);
             RecordedRequest recorded = sendHeld("NO_APPROOV_SERVICE");
-            assertEquals("the header holds the empty token or the status", useStatus ? "NO_APPROOV_SERVICE" : "",
-                    recorded.getHeader("Approov-Token"));
-            assertNull("there is no status header", recorded.getHeader("Approov-Status"));
-            assertNotNull("trace header", recorded.getHeader("Approov-TraceID"));
+            assertEquals(policy + ": the header holds an empty token", "", recorded.getHeader("Approov-Token"));
+            assertEquals(policy + ": the status header holds the status", "NO_APPROOV_SERVICE",
+                    recorded.getHeader("Approov-Status"));
+            assertNotNull(policy + ": trace header", recorded.getHeader("Approov-TraceID"));
             String input = recorded.getHeader("Signature-Input");
-            assertNotNull("signed", input);
-            assertNotNull("signed", recorded.getHeader("Signature"));
-            assertTrue("the token header is covered: " + input, input.contains("\"approov-token\""));
-            assertEquals("one signature: " + input, input.indexOf("install="), input.lastIndexOf("install="));
+            String signature = recorded.getHeader("Signature");
+            assertNotNull(policy + ": signed", input);
+            assertNotNull(policy + ": signed", signature);
+            assertTrue(policy + ": the token header is covered: " + input, input.contains("\"approov-token\""));
+            assertTrue(policy + ": the status header is covered: " + input, input.contains("\"approov-status\""));
+            assertTrue(policy + ": both members: " + input,
+                    input.startsWith("install=(") && input.contains(", account=("));
+            assertTrue(policy + ": both members: " + signature,
+                    signature.startsWith("install=:") && signature.contains(", account=:"));
             assertEquals(PLACEHOLDER, recorded.getHeader("Api-Key"));
             assertEquals(PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
         }

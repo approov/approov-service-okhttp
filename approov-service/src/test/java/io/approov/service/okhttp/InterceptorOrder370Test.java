@@ -110,10 +110,14 @@ public class InterceptorOrder370Test {
         // control: the first hop is protected on the wire
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull(first.getHeader("Approov-Token"));
+        assertEquals("SUCCESS", first.getHeader("Approov-Status"));
+        assertNotNull(first.getHeader("Signature"));
         assertEquals(SECRET, first.getHeader("Api-Key"));
         assertEquals(2, seenHeaders.size());
-        // the app's network interceptor runs before Approov's, so it sees no token on any hop
+        // the app's network interceptor runs before Approov's, so it sees no Approov header on any hop
         assertNull("first hop seen without a token", seenHeaders.get(0).get("Approov-Token"));
+        assertNull("first hop seen without a status", seenHeaders.get(0).get("Approov-Status"));
+        assertNull("first hop seen without a signature", seenHeaders.get(0).get("Signature"));
         assertEquals("first hop seen with the placeholder", PLACEHOLDER, seenHeaders.get(0).get("Api-Key"));
 
         // the wire at the other origin carries nothing of the protected destination
@@ -126,6 +130,8 @@ public class InterceptorOrder370Test {
         assertEquals(elsewhere, seenUrls.get(1));
         Headers redirected = seenHeaders.get(1);
         assertNull("the redirect hop carries no token: " + redirected, redirected.get("Approov-Token"));
+        assertNull("the redirect hop carries no status: " + redirected, redirected.get("Approov-Status"));
+        assertNull("the redirect hop carries no signature: " + redirected, redirected.get("Signature"));
         assertEquals(PLACEHOLDER, redirected.get("Api-Key"));
     }
 }

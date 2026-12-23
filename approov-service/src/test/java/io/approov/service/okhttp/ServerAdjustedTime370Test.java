@@ -111,6 +111,7 @@ public class ServerAdjustedTime370Test {
         assertNotNull(recorded);
         String input = recorded.getHeader("Signature-Input");
         assertNotNull("the request is signed", input);
+        assertTrue("both signature members: " + input, input.startsWith("install=(") && input.contains(", account=("));
         return input;
     }
 

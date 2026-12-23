@@ -18,6 +18,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -33,15 +34,19 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.Request;
 import okhttp3.Response;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * The Approov SDK 4.0 network statuses are NO_NETWORK, POOR_NETWORK, UNTRUSTED_NETWORK and CAPTIVE_PORTAL. Each one
- * is a network failure that an app can retry: the direct methods throw ApproovNetworkException, and a request to an
- * Approov API domain that the layer fails on a network status fails with ApproovNetworkException, sending nothing.
- * NO_NETWORK_PERMISSION and MISSING_LIB_DEPENDENCY are failure statuses, but not network statuses.
+ * is a network failure that an app can retry: the direct methods throw ApproovNetworkException, and under
+ * CLOSE_FAILURE a request to an Approov API domain fails with ApproovNetworkException, sending nothing. Under
+ * ALWAYS_PROCEED the request goes ahead with the status in the status header. NO_NETWORK_PERMISSION and
+ * MISSING_LIB_DEPENDENCY are failure statuses, but not network statuses.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -108,7 +113,7 @@ public class NetworkStatus400Test {
 
     @Test
     public void closeFailureFailsARequestToAnApproovApiDomainWithTheNetworkException() throws Exception {
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         for (String status : NETWORK_STATUSES)
             assertRequestFails(status, true);
         for (String status : NOT_NETWORK_STATUSES)
@@ -130,10 +135,27 @@ public class NetworkStatus400Test {
     }
 
     @Test
+    public void alwaysProceedSendsEachNetworkStatusInTheStatusHeader() throws Exception {
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        for (String status : NETWORK_STATUSES) {
+            report("fetchApproovToken", status);
+            fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+            Request request = new Request.Builder().url(fixture.protectedServer.url("/p")).build();
+            try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+                assertEquals(status, 200, response.code());
+            }
+            RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(status, recorded);
+            assertEquals(status, "", recorded.getHeader("Approov-Token"));
+            assertEquals(status, status, recorded.getHeader("Approov-Status"));
+        }
+    }
+
+    @Test
     public void theNetworkStatusesAreTheSdk4Ones() {
         for (String status : NETWORK_STATUSES)
-            assertTrue(status, ApproovServiceMutator.isNetworkFailure(Approov.TokenFetchStatus.valueOf(status)));
+            assertTrue(status, ApproovService.isNetworkStatus(Approov.TokenFetchStatus.valueOf(status)));
         for (String status : NOT_NETWORK_STATUSES)
-            assertFalse(status, ApproovServiceMutator.isNetworkFailure(Approov.TokenFetchStatus.valueOf(status)));
+            assertFalse(status, ApproovService.isNetworkStatus(Approov.TokenFetchStatus.valueOf(status)));
     }
 }

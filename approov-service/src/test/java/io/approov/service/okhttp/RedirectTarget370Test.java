@@ -126,6 +126,8 @@ public class RedirectTarget370Test {
 
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull("control: the first hop is protected", first.getHeader("Approov-Token"));
+        assertEquals("control: the first hop carries the status header", "SUCCESS", first.getHeader("Approov-Status"));
+        assertNotNull("control: the first hop is signed", first.getHeader("Signature"));
         assertEquals("control: the first hop is substituted", SECRET, first.getHeader("Api-Key"));
         assertEquals("control: the first hop is substituted", SECRET, first.getRequestUrl().queryParameter("key"));
 
@@ -155,6 +157,8 @@ public class RedirectTarget370Test {
 
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("control: the first host's token", FIRST_TOKEN, first.getHeader("Approov-Token"));
+        assertEquals("control: the first hop carries the status header", "SUCCESS", first.getHeader("Approov-Status"));
+        assertNotNull("control: the first hop is signed", first.getHeader("Signature"));
 
         RecordedRequest second = fixture.otherServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("the target carries its own token, not the first host's", TARGET_TOKEN,
@@ -165,7 +169,13 @@ public class RedirectTarget370Test {
         assertEquals("the target query is the server's and is never substituted", PLACEHOLDER,
                 second.getRequestUrl().queryParameter("key"));
         assertNull("Authorization is not carried to another origin", second.getHeader("Authorization"));
-        assertNotNull("the target request is signed afresh", second.getHeader("Signature-Input"));
+        assertEquals("the target carries its own status header", "SUCCESS", second.getHeader("Approov-Status"));
+        String input = second.getHeader("Signature-Input");
+        assertNotNull("the target request is signed afresh", input);
+        assertTrue(input, input.startsWith("install=(") && input.contains(", account=("));
+        String signature = second.getHeader("Signature");
+        assertNotNull("the target request carries both signatures", signature);
+        assertTrue(signature, signature.startsWith("install=:") && signature.contains(", account=:"));
     }
 
     @Test
@@ -191,6 +201,8 @@ public class RedirectTarget370Test {
         assertEquals("the target query is sent exactly as the server sent it",
                 target.encodedPath() + "?" + target.encodedQuery(), second.getPath());
         assertEquals("the target carries its own token", TARGET_TOKEN, second.getHeader("Approov-Token"));
+        assertEquals("the target carries its own status header", "SUCCESS", second.getHeader("Approov-Status"));
+        assertNotNull("the target request is signed", second.getHeader("Signature"));
         assertEquals("the app's header placeholder is substituted for the target", SECRET,
                 second.getHeader("Api-Key"));
         assertTrue("no secure string is fetched for a value the server sent: " + sdk.snapshot(),

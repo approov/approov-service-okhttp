@@ -32,7 +32,6 @@ import org.robolectric.annotation.Config;
 
 import java.net.InetAddress;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.HttpUrl;
 import okhttp3.Request;
@@ -44,11 +43,10 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * A request sent over plain http goes out as the app wrote it, with its
  * placeholders and no Approov header, even when its token fetch returns SUCCESS,
- * under every mutator: CLOSE_FAILURE, ALWAYS_PROCEED, DEFAULT and a custom mutator
- * that accepts every substitution. No secure string is fetched and the
- * substitution hooks are not consulted. The mini SDK answers BAD_URL for every http URL, so
- * the SDK hook fetches the token for the https form of the URL, standing in for
- * an SDK that answers SUCCESS for a cleartext URL.
+ * under every request policy and with message signing on or off. No secure string
+ * is fetched. The mini SDK answers BAD_URL for every http URL, so the SDK hook
+ * fetches the token for the https form of the URL, standing in for an SDK that
+ * answers SUCCESS for a cleartext URL.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -59,36 +57,6 @@ public class CleartextSuccess370Test {
     private TwoOriginFixture fixture;
     private MockWebServer cleartext;
     private RecordingSdk sdk;
-
-    // the number of substitution hook calls made to the accepting mutator
-    private final AtomicInteger substitutionHooks = new AtomicInteger();
-
-    // a custom mutator that proceeds on every token fetch and accepts every substitution
-    private final ApproovServiceMutator acceptEverything = new ApproovServiceMutator() {
-        @Override
-        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url) {
-            return true;
-        }
-
-        @Override
-        public boolean handleInterceptorHeaderSubstitutionResult(Approov.TokenFetchResult approovResults,
-                String header) {
-            substitutionHooks.incrementAndGet();
-            return true;
-        }
-
-        @Override
-        public boolean handleInterceptorQueryParamSubstitutionResult(Approov.TokenFetchResult approovResults,
-                String queryKey) {
-            substitutionHooks.incrementAndGet();
-            return true;
-        }
-
-        @Override
-        public String toString() {
-            return "accept every substitution";
-        }
-    };
 
     @Before
     public void setUp() throws Exception {
@@ -119,30 +87,34 @@ public class CleartextSuccess370Test {
     }
 
     @Test
-    public void aCleartextSuccessKeepsItsPlaceholdersUnderEveryMutator() throws Exception {
-        ApproovServiceMutator[] mutators = {ApproovServiceMutator.CLOSE_FAILURE,
-            ApproovServiceMutator.ALWAYS_PROCEED, ApproovServiceMutator.DEFAULT, acceptEverything};
-        for (ApproovServiceMutator mutator : mutators) {
-            ApproovService.setServiceMutator(mutator);
-            String what = String.valueOf(mutator);
-            cleartext.enqueue(new MockResponse().setBody("ok"));
-            HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
-            int secureStringFetches = sdk.count("fetchSecureStringAndWait");
-            int tokenFetches = sdk.count("fetchApproovTokenAndWait");
-            try (Response response = ApproovService.getOkHttpClient().newCall(
-                    new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
-                assertEquals(what, 200, response.code());
+    public void aCleartextSuccessKeepsItsPlaceholdersUnderEveryPolicy() throws Exception {
+        // null sets the default policy
+        ApproovRequestPolicy[] policies = {ApproovRequestPolicy.CLOSE_FAILURE,
+            ApproovRequestPolicy.ALWAYS_PROCEED, null};
+        for (ApproovRequestPolicy policy : policies) {
+            for (boolean signing : new boolean[] {true, false}) {
+                ApproovService.setRequestPolicy(policy);
+                ApproovService.setMessageSigningEnabled(signing);
+                String what = ((policy != null) ? policy.toString() : "default policy") + ", signing " + signing;
+                cleartext.enqueue(new MockResponse().setBody("ok"));
+                HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
+                int secureStringFetches = sdk.count("fetchSecureStringAndWait");
+                int tokenFetches = sdk.count("fetchApproovTokenAndWait");
+                try (Response response = ApproovService.getOkHttpClient().newCall(
+                        new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
+                    assertEquals(what, 200, response.code());
+                }
+                RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
+                LocalHttpsFixture.assertNoApproovHeaders(recorded);
+                assertEquals(what + ": secret sent in cleartext", PLACEHOLDER, recorded.getHeader("Api-Key"));
+                assertEquals(what + ": secret sent in cleartext", PLACEHOLDER,
+                        recorded.getRequestUrl().queryParameter("key"));
+                assertFalse(what + ": secret on the wire", recorded.getRequestLine().contains(SECRET));
+                assertEquals(what + ": secure string fetched", secureStringFetches,
+                        sdk.count("fetchSecureStringAndWait"));
+                assertTrue(what + ": the token was not fetched",
+                        sdk.count("fetchApproovTokenAndWait") > tokenFetches);
             }
-            RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
-            LocalHttpsFixture.assertNoApproovHeaders(recorded);
-            assertEquals(what + ": secret sent in cleartext", PLACEHOLDER, recorded.getHeader("Api-Key"));
-            assertEquals(what + ": secret sent in cleartext", PLACEHOLDER,
-                    recorded.getRequestUrl().queryParameter("key"));
-            assertFalse(what + ": secret on the wire", recorded.getRequestLine().contains(SECRET));
-            assertEquals(what + ": secure string fetched", secureStringFetches,
-                    sdk.count("fetchSecureStringAndWait"));
-            assertTrue(what + ": the token was not fetched", sdk.count("fetchApproovTokenAndWait") > tokenFetches);
         }
-        assertEquals("substitution hooks consulted", 0, substitutionHooks.get());
     }
 }

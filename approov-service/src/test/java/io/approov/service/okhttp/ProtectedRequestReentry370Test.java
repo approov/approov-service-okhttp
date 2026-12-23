@@ -20,6 +20,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
 import org.junit.Test;
@@ -40,7 +41,7 @@ import okhttp3.mockwebserver.RecordedRequest;
  * auth-refresh interceptor does on a 401, hands the layer a request it already
  * protected: its substitution header and query parameter hold the secure string,
  * not the placeholder. The layer protects it again from the placeholders and sends
- * one token and one signature.
+ * one token, one status header and one signature of each kind.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -96,9 +97,15 @@ public class ProtectedRequestReentry370Test {
         assertEquals("every secure string fetch is for the placeholder", sdk.count("fetchSecureStringAndWait"),
                 sdk.count("fetchSecureStringAndWait:" + PLACEHOLDER));
         assertEquals("one token header", 1, again.getHeaders().values("Approov-Token").size());
+        assertEquals("one status header", 1, again.getHeaders().values("Approov-Status").size());
         assertNotNull(again.getHeader("Signature"));
         assertEquals("one signature", 1, again.getHeaders().values("Signature").size());
         assertEquals("one signature input", 1, again.getHeaders().values("Signature-Input").size());
+        // each signature member appears once: install first, then account
+        String signature = again.getHeader("Signature");
+        assertTrue(signature, signature.startsWith("install=:") && signature.contains(", account=:"));
+        assertEquals(signature, signature.indexOf("install="), signature.lastIndexOf("install="));
+        assertEquals(signature, signature.indexOf("account="), signature.lastIndexOf("account="));
     }
 
     @Test

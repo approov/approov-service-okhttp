@@ -48,8 +48,8 @@ import okhttp3.mockwebserver.MockResponse;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
 public class QueryParamKey370Test {
-    private static final ApproovServiceMutator[] MUTATORS = {
-        ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.ALWAYS_PROCEED,
+    private static final ApproovRequestPolicy[] POLICIES = {
+        ApproovRequestPolicy.CLOSE_FAILURE, ApproovRequestPolicy.ALWAYS_PROCEED,
     };
 
     private LocalHttpsFixture fixture;
@@ -115,10 +115,10 @@ public class QueryParamKey370Test {
     @Test
     public void keyWithADotSubstitutesEveryLiteralOccurrenceOnly() throws Exception {
         ApproovService.addSubstitutionQueryParam("a.b");
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : POLICIES) {
+            ApproovService.setRequestPolicy(policy);
             for (boolean enqueued : new boolean[] {true, false}) {
-                String what = mutator + (enqueued ? " enqueue" : " execute");
+                String what = policy + (enqueued ? " enqueue" : " execute");
                 assertEquals(what, "/p?axb=PH1&a.b=v1&a.b=v2",
                         sentPath("/p?axb=PH1&a.b=PH1&a.b=PH2", enqueued));
             }
@@ -128,10 +128,10 @@ public class QueryParamKey370Test {
     @Test
     public void everyOccurrenceIsSubstitutedWithItsOwnValue() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : POLICIES) {
+            ApproovService.setRequestPolicy(policy);
             for (boolean enqueued : new boolean[] {true, false}) {
-                String what = mutator + (enqueued ? " enqueue" : " execute");
+                String what = policy + (enqueued ? " enqueue" : " execute");
                 assertEquals(what, "/p?key=v1&other=1&key=v2", sentPath("/p?key=PH1&other=1&key=PH2", enqueued));
                 assertEquals(what, "/p?key=v1&other=1&key=v1", sentPath("/p?key=PH1&other=1&key=PH1", enqueued));
                 // the fragment is not part of the query and is never sent
@@ -143,10 +143,10 @@ public class QueryParamKey370Test {
     @Test
     public void eachOccurrenceIsReadBackOnItsOwn() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : POLICIES) {
+            ApproovService.setRequestPolicy(policy);
             for (boolean enqueued : new boolean[] {true, false}) {
-                String what = mutator + (enqueued ? " enqueue" : " execute");
+                String what = policy + (enqueued ? " enqueue" : " execute");
                 // the first occurrence is usable, the second would cut the URL at its #
                 ShadowLog.reset();
                 assertEquals(what, "/p?key=v1&other=1&key=PHH", sentPath("/p?key=PH1&other=1&key=PHH", enqueued));
@@ -164,8 +164,8 @@ public class QueryParamKey370Test {
     @Test
     public void aRetryRestoresEveryOccurrenceAndSubstitutesAfresh() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : POLICIES) {
+            ApproovService.setRequestPolicy(policy);
             assertEquals("v1", ApproovService.fetchSecureString("PH1", "v1"));
             assertEquals("v2", ApproovService.fetchSecureString("PH2", "v2"));
             AtomicInteger attempts = new AtomicInteger();
@@ -191,12 +191,12 @@ public class QueryParamKey370Test {
                     }));
             fixture.server.enqueue(new MockResponse().setBody("ok"));
             fixture.server.enqueue(new MockResponse().setBody("ok"));
-            RequestPathProbe.assertOk(mutator.toString(), probe.execute(new Request.Builder()
+            RequestPathProbe.assertOk(policy.toString(), probe.execute(new Request.Builder()
                     .url(fixture.server.url("/p?key=PH1&other=1&key=PH2")).header("Authorization", "first").build()));
             assertEquals(2, attempts.get());
-            assertEquals(mutator + " first attempt", "/p?key=v1&other=1&key=v2",
+            assertEquals(policy + " first attempt", "/p?key=v1&other=1&key=v2",
                     fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
-            assertEquals(mutator + " retry: every occurrence restored and substituted afresh",
+            assertEquals(policy + " retry: every occurrence restored and substituted afresh",
                     "/p?key=r1&other=1&key=r2", fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
         }
     }

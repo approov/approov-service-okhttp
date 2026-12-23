@@ -48,7 +48,8 @@ import java.util.Collections;
  * the SDK while protection is not enabled, before initialize and in bypass mode,
  * even when the SDK was initialized elsewhere in the process (all methods
  * documented in REFERENCE.md include guards). Each declares
- * the checked ApproovException. Request path helpers are not guarded: requests
+ * the checked ApproovException. The message signature helpers that signing uses
+ * are guarded the same way. Request path helpers are not guarded: requests
  * pass through (RequestBeforeInitialize370Test).
  */
 @RunWith(RobolectricTestRunner.class)
@@ -115,12 +116,9 @@ public class DirectMethodGuard370Test {
     public void everyGuardedMethodDeclaresApproovException() throws Exception {
         Object[][] methods = {
             {"setDevKey", new Class<?>[] {String.class}},
-            {"precheck", new Class<?>[] {}},
             {"getDeviceID", new Class<?>[] {}},
             {"setDataHashInToken", new Class<?>[] {String.class}},
             {"fetchToken", new Class<?>[] {String.class}},
-            {"getAccountMessageSignature", new Class<?>[] {String.class}},
-            {"getInstallMessageSignature", new Class<?>[] {String.class}},
             {"fetchSecureString", new Class<?>[] {String.class, String.class}},
             {"fetchCustomJWT", new Class<?>[] {String.class}},
             {"setInstallAttributes", new Class<?>[] {String.class}},
@@ -138,11 +136,6 @@ public class DirectMethodGuard370Test {
     }
 
     @Test
-    public void precheckIsGuarded() {
-        assertGuarded("precheck", ApproovService::precheck);
-    }
-
-    @Test
     public void getDeviceIDIsGuarded() {
         assertGuarded("getDeviceID", ApproovService::getDeviceID);
     }
@@ -157,14 +150,15 @@ public class DirectMethodGuard370Test {
         assertGuarded("fetchToken", () -> ApproovService.fetchToken("https://api.example.com/"));
     }
 
+    // the message signature helpers that signing uses are not public, but are guarded the same way
     @Test
-    public void getAccountMessageSignatureIsGuarded() {
-        assertGuarded("getAccountMessageSignature", () -> ApproovService.getAccountMessageSignature("message"));
+    public void accountMessageSignatureIsGuarded() {
+        assertGuarded("accountMessageSignature", () -> ApproovService.accountMessageSignature("message"));
     }
 
     @Test
-    public void getInstallMessageSignatureIsGuarded() {
-        assertGuarded("getInstallMessageSignature", () -> ApproovService.getInstallMessageSignature("message"));
+    public void installMessageSignatureIsGuarded() {
+        assertGuarded("installMessageSignature", () -> ApproovService.installMessageSignature("message"));
     }
 
     @Test

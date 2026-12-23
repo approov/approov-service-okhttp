@@ -21,9 +21,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 import io.approov.sdk.Approov;
 import io.approov.mocksdk.testing.AttesterProxyController;
@@ -35,10 +32,8 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowSystemClock;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.HttpUrl;
@@ -50,16 +45,14 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * On a request that may carry secure strings (token status
- * SUCCESS or UNPROTECTED_URL, https, not BAD_URL) a secure string fetch that fails
- * with a status the mutator lets continue replaces the placeholder with that
- * status, written as the SDK status name, keeping any required header prefix.
- * UNKNOWN_KEY is the exception: the value is not a secure string key, so it is
- * left as the app wrote it, as in 3.5.x. The placeholder stays only where no
- * secure string is fetched. The token header still reports the token fetch only. A redirect to
- * another origin
- * restores the app's placeholder, and a request held before it is sent fetches the
- * secure strings at send time, from the placeholders, never from the status the layer wrote.
+ * On a request that may carry secure strings (token status SUCCESS or UNPROTECTED_URL, https, not BAD_URL) a
+ * secure string fetch that fails replaces the placeholder with that status, written as the SDK status name,
+ * keeping any required header prefix. This is the same under both request policies, and a secure string outcome
+ * never fails a request. UNKNOWN_KEY is the exception: the value is not a secure string key, so it is left as the
+ * app wrote it, as in 3.5.x. The placeholder stays only where no secure string is fetched. The token and status
+ * headers still report the token fetch only. A redirect to another origin restores the app's placeholder, and a
+ * request held before it is sent fetches the secure strings at send time, from the placeholders, never from the
+ * status the layer wrote.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -155,31 +148,31 @@ public class SecureStringStatusEvidence370Test {
         assertFalse(what + " " + status + ": token", recorded.getHeader("Approov-Token").isEmpty());
         assertNotEquals(what + " " + status + ": the token header reports the token fetch, not the secure string",
                 status, recorded.getHeader("Approov-Token"));
+        assertEquals(what + " " + status + ": the status header reports the token fetch", "SUCCESS",
+                recorded.getHeader("Approov-Status"));
     }
 
     @Test
-    public void standardMutatorsWriteTheStatusInPlaceOfThePlaceholder() throws Exception {
+    public void bothPoliciesWriteTheStatusInPlaceOfThePlaceholder() throws Exception {
         start(null);
-        for (ApproovServiceMutator mutator : new ApproovServiceMutator[] {ApproovServiceMutator.CLOSE_FAILURE,
-                ApproovServiceMutator.ALWAYS_PROCEED}) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
+            ApproovService.setRequestPolicy(policy);
             for (String[] row : EVIDENCE)
-                assertCarries(String.valueOf(mutator), row[0], row[1]);
+                assertCarries(String.valueOf(policy), row[0], row[1]);
         }
     }
 
     @Test
     public void everyFailureStatusIsWrittenAsItsStatusName() throws Exception {
         start(null);
-        for (ApproovServiceMutator mutator : new ApproovServiceMutator[] {ApproovServiceMutator.CLOSE_FAILURE,
-                ApproovServiceMutator.ALWAYS_PROCEED}) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
+            ApproovService.setRequestPolicy(policy);
             for (Approov.TokenFetchStatus status : Approov.TokenFetchStatus.values()) {
                 if (status == Approov.TokenFetchStatus.SUCCESS)
                     continue;
                 String expected = status == Approov.TokenFetchStatus.UNKNOWN_KEY ? PLACEHOLDER
                         : ApproovService.statusName(result(status));
-                assertCarries(String.valueOf(mutator), status.name(), expected);
+                assertCarries(String.valueOf(policy), status.name(), expected);
                 assertEquals(status.name(), ApproovService.statusName(
                         result(status)));
             }
@@ -245,81 +238,14 @@ public class SecureStringStatusEvidence370Test {
     @Test
     public void aSecretsOnlyRequestCarriesTheStatus() throws Exception {
         start("\"fetchApproovToken\": [{\"urlRegex\": \"https://localhost:.*\", \"status\": \"UNPROTECTED_URL\"}]");
-        for (ApproovServiceMutator mutator : new ApproovServiceMutator[] {ApproovServiceMutator.CLOSE_FAILURE,
-                ApproovServiceMutator.ALWAYS_PROCEED}) {
-            ApproovService.setServiceMutator(mutator);
+        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
+            ApproovService.setRequestPolicy(policy);
             sdk.status = Approov.TokenFetchStatus.REJECTED;
             RecordedRequest recorded = send(request());
             LocalHttpsFixture.assertNoApproovHeaders(recorded);
-            assertEquals(mutator + ": header", "REJECTED", recorded.getHeader("Api-Key"));
-            assertEquals(mutator + ": query", "REJECTED", recorded.getRequestUrl().queryParameter("key"));
+            assertEquals(policy + ": header", "REJECTED", recorded.getHeader("Api-Key"));
+            assertEquals(policy + ": query", "REJECTED", recorded.getRequestUrl().queryParameter("key"));
         }
-    }
-
-    // a custom mutator whose substitution hooks both answer the given decision
-    private static ApproovServiceMutator substitutionDecision(boolean decision) {
-        return new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorHeaderSubstitutionResult(Approov.TokenFetchResult approovResults,
-                    String header) {
-                return decision;
-            }
-
-            @Override
-            public boolean handleInterceptorQueryParamSubstitutionResult(Approov.TokenFetchResult approovResults,
-                    String queryKey) {
-                return decision;
-            }
-        };
-    }
-
-    @Test
-    public void aCustomMutatorContinuingOnAFailureGetsTheStatus() throws Exception {
-        start(null);
-        // false skips the substitution and true asks for a value there is not, both without aborting
-        for (boolean decision : new boolean[] {false, true}) {
-            ApproovService.setServiceMutator(substitutionDecision(decision));
-            assertCarries("custom " + decision, "REJECTED", "REJECTED");
-            assertCarries("custom " + decision, "NO_NETWORK", "NO_NETWORK");
-            assertCarries("custom " + decision, "UNKNOWN_KEY", PLACEHOLDER);
-        }
-    }
-
-    @Test
-    public void aCustomMutatorSkippingASuccessLeavesThePlaceholder() throws Exception {
-        start(null);
-        ApproovService.setServiceMutator(substitutionDecision(false));
-        sdk.status = null;
-        RecordedRequest recorded = send(request());
-        assertEquals(PLACEHOLDER, recorded.getHeader("Api-Key"));
-        assertEquals(PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
-    }
-
-    @Test
-    public void aCustomMutatorThrowingStillAborts() throws Exception {
-        start(null);
-        ApproovException thrown = new ApproovException("app policy: no secret, no request");
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorQueryParamSubstitutionResult(Approov.TokenFetchResult approovResults,
-                    String queryKey) throws ApproovException {
-                if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
-                    throw thrown;
-                return true;
-            }
-        });
-        sdk.status = Approov.TokenFetchStatus.REJECTED;
-        HttpUrl url = fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
-                new Request.Builder().url(url).build()).execute()) {
-            fail("the app's own abort must surface, got " + response.code());
-        } catch (ApproovException e) {
-            // the app's abort is wrapped as an ApproovException naming the hook, with the app's as its cause
-            assertSame("the layer's hook failure: " + e, ApproovException.class, e.getClass());
-            assertTrue(e.getMessage(), e.getMessage().contains("handleInterceptorQueryParamSubstitutionResult"));
-            assertSame("the app's exception is the cause", thrown, e.getCause());
-        }
-        assertEquals("nothing sent", 0, fixture.protectedServer.getRequestCount());
     }
 
     @Test

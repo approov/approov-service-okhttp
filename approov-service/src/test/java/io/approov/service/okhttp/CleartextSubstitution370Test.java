@@ -38,11 +38,11 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A secure string never travels in cleartext. Under ALWAYS_PROCEED (or any mutator
- * that lets a cleartext request proceed) the SDK answers BAD_URL for an http URL
- * and the fetch hook returns true. On a request the app made, and on a redirect
- * to an http URL, the placeholder stays (a substitution that produces no
- * value) and a warning names the header or parameter.
+ * A secure string never travels in cleartext. Under ALWAYS_PROCEED, the default
+ * request policy, the SDK answers BAD_URL for an http URL and the request goes out
+ * untouched. On a request the app made, and on a redirect to an http URL, the
+ * placeholder stays (a substitution that produces no value) and a warning names
+ * the header or parameter.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -60,7 +60,7 @@ public class CleartextSubstitution370Test {
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         fixture.initialize();
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
@@ -95,6 +95,7 @@ public class CleartextSubstitution370Test {
         assertEquals(SECRET, recorded.getRequestUrl().queryParameter("key"));
         assertEquals("a token: " + recorded.getHeader("Approov-Token"), 3,
                 recorded.getHeader("Approov-Token").split("\\.").length);
+        assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));
     }
 
     @Test

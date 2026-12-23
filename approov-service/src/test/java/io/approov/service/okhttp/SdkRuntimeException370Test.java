@@ -83,6 +83,8 @@ public class SdkRuntimeException370Test {
         private volatile int fromCall;
         private final AtomicInteger callsSinceArmed = new AtomicInteger();
         volatile RuntimeException lastThrown;
+        // makes the SDK give no account signature, as for an account without an account signing key
+        volatile boolean noAccountSignature;
 
         void fail(String method, Supplier<RuntimeException> failure, int fromCall) {
             this.failure = failure;
@@ -145,7 +147,9 @@ public class SdkRuntimeException370Test {
 
         @Override
         public String getAccountMessageSignature(String message) {
-            return trip("getAccountMessageSignature") ? null : super.getAccountMessageSignature(message);
+            if (trip("getAccountMessageSignature") || noAccountSignature)
+                return null;
+            return super.getAccountMessageSignature(message);
         }
 
         @Override
@@ -371,9 +375,8 @@ public class SdkRuntimeException370Test {
     }
 
     private void assertSigningFailOpen(String method, List<String> expectedMembers) throws Exception {
-        // both signatures, so that the failure of one leaves the other (the default is the install signature only)
-        TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setUseInstallAndAccountMessageSigning());
+        // the layer signs with both signatures, so that the failure of one leaves the other
+        TestSigning.install();
         for (Supplier<RuntimeException> failure : FAILURES) {
             for (boolean enqueued : new boolean[] {true, false}) {
                 fixture.server.enqueue(new MockResponse().setBody("ok"));
@@ -393,47 +396,36 @@ public class SdkRuntimeException370Test {
     @Test
     public void installSignatureFailureProceedsWithTheAccountSignature() throws Exception {
         List<String> account = new ArrayList<>();
-        account.add(ApproovDefaultMessageSigning.SIG_ID_ACCOUNT);
+        account.add(ApproovMessageSigning.SIG_ID_ACCOUNT);
         assertSigningFailOpen("getInstallMessageSignature", account);
     }
 
     @Test
     public void accountSignatureFailureProceedsWithTheInstallSignature() throws Exception {
         List<String> install = new ArrayList<>();
-        install.add(ApproovDefaultMessageSigning.SIG_ID_INSTALL);
+        install.add(ApproovMessageSigning.SIG_ID_INSTALL);
         assertSigningFailOpen("getAccountMessageSignature", install);
     }
 
     @Test
     public void signatureFailureWithOnlyThatSignatureProceedsUnsigned() throws Exception {
-        TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setUseInstallMessageSigning());
+        // the SDK gives no account signature, so the install signature is the only one the layer can add
+        TestSigning.install();
+        sdk.noAccountSignature = true;
         for (Supplier<RuntimeException> failure : FAILURES) {
             for (boolean enqueued : new boolean[] {true, false}) {
                 fixture.server.enqueue(new MockResponse().setBody("ok"));
                 sdk.fail("getInstallMessageSignature", failure, 1);
                 RequestPathProbe.Outcome outcome = probe.run(get("/p"), enqueued);
                 sdk.clear();
-                RequestPathProbe.assertOk("unsigned " + enqueued, outcome);
+                String what = "unsigned " + enqueued + " " + sdk.lastThrown;
+                assertNotNull(what + ": the SDK was never reached", sdk.lastThrown);
+                RequestPathProbe.assertOk(what, outcome);
                 RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
                 assertNull(recorded.getHeader("Signature"));
                 assertNull(recorded.getHeader("Signature-Input"));
                 assertNotNull("the token header is still sent", recorded.getHeader("Approov-Token"));
             }
-        }
-    }
-
-    @Test
-    public void factoryWithNoAlgorithmProceedsUnsigned() throws Exception {
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory =
-                ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory();
-        factory.useInstallMessageSigning = false;
-        factory.useAccountMessageSigning = false;
-        TestSigning.install(factory);
-        for (boolean enqueued : new boolean[] {true, false}) {
-            fixture.server.enqueue(new MockResponse().setBody("ok"));
-            RequestPathProbe.assertOk("no algorithm " + enqueued, probe.run(get("/p"), enqueued));
-            assertNull(fixture.server.takeRequest(1, TimeUnit.SECONDS).getHeader("Signature"));
         }
     }
 
@@ -465,16 +457,15 @@ public class SdkRuntimeException370Test {
     @Test
     public void directMethodsNeverLeakASdkRuntimeException() {
         assertDirectFailure("setDevKey", "setDevKey", () -> ApproovService.setDevKey("dev-key"));
-        assertDirectFailure("precheck", "fetchSecureStringAndWait", ApproovService::precheck);
         assertDirectFailure("getDeviceID", "getDeviceID", ApproovService::getDeviceID);
         assertDirectFailure("setDataHashInToken", "setDataHashInToken",
                 () -> ApproovService.setDataHashInToken("data"));
         assertDirectFailure("fetchToken", "fetchApproovTokenAndWait",
                 () -> ApproovService.fetchToken(fixture.server.url("/p").toString()));
-        assertDirectFailure("getAccountMessageSignature", "getAccountMessageSignature",
-                () -> ApproovService.getAccountMessageSignature("message"));
-        assertDirectFailure("getInstallMessageSignature", "getInstallMessageSignature",
-                () -> ApproovService.getInstallMessageSignature("message"));
+        assertDirectFailure("accountMessageSignature", "getAccountMessageSignature",
+                () -> ApproovService.accountMessageSignature("message"));
+        assertDirectFailure("installMessageSignature", "getInstallMessageSignature",
+                () -> ApproovService.installMessageSignature("message"));
         assertDirectFailure("fetchSecureString", "fetchSecureStringAndWait",
                 () -> ApproovService.fetchSecureString("the-key", null));
         assertDirectFailure("fetchCustomJWT", "fetchCustomJWTAndWait",
@@ -488,7 +479,6 @@ public class SdkRuntimeException370Test {
         String[][] cases = {
             {"fetchToken", "fetchApproovTokenAndWait"},
             {"fetchSecureString", "fetchSecureStringAndWait"},
-            {"precheck", "fetchSecureStringAndWait"},
             {"fetchCustomJWT", "fetchCustomJWTAndWait"},
         };
         for (String[] c : cases) {
@@ -497,7 +487,6 @@ public class SdkRuntimeException370Test {
                 switch (c[0]) {
                     case "fetchToken": ApproovService.fetchToken(fixture.server.url("/p").toString()); break;
                     case "fetchSecureString": ApproovService.fetchSecureString("the-key", null); break;
-                    case "precheck": ApproovService.precheck(); break;
                     default: ApproovService.fetchCustomJWT("{}"); break;
                 }
                 fail(c[0] + " must throw on a null result");

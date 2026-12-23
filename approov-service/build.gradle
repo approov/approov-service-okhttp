@@ -157,7 +157,7 @@ tasks.register('verifyReleaseAar') {
 
             def required = [
                     'io/approov/service/okhttp/ApproovService.class',
-                    'io/approov/service/okhttp/ApproovDefaultMessageSigning.class',
+                    'io/approov/service/okhttp/ApproovMessageSigning.class',
                     'io/approov/util/okhttp/tink/subtle/EllipticCurves.class',
                     'io/approov/util/okhttp/http/sfv/Parser.class',
                     'io/approov/util/okhttp/sig/SignatureBaseBuilder.class'
