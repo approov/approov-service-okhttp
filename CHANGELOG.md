@@ -4,29 +4,45 @@ All notable changes to this package will be documented in this file.
 
 The format is based on Keep a Changelog and this project adheres to Semantic Versioning.
 
-## [Unreleased]
+## [4.0.0]
+
+4.0.0 is a major release. Read the migration list below before you upgrade.
+
+### Migration
+- `setServiceMutator` becomes `setRequestPolicy`. `ApproovServiceMutator.CLOSE_FAILURE` becomes `ApproovRequestPolicy.CLOSE_FAILURE`, and `ApproovServiceMutator.ALWAYS_PROCEED` becomes `ApproovRequestPolicy.ALWAYS_PROCEED`. A mutator of your own has no replacement: to skip a request, add an exclusion.
+- The default is now `ALWAYS_PROCEED`. To keep the 3.7.x default, call `setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE)`.
+- Signing is on by default. `setMessageSigningEnabled(false)` turns it off. Remove `ApproovDefaultMessageSigning` from your app.
+- `initialize` no longer resets configuration. You can configure before or after it.
+- `setUseApproovStatusIfNoToken` is removed. Every protected request carries the `Approov-Status` header. `setStatusHeader` renames or disables it.
+- `precheck` is removed. Use `fetchToken` or `fetchSecureString`, which throw with the status.
+- `getAccountMessageSignature` and `getInstallMessageSignature` are removed. The package signs requests itself.
+- `ApproovDefaultMessageSigning`, its `SignatureParametersFactory` and `RequiredBodyDigestException` are removed. Use `setMessageSigningEnabled`.
+- `ApproovServiceMutator` and `ApproovRequestMutations` are removed. Use `setRequestPolicy` and `addExclusionURLRegex`.
+- The package depends on the Approov SDK 4.0.x, imported from `io.approov.sdk`. Code of your own that calls the SDK changes its imports from `com.criticalblue.approovsdk`.
+- The network statuses are `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK` and `CAPTIVE_PORTAL`. The SDK 4.0 has no `MITM_DETECTED`.
+- `setStaleProtectionRefreshPeriod` is removed. Remove the call.
+- `getMessageSignature`, `setApproovHeader`, `getApproovTokenHeader`, `getApproovTokenPrefix`, `setApproovTraceIDHeader` and `getApproovTraceIDHeader` are removed. Use `setTokenHeader`, `getTokenHeader`, `getTokenPrefix`, `setTraceIDHeader` and `getTraceIDHeader`.
 
 ### Added
-- `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`. If you use `addInterceptor`, each request fails with an `ApproovException`.
+- `ApproovRequestPolicy`, with `ApproovService.setRequestPolicy` and `getRequestPolicy`, for all hosts and for one host.
+- `ApproovService.setStatusHeader` and `getStatusHeader`. The `Approov-Status` header carries the token fetch status of each protected request.
+- `ApproovService.setMessageSigningEnabled` and `isMessageSigningEnabled`.
+- `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`.
 
 ### Changed
-- The package now uses one OkHttp network interceptor and adds no application interceptor. The network interceptor runs last. Immediately before each network attempt, it fetches the token, substitutes secure strings and signs the request. It then checks the pins for that attempt.
-- The mutator hooks run once per network attempt, including redirects and `Authenticator` retries. Each attempt starts with a request that has no Approov changes.
-- `Response.request()` shows the request without Approov headers or substituted secure strings. `Response.networkResponse().request()` shows the request that was sent.
-- A request that the mutator aborts now opens its connection first, because a network interceptor runs on an open connection. No HTTP request is sent. On HTTP/1.1 the abort closes that socket.
-- The default signer now covers `Content-Length` and `Content-Type` when the request carries them, because they are present at the network layer. It signs the header values that are sent, also when an app network interceptor changes them. A verifier that checks the headers it receives is not affected.
-- The package substitutes secure strings in query parameters on the first network attempt and on later attempts to that same URL. The first attempt must match the scheme, host, port and path of the request passed to `newCall`. If an app interceptor changes any of these, the package sends the placeholder. It also sends the placeholder on later attempts to a different URL. This includes redirects and URL changes when an app interceptor resends a request. Header substitutions do not change.
-- If the app cancels a call during the token fetch, the package does not send the request. The call fails with `IOException("Canceled")`.
-- A `handleInterceptorProcessedRequest` that changes the host, the port, the method or the body fails the request with an `ApproovException`.
-- The interceptor logs under the `ApproovInterceptor` tag in place of `ApproovTokenInterceptor` and `ApproovFreshness`.
-
-### Removed
-- `ApproovService.setStaleProtectionRefreshPeriod`. Remove the call from your app. The package protects a held request immediately before OkHttp sends it, so no refresh is necessary.
-- `ApproovServiceMutator.supportsProtectionRefresh`. Remove the override from your mutator. The package calls `handleInterceptorProcessedRequest` for each network attempt.
-- `ApproovService.getMessageSignature`. Use `getAccountMessageSignature`.
-- `ApproovService.setApproovHeader`, `getApproovTokenHeader` and `getApproovTokenPrefix`. Use `setTokenHeader`, `getTokenHeader` and `getTokenPrefix`.
-- `ApproovService.setApproovTraceIDHeader` and `getApproovTraceIDHeader`. Use `setTraceIDHeader` and `getTraceIDHeader`.
-- `ApproovDefaultMessageSigning.processedRequest`. Use `handleInterceptorProcessedRequest`.
+- Each request that carries the token header has the `install` and the `account` signature. They cover the method, the target URI, the token, trace and status headers, and `Authorization`, `Content-Length`, `Content-Type` and `Content-Digest` when present.
+- Under `CLOSE_FAILURE`, `REJECTED` fails a request with `ApproovRejectionException`.
+- The direct methods throw for every status other than `SUCCESS`. `fetchSecureString` now throws for `UNKNOWN_KEY`, and `fetchToken` throws `ApproovRejectionException` for `REJECTED`.
+- `ApproovNetworkException` is no longer deprecated.
+- An excluded request is not checked against the Approov pins. It uses OS trust only.
+- The getters return the current values before `initialize`, and do not throw.
+- The package does all its work in one network interceptor, which runs last, immediately before each network attempt. Your own interceptors no longer see the token, the secure strings or the signatures.
+- `Response.request()` shows the request without the Approov changes. `Response.networkResponse().request()` shows the request that was sent.
+- Each network attempt gets its own token fetch, status header and signatures, also a redirect, a retry or an `Authenticator` retry.
+- The query of a redirect target, and of a follow-up to the same URL, is the server's. The package never looks up its values as secure string keys. An attempt that an interceptor of your app sends, also with a changed URL, gets its query placeholders substituted.
+- If the app cancels a call during a token or secure string fetch, the package does not send the request. The call fails with `IOException("Canceled")`.
+- For a redirect target, the debug log line gives the host only.
+- The interceptor logs under the `ApproovInterceptor` tag.
 
 ## [3.7.2] - 2026-12-07
 
