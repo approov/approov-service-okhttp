@@ -638,7 +638,8 @@ public class ApproovService {
     /**
      * Determines if a host is an Approov API domain, that is a key of the SDK public-key-sha256 pin set
      * other than the "*" managed trust roots key, compared without regard to case and ignoring one
-     * trailing dot. An empty pin set, or one the SDK fails to provide, lists no host. This only decides
+     * trailing dot. An empty pin set, or one the SDK fails to provide, lists no host. A pin set that the SDK fails
+     * to provide also makes the pin check drop the pins it read earlier and read them again. This only decides
      * what happens to a request whose token fetch failed, as one to a host that is not listed is sent
      * untouched whatever the request policy.
      *
@@ -650,12 +651,17 @@ public class ApproovService {
         try {
             pins = Approov.getPins("public-key-sha256");
         } catch (RuntimeException e) {
-            // a pin set that cannot be read lists no host
-            ApproovLog.e(TAG, "Approov SDK getPins failed: " + e);
+            // a pin set that cannot be read lists no host, and the pins read earlier are never used again; the pin
+            // check of the request reads them again and logs the error line with the host and the cause
+            ApproovLog.d(TAG, "Approov SDK getPins failed: " + e);
+            getPinningInterceptor().dropPinsAfterFailedRead();
             return false;
         }
-        if (pins == null)
+        if (pins == null) {
+            ApproovLog.d(TAG, "Approov SDK getPins returned no pins");
+            getPinningInterceptor().dropPinsAfterFailedRead();
             return false;
+        }
         String wanted = ApproovPinningInterceptor.normalizeHost(host);
         for (String domain : pins.keySet()) {
             if ((domain != null) && !domain.equals("*")
@@ -2378,10 +2384,19 @@ class ApproovPinningInterceptor implements Interceptor {
      * @return the failure, to be thrown
      */
     private ApproovException pinsNotRead(ApproovException failure) {
+        dropPinsAfterFailedRead();
+        return failure;
+    }
+
+    /**
+     * Drops the pins read earlier after a read of the pins failed elsewhere, so that they are never used, and
+     * makes the next connection check read them again. The caller holds no ApproovService lock, so the lock order
+     * stays ApproovService then pinning interceptor.
+     */
+    synchronized void dropPinsAfterFailedRead() {
         certificatePinner = new CertificatePinner.Builder().build();
         osTrustOnlyHosts = Collections.emptySet();
         rebuildRequired = true;
-        return failure;
     }
 
     // normalizes a host as the pins are looked up, in lowercase with one trailing dot removed

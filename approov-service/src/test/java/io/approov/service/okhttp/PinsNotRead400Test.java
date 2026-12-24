@@ -54,7 +54,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 public class PinsNotRead400Test {
     private LocalHttpsFixture fixture;
 
-    // the pins the SDK gives: read normally, thrown, or an empty map
+    // the pins the SDK gives: read normally, thrown, null, or an empty map
     private volatile String pinsMode = "read";
 
     @Before
@@ -68,6 +68,8 @@ public class PinsNotRead400Test {
                     throw new IllegalStateException("pins unreadable in test");
                 if ("empty".equals(pinsMode))
                     return Collections.emptyMap();
+                if ("null".equals(pinsMode))
+                    return null;
                 return super.getPins(pinType);
             }
         });
@@ -133,13 +135,22 @@ public class PinsNotRead400Test {
         assertPinFailure("the pins read again");
     }
 
-    @Test
-    public void closeFailureSendsARejectedRequestUntouchedWhenThePinsCannotBeRead() throws Exception {
+    private void assertRejectedUntouchedUnderCloseFailure(String mode) throws Exception {
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        pinsMode = "throw";
+        pinsMode = mode;
         AttesterProxyController.setNextAttestationDirectiveJson(
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\"}}");
-        LocalHttpsFixture.assertNoApproovHeaders(assertDelivered("pins that cannot be read list no host"));
+        LocalHttpsFixture.assertNoApproovHeaders(assertDelivered("pins that cannot be read list no host: " + mode));
+    }
+
+    @Test
+    public void closeFailureSendsARejectedRequestUntouchedWhenThePinsCannotBeRead() throws Exception {
+        assertRejectedUntouchedUnderCloseFailure("throw");
+    }
+
+    @Test
+    public void closeFailureSendsARejectedRequestUntouchedWhenThePinsAreNull() throws Exception {
+        assertRejectedUntouchedUnderCloseFailure("null");
     }
 
     @Test

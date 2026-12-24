@@ -162,17 +162,32 @@ public class LogLevels370Test {
     }
 
     @Test
-    public void pinsUnreadableInTheApiDomainCheckAreAnError() {
+    public void pinsUnreadableInTheApiDomainCheckGiveOneErrorLinePerRequest() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
+        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
                 throw new IllegalStateException("pins unreadable in test");
             }
         });
+        // a failure status makes the layer check if the host is an Approov API domain, which reads the pins
+        io.approov.mocksdk.testing.AttesterProxyController.setNextAttestationDirectiveJson(
+                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\"}}");
         ShadowLog.reset();
-        assertFalse(ApproovService.isApproovApiHost("localhost"));
-        assertEquals(Log.ERROR, levelOf("pins unreadable in test"));
+        fixture.server.enqueue(new MockResponse().setBody("ok"));
+        try (Response response = ApproovService.getOkHttpClient().newCall(
+                new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
+            assertEquals(200, response.code());
+        }
+        int errors = 0;
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            if ((item.type == Log.ERROR) && item.msg.contains("pins unreadable in test")) {
+                errors++;
+                assertTrue("the error line names the host: " + item.msg, item.msg.contains("localhost"));
+            }
+        }
+        assertEquals("one error line for the request", 1, errors);
     }
 
     @Test
