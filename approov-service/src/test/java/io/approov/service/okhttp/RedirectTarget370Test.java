@@ -33,7 +33,6 @@ import org.robolectric.annotation.Config;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.HttpUrl;
-import okhttp3.Interceptor;
 import okhttp3.MediaType;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -210,35 +209,30 @@ public class RedirectTarget370Test {
     }
 
     @Test
-    public void aSameUrlRedirectSubstitutesTheAppQueryPlaceholderAgain() throws Exception {
+    public void aSameUrlRedirectKeepsTheQueryAsTheServerSentIt() throws Exception {
         start(true);
-        // a 303 back to the URL the request was sent to, as the server received it, turns it into a GET of the
-        // app's own URL, so its query placeholder is restored and substituted again
-        HttpUrl[] sent = new HttpUrl[1];
-        Interceptor redirectToSelf = chain -> {
-            Response response = chain.proceed(chain.request());
-            if (sent[0] != null)
-                return response;
-            sent[0] = chain.request().url();
-            return response.newBuilder().code(303).message("See Other").header("Location", sent[0].toString()).build();
-        };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(redirectToSelf));
-        fixture.protectedServer.enqueue(new MockResponse().setBody("first"));
-        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        // the server answers with a 303 back to the app's own URL, placeholder included: the query of a redirect
+        // target is the server's, also for the same URL, so it is sent as the server wrote it and never looked up,
+        // while the header placeholder is substituted again
         Request post = firstRequest().newBuilder().post(RequestBody.create("{}", MediaType.parse("application/json")))
                 .build();
+        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        fixture.protectedServer.enqueue(new MockResponse().setResponseCode(303)
+                .setHeader("Location", post.url().toString()));
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
         try (Response response = ApproovService.getOkHttpClient().newCall(post).execute()) {
             assertEquals(200, response.code());
         }
 
-        fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest second = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        assertEquals("control: the first attempt is substituted", SECRET, first.getRequestUrl().queryParameter("key"));
         assertEquals("GET", second.getMethod());
-        assertEquals("the app's query placeholder is substituted again", SECRET,
+        assertEquals("the redirect target keeps the placeholder text", PLACEHOLDER,
                 second.getRequestUrl().queryParameter("key"));
-        assertEquals("the app's header placeholder is substituted again", SECRET, second.getHeader("Api-Key"));
-        assertEquals("secure strings fetched for each attempt: " + sdk.snapshot(), 4,
+        assertEquals("the header placeholder is substituted again", SECRET, second.getHeader("Api-Key"));
+        assertEquals("secure strings fetched: header and query once, then the header only: " + sdk.snapshot(), 3,
                 sdk.count("fetchSecureStringAndWait"));
     }
 }

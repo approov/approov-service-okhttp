@@ -1542,8 +1542,8 @@ class ApproovInterceptor implements Interceptor {
     /**
      * The state that the attempts of one call share: the request configuration read at the first attempt, so that a
      * change while the call is in flight never applies to its later attempts, and what decides who owns the query of
-     * each attempt. The query of a redirect target is the server's, and so is the query of a follow-up to the same
-     * URL, such as an Authenticator retry or a 408 retry. Every other attempt has the app's query: the first attempt,
+     * each attempt. The query of every redirect target is the server's, also when the redirect is to the same URL,
+     * and so is the query of a follow-up to the same URL, such as an Authenticator retry or a 408 retry. Every other attempt has the app's query: the first attempt,
      * a request that an app interceptor sends, also with a changed URL, and a follow-up to the same URL as one of
      * those. The attempts of one call are sequential, and the state is only read and changed under its own lock.
      */
@@ -1571,13 +1571,13 @@ class ApproovInterceptor implements Interceptor {
          */
         synchronized boolean startAttempt(HttpUrl url) {
             boolean appQuery;
-            if ((redirectTarget != null) && isSameResource(url, redirectTarget) && !url.equals(lastURL)) {
-                // a redirect target that the server sent; the query is not compared, as an app network interceptor
-                // can add to it
+            if ((redirectTarget != null) && isSameResource(url, redirectTarget)) {
+                // the target of the redirect that the call just received, also when its URL is the same as the last
+                // attempt's; the query is not compared, as an app network interceptor can add to it
                 appQuery = false;
             } else if (url.equals(lastURL)) {
-                // a follow-up to the same URL keeps the owner of the query, which includes a redirect to the same URL,
-                // as its query is the one already sent
+                // a follow-up to the same URL without a redirect, such as an Authenticator retry, keeps the owner
+                // of the query
                 appQuery = lastAppQuery;
             } else {
                 // the first attempt, or a request that an app interceptor sends
