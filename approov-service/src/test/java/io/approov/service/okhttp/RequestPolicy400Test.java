@@ -23,6 +23,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Test;
@@ -200,6 +201,38 @@ public class RequestPolicy400Test {
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         ApproovService.setRequestPolicy((ApproovRequestPolicy) null);
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+    }
+
+    @Test
+    public void aSubdomainOfAHostUsesThePolicyForAllHosts() throws Exception {
+        startTwo();
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setRequestPolicy("example.com", ApproovRequestPolicy.CLOSE_FAILURE);
+        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy("example.com"));
+        for (String subdomain : new String[] {"api.example.com", "a.b.example.com", "www.example.com."}) {
+            assertSame(subdomain, ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy(subdomain));
+            assertSame(subdomain, ApproovRequestPolicy.ALWAYS_PROCEED,
+                    ApproovService.snapshotRequestConfig().policyFor(subdomain));
+        }
+    }
+
+    @Test
+    public void getLastARCReturnsTheArcOfARejectedRequest() throws Exception {
+        startTwo();
+        OkHttpClient client = ApproovService.getOkHttpClient();
+        AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
+                + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARCREJECTEDONE\"}}");
+        RecordedRequest recorded = send(client, two.a.url("/p"), two.a);
+        assertEquals("REJECTED", recorded.getHeader("Approov-Status"));
+        assertEquals("ARCREJECTEDONE", ApproovService.getLastARC());
+
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
+                + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARCREJECTEDTWO\"}}");
+        IOException e = failed(client, two.a.url("/p"));
+        assertTrue(e.toString(), e instanceof ApproovRejectionException);
+        assertEquals("ARCREJECTEDTWO", ((ApproovRejectionException) e).getARC());
+        assertEquals("ARCREJECTEDTWO", ApproovService.getLastARC());
     }
 
     @Test

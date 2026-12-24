@@ -189,17 +189,41 @@ public class CanonicalMessages370Test {
     public void aRedirectToANewOriginIsLoggedWithoutAnyUrl() throws Exception {
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
-                .setHeader("Location", fixture.otherUrl("/next").toString()));
+                .setHeader("Location", fixture.otherUrl("/next-path").toString() + "?srv=server-query-value"));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
                 .url(fixture.protectedServer.url("/start?user=someone")).build()).execute()) {
             assertEquals(200, response.code());
         }
-        // the redirect hop is processed like any other request, and no log line quotes its URL: the URL of a
-        // redirect target is the server's, so only its host is logged
+        assertNoLineHas("someone", "/next-path", "server-query-value");
+    }
+
+    @Test
+    public void aRedirectToTheSameProtectedOriginIsLoggedByItsHostOnly() throws Exception {
+        ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
+        fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
+                .setHeader("Location", "/second-path?srv=server-query-value"));
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        ShadowLog.reset();
+        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+                .url(fixture.protectedServer.url("/start")).build()).execute()) {
+            assertEquals(200, response.code());
+        }
+        // the target is processed, and its token line names the host only
+        int tokenLines = 0;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
-            assertFalse("query logged: " + item.msg, item.msg.contains("someone"));
-            assertFalse("redirect target logged: " + item.msg, item.msg.contains("/next"));
+            if (item.msg.startsWith("Token for localhost:"))
+                tokenLines++;
+        }
+        assertEquals("the token line of the redirect target names its host", 1, tokenLines);
+        assertNoLineHas("/second-path", "server-query-value");
+    }
+
+    // asserts that no log line has any of the given texts, which are the path or query of a redirect target
+    private static void assertNoLineHas(String... texts) {
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            for (String text : texts)
+                assertFalse("logged: " + item.msg, item.msg.contains(text));
         }
     }
 

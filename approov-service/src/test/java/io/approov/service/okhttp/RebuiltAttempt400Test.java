@@ -192,7 +192,7 @@ public class RebuiltAttempt400Test {
         AtomicInteger attempts = new AtomicInteger();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
             if (attempts.getAndIncrement() == 0)
-                ShadowSystemClock.advanceBy(Duration.ofSeconds(2));
+                ShadowSystemClock.advanceBy(Duration.ofMillis(3500));
             return chain.proceed(chain.request());
         }));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));

@@ -17,7 +17,10 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+
+import android.util.Log;
 
 import io.approov.sdk.Approov;
 
@@ -27,8 +30,12 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import okhttp3.Call;
@@ -37,8 +44,11 @@ import okhttp3.Response;
 import okhttp3.mockwebserver.MockResponse;
 
 /**
- * A call that the app cancels while the layer fetches is not sent: the layer checks for cancellation after the token
- * fetch, after each secure string fetch and just before the attempt goes on the wire.
+ * A call that the app cancels while the layer works on it is not sent. The layer checks for cancellation after
+ * the token fetch, after each secure string fetch and just before the attempt goes on the wire. Each test cancels at
+ * one point and asserts that the check for that point fails the call with "Canceled": the debug line of each check
+ * names where it was, so a test fails if the check that it covers is removed, even when a later check still stops
+ * the call.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -62,20 +72,36 @@ public class Cancellation400Test {
         RecordingSdk.uninstall();
     }
 
-    private void assertNotSent() throws Exception {
+    // cancels the call in flight, if there is one yet
+    private void cancel() {
+        Call current = call.get();
+        if (current != null)
+            current.cancel();
+    }
+
+    private void assertCanceledBy(String during) throws Exception {
         fixture.initialize();
+        ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         fixture.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
         Call started = ApproovService.getOkHttpClient().newCall(new Request.Builder()
                 .url(fixture.protectedServer.url("/p")).header("Api-Key", PLACEHOLDER).build());
         call.set(started);
+        ShadowLog.reset();
         try (Response response = started.execute()) {
             fail("a canceled call must not be sent, got " + response.code());
         } catch (IOException expected) {
-            // as expected
+            assertEquals("Canceled", expected.getMessage());
         }
         assertEquals("nothing reached the server", 0, fixture.protectedServer.getRequestCount());
+        List<String> lines = new ArrayList<>();
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            if ((item.type == Log.DEBUG) && item.msg.startsWith("Call canceled"))
+                lines.add(item.msg);
+        }
+        assertEquals("one check stopped the call: " + lines, 1, lines.size());
+        assertTrue("the check " + during + " stopped the call: " + lines, lines.get(0).contains(during));
     }
 
     @Test
@@ -84,11 +110,11 @@ public class Cancellation400Test {
             @Override
             public Approov.TokenFetchResult fetchApproovTokenAndWait(String url) {
                 Approov.TokenFetchResult result = super.fetchApproovTokenAndWait(url);
-                call.get().cancel();
+                cancel();
                 return result;
             }
         });
-        assertNotSent();
+        assertCanceledBy("during the token fetch");
     }
 
     @Test
@@ -97,10 +123,24 @@ public class Cancellation400Test {
             @Override
             public Approov.TokenFetchResult fetchSecureStringAndWait(String key, String newDefinition) {
                 Approov.TokenFetchResult result = super.fetchSecureStringAndWait(key, newDefinition);
-                call.get().cancel();
+                cancel();
                 return result;
             }
         });
-        assertNotSent();
+        assertCanceledBy("during a secure string fetch");
+    }
+
+    @Test
+    public void aCallCanceledAfterTheLastFetchIsNotSent() throws Exception {
+        // localhost has no pins, so the pin check reads them after the fetches and before the attempt is sent
+        RecordingSdk.install(new RecordingSdk() {
+            @Override
+            public Map<String, List<String>> getPins(String pinType) {
+                Map<String, List<String>> pins = super.getPins(pinType);
+                cancel();
+                return pins;
+            }
+        });
+        assertCanceledBy("before the attempt is sent");
     }
 }

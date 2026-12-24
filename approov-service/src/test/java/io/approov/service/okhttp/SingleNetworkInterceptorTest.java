@@ -406,7 +406,7 @@ public class SingleNetworkInterceptorTest {
         startTwo(false, b -> b.addInterceptor(chain -> {
             if (hold.get()) {
                 try {
-                    Thread.sleep(2000);
+                    Thread.sleep(3500);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException("interrupted");
@@ -434,8 +434,10 @@ public class SingleNetworkInterceptorTest {
         RecordedRequest held = two.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         long before = created(baseline.getHeader("Signature-Input"));
         long after = created(held.getHeader("Signature-Input"));
-        if (before >= 0 && after >= 0)
-            assertTrue("the signature is made after the hold: " + before + " " + after, after - before >= 1);
+        assertTrue("the baseline is signed with created: " + before, before >= 0);
+        assertTrue("the held request is signed with created: " + after, after >= 0);
+        // the hold is 3.5 seconds, so a signature made after it is at least 3 whole seconds later
+        assertTrue("the signature is made after the hold: " + before + " " + after, after - before >= 3);
     }
 
     // ---- a retry after a dropped connection ----
