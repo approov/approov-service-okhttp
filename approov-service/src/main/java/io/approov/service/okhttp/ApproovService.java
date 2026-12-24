@@ -505,15 +505,17 @@ public class ApproovService {
      * carries the reason. The layer sets this header itself on every request it protects, replacing any value
      * the app put on it.
      *
-     * @param header is the header to place the Approov token on, where null adds no token header
+     * @param header is the header to place the Approov token on; null is ignored, so that every protected request
+     * carries the token header, and is logged as an error
      * @param prefix is any prefix String for the Approov token header, or null for none
      */
     public static synchronized void setTokenHeader(String header, String prefix) {
-        // a null header adds no token header at all, which is kept but never silent
-        if (header == null)
-            ApproovLog.w(TAG, "setTokenHeader: null header, no token header is added");
-        else
-            ApproovLog.d(TAG, "setTokenHeader " + header + ", " + prefix);
+        if (header == null) {
+            // a request without the token header would also go unsigned, so a null name changes nothing
+            ApproovLog.e(TAG, "setTokenHeader: null header ignored, the token header and prefix are unchanged");
+            return;
+        }
+        ApproovLog.d(TAG, "setTokenHeader " + header + ", " + prefix);
         approovTokenHeader = header;
         approovTokenPrefix = (prefix != null) ? prefix : APPROOV_TOKEN_PREFIX;
     }
@@ -521,7 +523,7 @@ public class ApproovService {
     /**
      * Gets the header that is used to add the Approov token.
      *
-     * @return String of the header used for the Approov token
+     * @return String of the header used for the Approov token, never null
      */
     public static synchronized String getTokenHeader() {
         return approovTokenHeader;

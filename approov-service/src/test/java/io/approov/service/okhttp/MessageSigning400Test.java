@@ -195,8 +195,14 @@ public class MessageSigning400Test {
         // a secrets-only API gets no token header
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "UNPROTECTED_URL");
         assertUnsigned(send(get()));
-        // a token header turned off leaves nothing to sign
+    }
+
+    @Test
+    public void aNullTokenHeaderNameLeavesTheTokenAndTheSignatures() throws Exception {
+        start();
         ApproovService.setTokenHeader(null, null);
-        assertUnsigned(send(get()));
+        RecordedRequest recorded = send(get());
+        assertNotNull("the token is still sent", recorded.getHeader("Approov-Token"));
+        assertBothMembers(recorded);
     }
 }

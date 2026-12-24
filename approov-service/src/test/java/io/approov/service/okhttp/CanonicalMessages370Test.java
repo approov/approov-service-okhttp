@@ -218,15 +218,19 @@ public class CanonicalMessages370Test {
     }
 
     @Test
-    public void aNullTokenHeaderIsAWarning() {
-        // a null token header still means no token header, so it is warned about rather than refused
-        ApproovService.setTokenHeader(null, null);
-        int warnings = 0;
+    public void aNullTokenHeaderIsIgnoredAndAnError() {
+        // a null token header name changes nothing: the header and the prefix stay as they are
+        ApproovService.setTokenHeader("X-Token", "Bearer ");
+        ShadowLog.reset();
+        ApproovService.setTokenHeader(null, "Other ");
+        assertEquals("X-Token", ApproovService.getTokenHeader());
+        assertEquals("Bearer ", ApproovService.getTokenPrefix());
+        int errors = 0;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
-            if ((item.type == Log.WARN) && item.msg.contains("setTokenHeader: null header"))
-                warnings++;
+            if ((item.type == Log.ERROR) && item.msg.contains("setTokenHeader: null header"))
+                errors++;
         }
-        assertEquals("one warning naming the method", 1, warnings);
+        assertEquals("one error naming the method", 1, errors);
     }
 
     @Test
