@@ -84,7 +84,7 @@ Message signing is on by default. The package adds [RFC 9421](https://www.rfc-ed
 Each request carries two signatures, as two members of one `Signature` and one `Signature-Input` header:
 
 * `install`, with the algorithm `ecdsa-p256-sha256`. It uses a key unique to the app installation, held in the Android Keystore. The Keystore keeps the private key in the device's secure hardware when the device has it.
-* `account`, with the algorithm `hmac-sha256`. It uses a shared account key, which the app gets when it passes attestation.
+* `account`, with the algorithm `hmac-sha256`. It uses a key specific to the account and the device. The app gets this key when it passes attestation.
 
 Both signatures cover the same components:
 
