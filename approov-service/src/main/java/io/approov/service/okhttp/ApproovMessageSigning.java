@@ -440,8 +440,9 @@ final class ApproovMessageSigning {
         }
 
         /**
-         * Gets the @target-uri derived component, which is the URL as OkHttp sends it, leaving out any
-         * fragment as that is never sent.
+         * Gets the @target-uri derived component, which is the URL as OkHttp sends it: without any user info
+         * (user:password@) and without any fragment, as OkHttp sends neither. The rest of the string is exactly as
+         * HttpUrl.toString() gives it, never encoded, decoded or normalized again.
          *
          * @return the target URI of the request
          */
@@ -451,6 +452,13 @@ final class ApproovMessageSigning {
             String fragment = okURL.encodedFragment();
             if (fragment != null)
                 url = url.substring(0, url.length() - fragment.length() - 1);
+            if (!okURL.encodedUsername().isEmpty() || !okURL.encodedPassword().isEmpty()) {
+                // the user info is encoded, so the first '@' after the scheme ends it
+                int start = url.indexOf("://") + 3;
+                int at = url.indexOf('@', start);
+                if (at >= 0)
+                    url = url.substring(0, start) + url.substring(at + 1);
+            }
             return url;
         }
 

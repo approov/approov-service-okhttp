@@ -68,6 +68,15 @@ public class WireUrlComponentProvider370Test {
     }
 
     @Test
+    public void targetUriHasNoUserInfoAndNoFragment() {
+        assertEquals("https://example.com:8443/p?q=a%20b|c",
+                provider("https://user:p%40ss@example.com:8443/p?q=a%20b|c").getTargetUri());
+        assertEquals("https://example.com/p?q=1",
+                provider("https://user@example.com/p?q=1#frag@ment").getTargetUri());
+        assertEquals("https://example.com/p?at=a@b", provider("https://example.com/p?at=a@b").getTargetUri());
+    }
+
+    @Test
     public void targetUriForAUrlJavaNetUriRejects() {
         String url = "https://example.com/s?f={%22a%22:1}&c=^`&p=x|y";
         assertEquals(url, HttpUrl.get(url).toString());

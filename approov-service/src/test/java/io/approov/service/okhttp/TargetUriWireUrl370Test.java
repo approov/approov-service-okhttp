@@ -221,6 +221,25 @@ public class TargetUriWireUrl370Test {
     }
 
     @Test
+    public void userInfoIsNeverPartOfTheSignedTargetUri() throws Exception {
+        HttpUrl url = HttpUrl.get("https://user:secret@localhost:" + fixture.server.getPort() + "/p?x=1|2");
+        Received received = execute(new Request.Builder().url(url).get().build());
+        assertEquals(base() + "/p?x=1|2", received.wireUrl);
+        verifyBothSignatures(received);
+    }
+
+    @Test
+    public void userInfoAndFragmentAreNeverPartOfTheSignedTargetUri() throws Exception {
+        HttpUrl url = HttpUrl.get("https://user:secret@localhost:" + fixture.server.getPort() + "/p?x=1|2#frag");
+        Received received = execute(new Request.Builder().url(url).get().build());
+        assertEquals(base() + "/p?x=1|2", received.wireUrl);
+        verifyBothSignatures(received);
+        assertEquals("the target URI of the provider", base() + "/p?x=1|2",
+                new ApproovMessageSigning.OkHttpComponentProvider(new Request.Builder().url(url).build())
+                        .getTargetUri());
+    }
+
+    @Test
     public void redirectFollowupIsSignedOverItsWireUrl() throws Exception {
         fixture.server.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", "/next?path=color:blue|weight:2&q=caf%C3%A9%20%25"));
