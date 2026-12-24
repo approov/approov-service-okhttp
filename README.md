@@ -10,6 +10,8 @@ This package adds [Approov](https://www.approov.io) to an Android app that uses 
 
 The package also checks the TLS connection to each of your API domains. A request goes ahead only if both the operating system and the [Managed Trust Roots](https://docs.approov.io/security-configuration/dynamic-pinning/#managed-trust-roots) configuration in your Approov account trust the connection. [Connection validation](ADVANCED.md#connection-validation) has the details.
 
+Each protected request carries the token header, the `install` and `account` signatures and the status header, and goes out on a checked connection.
+
 ## BEFORE YOU START
 
 You need:
@@ -61,6 +63,7 @@ import io.approov.service.okhttp.ApproovService
 class YourApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // your Approov config string, from your onboarding email or "approov sdk -getConfigString"
         ApproovService.initialize(applicationContext, "<your-approov-config-string>")
     }
 }
@@ -76,6 +79,7 @@ public class YourApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // your Approov config string, from your onboarding email or "approov sdk -getConfigString"
         ApproovService.initialize(getApplicationContext(), "<your-approov-config-string>");
     }
 }
@@ -93,6 +97,8 @@ Your Approov config string is in your onboarding email. You can also get it at a
 ```sh
 approov sdk -getConfigString
 ```
+
+It looks like this made-up example: `#your-account#AbCdEfGh0123456789AbCdEfGh0123456789AbCdEf0=`
 
 The Approov config string is the same for every app in your account, and it is not a secret. You can keep it in your source code or deliver it with your app's configuration. The whole value must reach the app unchanged, including its punctuation.
 

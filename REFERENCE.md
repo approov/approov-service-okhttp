@@ -18,7 +18,7 @@ A request sent through an `OkHttpClient` from `getOkHttpClient` gets what [what 
 Only an `IOException` ever reaches `execute()` or `Callback.onFailure`, and nothing is rethrown on OkHttp's dispatcher thread. These exceptions can reach your code from a request:
 
 * An `ApproovFetchStatusException` (or a subclass) when the `CLOSE_FAILURE` request policy fails the request.
-* `javax.net.ssl.SSLPeerUnverifiedException` when the connection fails the Approov connection check, as for any OkHttp pinning failure. If the SDK cannot give the pins, the message is `Approov pinning: pins unavailable for <host>`, with the SDK's exception as its cause.
+* `javax.net.ssl.SSLPeerUnverifiedException` when the connection fails the Approov connection check, as for any OkHttp pinning failure.
 * An `ApproovException` when the Approov SDK throws while the request is processed. Its cause is the SDK's exception, and its message is `Wrapped <exception class>: <exception message>`.
 * An `ApproovException` when a value your app supplies, such as a token prefix, has a character that a header cannot carry. The message is `Approov header <name>: invalid character in value`. A token or trace ID from the SDK that a header cannot carry also fails the request, with a message that names the header. The message never quotes the value.
 * An `ApproovException` with the message `Approov interceptor added as an application interceptor: use addNetworkInterceptor`, if you add the [network interceptor](#networkinterceptor) with `addInterceptor`.
@@ -228,14 +228,14 @@ String getTokenPrefix()
 
 **Kotlin:**
 ```kotlin
-fun setTokenHeader(header: String?, prefix: String?)
-fun getTokenHeader(): String?
+fun setTokenHeader(header: String, prefix: String?)
+fun getTokenHeader(): String
 fun getTokenPrefix(): String
 ```
 
 * A `null` prefix means no prefix. It never adds the literal text "null".
 * If no token could be fetched and the request goes ahead, the header carries an empty token after the prefix. The [status header](#setstatusheader) gives the reason.
-* A `null` header adds no token header to any request, and logs a warning. A request without the token header is not signed.
+* A `null` header is ignored: the header and the prefix stay as they are, and the package logs an error that names the method. So every request that the package protects carries the token header.
 
 ## setTraceIDHeader
 Sets the name of the header that carries the optional Approov TraceID debug value. The default is `Approov-TraceID`. `null` turns the header off.
@@ -319,6 +319,7 @@ fun getSubstitutionHeaders(): Map<String, String>
 ```
 
 * `requiredPrefix` handles values with a fixed start, such as "`Bearer `". The value after the prefix is the key. `null` means no prefix.
+* The package looks up only a value that can be a secure string key: 1 to 64 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. It leaves any other value as your app wrote it.
 * `UNKNOWN_KEY` leaves the value as the app wrote it. Any other status than `SUCCESS` replaces the value after the prefix with the status name (`X-Api-Key: REJECTED`).
 * A secure string is substituted only for a request over `https` whose token fetch returned `SUCCESS` or `UNPROTECTED_URL`. Any other request keeps the placeholder.
 * A secure string that a header cannot carry (anything other than tab and printable ASCII) is not substituted. The placeholder stays, and a warning names the header, never the value.
@@ -345,7 +346,7 @@ fun getSubstitutionQueryParams(): Map<String, Pattern>
 * The `key` is matched as literal text. Every occurrence of it in the query is substituted, each value looked up as its own key.
 * The status rules are the same as for [addSubstitutionHeader](#addsubstitutionheader).
 * The package inserts a secure string into the URL exactly as the Approov cloud returns it, without URL encoding. A secure string that OkHttp would not carry unchanged (one with `&`, `#`, a tab, CR or LF) is not substituted, and the placeholder stays. Store secure strings with reserved characters URL-encoded.
-* The package substitutes only your app's own query. The query of a redirect target is the server's. So is the query of a follow-up to the same URL as a redirect target, such as an authenticator retry. The package never looks up its values. Every other attempt has your app's query. This includes the first attempt, and a request that an interceptor of your app sends, also with a changed URL.
+* The package substitutes only your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL. So is the query of a follow-up to the same URL as a redirect target, such as an authenticator retry. The package never looks up its values. Every other attempt has your app's query. This includes the first attempt, and a request that an interceptor of your app sends, also with a changed URL.
 * OkHttp can follow a redirect from its `Cache` without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
 * An OkHttp `Cache` stores a response under the URL that was sent. If that URL carries a substituted secure string, the cache stores the secret, unless the request says `Cache-Control: no-store`.
 * `getSubstitutionQueryParams` returns a copy, each key mapped to its compiled pattern.

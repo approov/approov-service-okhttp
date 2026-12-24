@@ -161,9 +161,13 @@ ApproovService.addSubstitutionHeader("Authorization", "Bearer ") // value after 
 ApproovService.addSubstitutionQueryParam("api_key")
 ```
 
+A secure string key has 1 to 64 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. The package looks up only a value that can be a key. That is the header value after its prefix, or the query value as it is in the encoded URL. The package leaves any other value as your app wrote it, for example an app token in `Authorization`. It logs a `DEBUG` line that names the header or the query parameter.
+
 The package substitutes a secure string only for a request with the status `SUCCESS` or `UNPROTECTED_URL`, over `https`. If a secure string fetch fails, the status name replaces the placeholder and the request goes ahead. `UNKNOWN_KEY` is the exception: no secure string is defined for that value, so the value stays as your app wrote it. Header names are matched without regard to case. A header cannot be both a binding header and a substitution header.
 
-The package substitutes query parameters only in your app's own query. The query of a redirect target is the server's, so the package never looks up its values. This also applies to a follow-up to the same URL as a redirect target, such as an authenticator retry. OkHttp can follow a redirect from its cache without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
+The package substitutes query parameters only in your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL, so the package never looks up its values. This also applies to a follow-up to the same URL as a redirect target, such as an authenticator retry. OkHttp can follow a redirect from its cache without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
+
+The package puts a secure string into a query exactly as the Approov cloud gives it. A `+` in a query value can reach your backend as a space. A secure string that a header or a query cannot carry is not substituted. Your app can get such a value with `fetchSecureString` and send it in a form that your backend accepts.
 
 When your backend does not receive the secret, the value it receives and the `Secure string not substituted` log line give the reason. Most of these log lines are at `DEBUG` (see [Diagnostics](#diagnostics)).
 
@@ -184,6 +188,8 @@ ApproovService.addExclusionURLRegex("^https://api\\.example\\.com/health.*")
 The package checks the TLS connection of each request that it processes to a domain you added to Approov. It checks against the certificate public keys configured for the domain. For a domain with none defined, it uses the Managed Trust Roots. The check uses the pins after the token fetch of the request, so new pins apply at once.
 
 A request whose connection fails the check fails with `SSLPeerUnverifiedException`, the same exception that OkHttp's own `CertificatePinner` throws. A certificate that OS trust rejects fails earlier, with `SSLHandshakeException`. The check uses the certificate chain that your device's trust store accepted, never a certificate the server only appends. A failure logs an error under the `ApproovPinningInterceptor` tag that names the host.
+
+When the SDK cannot give the pins, the connection uses OS trust only. The package then logs an error that names the host and the cause. The package reads the pins again before the next connection that it checks.
 
 ## OkHttp version
 
