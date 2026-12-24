@@ -1627,9 +1627,9 @@ public class ApproovServiceMiniSdkTest {
             ApproovService.fetchSecureString("", null);
             fail("Expected ApproovException");
         } catch (ApproovException e) {
-            // SDK validates key length: "Approov secure string key must be between 1 and 64 characters"
+            // the SDK checks the length of a key and throws IllegalArgumentException for an empty key
             assertTrue("Expected key validation message: " + e.getMessage(),
-                e.getMessage().contains("1 and 64") || e.getMessage().toUpperCase().contains("BAD_KEY"));
+                e.getMessage().contains("Approov secure string key is invalid"));
         }
     }
 

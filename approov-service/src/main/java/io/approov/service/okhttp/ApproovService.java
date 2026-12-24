@@ -2027,7 +2027,7 @@ class ApproovInterceptor implements Interceptor {
         return request;
     }
 
-    // the characters and length of a secure string key; the SDK throws an exception for any other key
+    // the characters and length of a value that can be a secure string key; any other value is never looked up
     private static final Pattern SECURE_STRING_KEY = Pattern.compile("[A-Za-z0-9._~-]{1,64}");
 
     /**
