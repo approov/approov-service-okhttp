@@ -176,7 +176,7 @@ public class LogLevels370Test {
     }
 
     @Test
-    public void pinsUnreadableForAConnectionAreAnError() throws Exception {
+    public void pinsUnreadableForAConnectionAreAnErrorAndTheConnectionUsesOsTrust() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
@@ -185,7 +185,7 @@ public class LogLevels370Test {
                 throw new IllegalStateException("pins unreadable in test");
             }
         });
-        // the pins fail to rebuild, so the connection check reads them again, and fails
+        // the pins fail to rebuild, so the connection check reads them again, and uses OS trust
         try {
             ApproovService.rebuildPins();
             fail("the pins must not be readable");
@@ -193,18 +193,18 @@ public class LogLevels370Test {
             // every connection check now reads the pins again
         }
         ShadowLog.reset();
+        fixture.server.enqueue(new MockResponse().setBody("ok"));
         try (Response response = ApproovService.getOkHttpClient().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
-            fail("a connection whose pins cannot be read must fail, got " + response.code());
-        } catch (IOException expected) {
-            // the connection fails closed
+            assertEquals(200, response.code());
         }
-        boolean error = false;
+        int errors = 0;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
-            if (item.msg.contains("localhost") && item.msg.contains("pins unreadable in test"))
-                error |= (item.type == Log.ERROR);
+            if (item.msg.contains("localhost") && item.msg.contains("pins unreadable in test")
+                    && (item.type == Log.ERROR))
+                errors++;
         }
-        assertTrue("no error naming the host and the cause", error);
-        assertEquals(0, fixture.server.getRequestCount());
+        assertEquals("one error naming the host and the cause", 1, errors);
+        assertEquals(1, fixture.server.getRequestCount());
     }
 }

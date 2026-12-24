@@ -159,7 +159,7 @@ public class CanonicalMessages370Test {
     }
 
     @Test
-    public void pinsUnavailableForAConnectionNameTheHost() throws Exception {
+    public void pinsThatCannotBeReadForAConnectionNameTheHostAndUseOsTrust() throws Exception {
         IllegalStateException thrown = new IllegalStateException("pins unreadable in test");
         RecordingSdk.install(new RecordingSdk() {
             @Override
@@ -169,22 +169,20 @@ public class CanonicalMessages370Test {
         });
         assertThrows(ApproovException.class, ApproovService::rebuildPins);
         ShadowLog.reset();
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         try (Response response = ApproovService.getOkHttpClient().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/p")).build()).execute()) {
-            fail("a connection whose pins cannot be read must fail, got " + response.code());
-        } catch (SSLPeerUnverifiedException e) {
-            assertEquals("Approov pinning: pins unavailable for localhost", e.getMessage());
-            assertSame(thrown, e.getCause());
+            assertEquals("a connection whose pins cannot be read uses OS trust", 200, response.code());
         }
 
-        // the failure is logged once, at error level
+        // the cause is logged once, at error level, naming the host
         List<String> lines = new ArrayList<>();
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
             if ((item.msg != null) && item.msg.contains(thrown.toString()))
                 lines.add(item.type + " " + item.msg);
         }
-        assertEquals(Collections.singletonList(Log.ERROR + " Approov pinning: pins unavailable for localhost: "
-                + thrown), lines);
+        assertEquals(Collections.singletonList(Log.ERROR + " Approov pinning: pins not read for localhost, OS trust "
+                + "used: Approov SDK getPins failed: " + thrown), lines);
     }
 
     @Test

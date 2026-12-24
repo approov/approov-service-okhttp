@@ -34,6 +34,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,8 +45,6 @@ import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import javax.net.ssl.SSLPeerUnverifiedException;
-
 import okhttp3.Request;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -53,12 +52,12 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * A RuntimeException thrown by the Approov SDK never escapes the request path or
  * a direct method as a RuntimeException. On the request path (the network
- * interceptor, binding, substitutions and the pin
- * rebuild) it surfaces as an ApproovException, an IOException, with the SDK's
+ * interceptor, binding, substitutions and the
+ * configuration update) it surfaces as an ApproovException, an IOException, with the SDK's
  * exception as its cause: execute() throws it and an enqueued call receives it in
  * onFailure, with nothing rethrown on the dispatcher thread. Pins that cannot be
- * read for a connection check are a pinning failure, an SSLPeerUnverifiedException
- * naming the host with the SDK's exception as its cause.
+ * read for a connection check leave the connection to OS trust, with one error line
+ * that names the host and the cause.
  * A failure of a message signing SDK call is inside the signing fail-open:
  * the request proceeds without that signature. The direct
  * methods throw an ApproovException with the SDK's exception as its cause.
@@ -276,16 +275,47 @@ public class SdkRuntimeException370Test {
                 .url(fixture.server.url("/p")).header("Authorization", "Bearer user").build());
     }
 
+    /**
+     * For every RuntimeException kind and for a null result, synchronously and enqueued: makes every getPins call
+     * fail, runs the arranged request and asserts that it is delivered with OS trust, and that one error line names
+     * the host and the cause.
+     */
+    private void assertPinsNotReadUseOsTrust(Arrangement arrangement) throws Exception {
+        List<Supplier<RuntimeException>> failures = new ArrayList<>(FAILURES);
+        failures.add(null);
+        for (Supplier<RuntimeException> failure : failures) {
+            for (boolean enqueued : new boolean[] {true, false}) {
+                int before = fixture.server.getRequestCount();
+                fixture.server.enqueue(new MockResponse().setBody("ok"));
+                Request request = arrangement.arrange();
+                ShadowLog.reset();
+                sdk.fail("getPins", failure, 1);
+                RequestPathProbe.Outcome outcome = probe.run(request, enqueued);
+                RuntimeException thrown = sdk.lastThrown;
+                sdk.clear();
+                String what = ((failure == null) ? "null pins" : String.valueOf(thrown))
+                        + (enqueued ? " enqueue" : " execute");
+                RequestPathProbe.assertOk(what, outcome);
+                assertEquals(what + ": delivered", 1, fixture.server.getRequestCount() - before);
+                RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
+                assertNotNull(what + ": the token is sent", recorded.getHeader("Approov-Token"));
+                List<String> lines = new ArrayList<>();
+                for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+                    if ((item.type == android.util.Log.ERROR) && item.msg.contains("pins not read for localhost"))
+                        lines.add(item.msg);
+                }
+                assertEquals(what + ": one error line: " + lines, 1, lines.size());
+                String cause = (failure == null) ? "returned no pins" : thrown.getMessage();
+                assertTrue(what + ": the cause is named: " + lines.get(0), lines.get(0).contains(cause));
+            }
+        }
+    }
+
     @Test
-    public void pinRebuildOnConnectionCheckFailureIsAPinningFailure() throws Exception {
+    public void pinsThatCannotBeReadForAConnectionCheckUseOsTrust() throws Exception {
         // localhost has no pins, so every connection check asks the SDK for them
         assertTrue(ApproovService.getCertificatePinner().getPins().isEmpty());
-        assertRequestPathFailure("getPins", 1, 0, SSLPeerUnverifiedException.class, () -> get("/p"));
-        sdk.fail("getPins", FAILURES.get(0), 1);
-        RequestPathProbe.Outcome outcome = probe.run(get("/p"), false);
-        sdk.clear();
-        assertEquals("Approov pinning: pins unavailable for localhost", RequestPathProbe.assertFailure("message",
-                outcome, SSLPeerUnverifiedException.class).getMessage());
+        assertPinsNotReadUseOsTrust(() -> get("/p"));
     }
 
     @Test
@@ -298,8 +328,8 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    public void forcedPinRebuildFailureIsAnIOException() throws Exception {
-        assertRequestPathFailure("getPins", 1, 0, () -> {
+    public void aForcedPinRebuildThatCannotReadThePinsUsesOsTrust() throws Exception {
+        assertPinsNotReadUseOsTrust(() -> {
             AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                     + " \"response\": {\"status\": \"SUCCESS\", \"forceApplyPins\": true}}");
             return get("/p");
@@ -347,17 +377,15 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    public void nullPinsAreAPinningFailure() throws Exception {
+    public void nullPinsUseOsTrust() throws Exception {
         for (boolean enqueued : new boolean[] {true, false}) {
+            fixture.server.enqueue(new MockResponse().setBody("ok"));
             sdk.returnNull("getPins");
             RequestPathProbe.Outcome outcome = probe.run(get("/p"), enqueued);
             sdk.clear();
-            SSLPeerUnverifiedException e = RequestPathProbe.assertFailure("null pins", outcome,
-                    SSLPeerUnverifiedException.class);
-            assertEquals("Approov pinning: pins unavailable for localhost", e.getMessage());
-            assertNotNull("the cause is kept", e.getCause());
+            RequestPathProbe.assertOk("null pins", outcome);
+            assertNotNull(fixture.server.takeRequest(1, TimeUnit.SECONDS));
         }
-        assertEquals(0, fixture.server.getRequestCount());
     }
 
     // ==================================================================================

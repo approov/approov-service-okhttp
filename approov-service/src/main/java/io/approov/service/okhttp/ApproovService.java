@@ -283,7 +283,8 @@ public class ApproovService {
      * @param context is the Application context
      * @param config is your Approov config string, or an empty string for bypass mode with no SDK initialization
      * @param comment is the comment passed to the SDK unchanged, or null for no comment
-     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the Approov config string
+     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the
+     * Approov config string
      * @throws IllegalStateException if the SDK is already initialized with a different Approov config string or comment
      */
     public static void initialize(Context context, String config, String comment) {
@@ -293,9 +294,9 @@ public class ApproovService {
             try {
                 rebuildPins();
             } catch (ApproovException e) {
-                // the pinning interceptor reads the pins again before its next connection check and fails
-                // that connection while they cannot be read
-                ApproovLog.e(TAG, "Approov pins not built: " + e.getMessage());
+                // the pinning interceptor reads the pins again before its next connection check, and a
+                // connection whose pins cannot be read uses OS trust
+                ApproovLog.e(TAG, "Approov pins not read: " + e.getMessage());
             }
         }
     }
@@ -317,7 +318,8 @@ public class ApproovService {
 
         if (config.isEmpty()) {
             if (approovProtectionEnabled) {
-                // an empty Approov config string never downgrades active Approov protection and is not passed to the SDK
+                // an empty Approov config string never downgrades active Approov protection and is not passed to
+                // the SDK
                 ApproovLog.i(TAG,
                         "initialize: empty Approov config string ignored, Approov protection already enabled");
             } else {
@@ -365,7 +367,8 @@ public class ApproovService {
      *
      * @param context is the Application context
      * @param config is your Approov config string, or an empty string for bypass mode with no SDK initialization
-     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the Approov config string
+     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the
+     * Approov config string
      * @throws IllegalStateException if the SDK is already initialized with a different Approov config string or comment
      */
     public static void initialize(Context context, String config) {
@@ -722,7 +725,7 @@ public class ApproovService {
      * requires the current pins to be applied without a configuration change.
      *
      * @param approovResults is the token fetch result
-     * @throws ApproovException if the SDK fails to provide the configuration or the pins
+     * @throws ApproovException if the SDK fails to provide the configuration
      */
     static void updatePinsIfConfigChanged(Approov.TokenFetchResult approovResults) throws ApproovException {
         // fetch any updated dynamic configuration
@@ -736,15 +739,15 @@ public class ApproovService {
             ApproovLog.d(TAG, "Dynamic configuration updated");
         }
 
-        // rebuild the pins once if either is indicated
+        // rebuild the pins once if either is indicated; pins that cannot be read never fail the request, as the
+        // pin check reads them again and the connection uses OS trust while they cannot be read
         if (configChanged || approovResults.isForceApplyPins()) {
             try {
                 rebuildPins();
+                ApproovLog.d(TAG, "Pins rebuild requested");
             } catch (ApproovException e) {
-                ApproovLog.e(TAG, e.getMessage());
-                throw e;
+                ApproovLog.d(TAG, "Pins rebuild requested, pins not read: " + e.getMessage());
             }
-            ApproovLog.d(TAG, "Pins rebuild requested");
         }
     }
 
@@ -1374,8 +1377,9 @@ public class ApproovService {
      * protection is enabled. The pins are built without holding the ApproovService lock, so that the lock
      * order is always ApproovService then pinning interceptor.
      *
-     * @throws ApproovException if the SDK fails to provide the pins, in which case every connection check
-     * fails until they can be read; it is not logged here, so the caller logs it
+     * @throws ApproovException if the SDK fails to provide pins that the layer can use, in which case the pins
+     * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
+     * read; it is not logged here, so the caller logs it
      */
     static void rebuildPins() throws ApproovException {
         ApproovPinningInterceptor interceptor;
@@ -2220,8 +2224,8 @@ class ApproovPinningInterceptor implements Interceptor {
     // configuration
     private CertificatePinner certificatePinner = new CertificatePinner.Builder().build();
 
-    // true if the last attempt to read the pins from the SDK failed, in which case every connection check
-    // reads them again and fails until they can be read
+    // true if the last attempt to read the pins from the SDK failed, in which case no pins are held and every
+    // connection check reads them again, using OS trust while they cannot be read
     private boolean rebuildRequired = false;
 
     // the Approov domains, in lowercase, with no pins of their own while the managed trust roots (the "*"
@@ -2239,7 +2243,7 @@ class ApproovPinningInterceptor implements Interceptor {
         try {
             buildPins();
         } catch (ApproovException e) {
-            ApproovLog.e(TAG, "Approov pins not built: " + e.getMessage());
+            ApproovLog.e(TAG, "Approov pins not read: " + e.getMessage());
         }
     }
 
@@ -2247,8 +2251,9 @@ class ApproovPinningInterceptor implements Interceptor {
      * Rebuild the pinning configuration. This is called when the dynamic configuration changes and we
      * need to update the pinning information, and the next connection check uses the new pins.
      *
-     * @throws ApproovException if the SDK fails to provide the pins, in which case the current pins are kept
-     * and every connection check fails until a rebuild succeeds; it is not logged here, so the caller logs it
+     * @throws ApproovException if the SDK fails to provide pins that the layer can use, in which case the pins
+     * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
+     * read; it is not logged here, so the caller logs it
      */
     public void buildPins() throws ApproovException {
         // read the protection state before taking this lock, as the lock order is always ApproovService then
@@ -2263,7 +2268,7 @@ class ApproovPinningInterceptor implements Interceptor {
      * Rebuilds the pinning configuration while holding the lock.
      *
      * @param protectionEnabled is true if Approov protection is enabled
-     * @throws ApproovException if the SDK fails to provide the pins
+     * @throws ApproovException if the SDK fails to provide pins that the layer can use
      */
     private void buildPinsLocked(boolean protectionEnabled) throws ApproovException {
         CertificatePinner.Builder pinBuilder = new CertificatePinner.Builder();
@@ -2275,13 +2280,18 @@ class ApproovPinningInterceptor implements Interceptor {
             rebuildRequired = false;
             return;
         }
-        CertificatePinner pinner;
         Set<String> osTrustOnly = new HashSet<>();
         Set<String> pinnedHosts = new HashSet<>();
+        Map<String, List<String>> allPins;
         try {
-            Map<String, List<String>> allPins = Approov.getPins("public-key-sha256");
-            if (allPins == null)
-                throw new IllegalStateException("getPins returned no pins");
+            allPins = Approov.getPins("public-key-sha256");
+        } catch (RuntimeException e) {
+            throw pinsNotRead(new ApproovException("Approov SDK getPins failed: " + e, e));
+        }
+        if (allPins == null)
+            throw pinsNotRead(new ApproovException("Approov SDK getPins returned no pins"));
+        CertificatePinner pinner;
+        try {
             for (Map.Entry<String, List<String>> entry : allPins.entrySet()) {
                 String domain = entry.getKey();
                 if (!domain.equals("*")) {
@@ -2305,16 +2315,30 @@ class ApproovPinningInterceptor implements Interceptor {
             }
             pinner = pinBuilder.build();
         } catch (RuntimeException e) {
-            // a pin set that cannot be read fails closed, keeping the current pins and failing every
-            // connection check until it can be read; each caller logs the failure once, in its own context
-            rebuildRequired = true;
-            throw new ApproovException("Approov SDK getPins failed: " + e, e);
+            // content that cannot be used, such as a null entry or a malformed pin; the message of the exception
+            // may quote a pin, so only its class is kept
+            throw pinsNotRead(new ApproovException("Approov SDK getPins gave pins that cannot be used: "
+                    + e.getClass().getName()));
         }
         certificatePinner = pinner;
         // a host with pins under any spelling is never OS trust only
         osTrustOnly.removeAll(pinnedHosts);
         osTrustOnlyHosts = osTrustOnly;
         rebuildRequired = false;
+    }
+
+    /**
+     * Drops the pins read earlier after a failed read, so that they are never used, and makes every connection
+     * check read them again. A connection uses OS trust while the pins cannot be read. Called with the lock held.
+     *
+     * @param failure is the failure of the read, which never quotes a pin
+     * @return the failure, to be thrown
+     */
+    private ApproovException pinsNotRead(ApproovException failure) {
+        certificatePinner = new CertificatePinner.Builder().build();
+        osTrustOnlyHosts = Collections.emptySet();
+        rebuildRequired = true;
+        return failure;
     }
 
     // normalizes a host as the pins are looked up, in lowercase with one trailing dot removed
@@ -2372,7 +2396,7 @@ class ApproovPinningInterceptor implements Interceptor {
      *
      * @param chain is the network chain of the attempt
      * @param request is the attempt as it is to be sent
-     * @throws IOException if the connection does not match the pins or the pins cannot be read
+     * @throws IOException if the connection does not match the pins; pins that cannot be read never fail it
      */
     void check(Chain chain, Request request) throws IOException {
         // there is no TLS handshake on a cleartext connection, so there is nothing to pin: the request is
@@ -2389,18 +2413,15 @@ class ApproovPinningInterceptor implements Interceptor {
 
         // the pins may not have been available when this interceptor was constructed (the SDK only holds
         // pins once a token has been fetched) so build them now if there are still none, or if the last
-        // attempt to read them failed, failing the connection closed with the platform pinning exception if
-        // they cannot be read
+        // attempt to read them failed. A connection whose pins cannot be read uses OS trust, and one error line
+        // names the host and the cause, never a pin
         if (isRebuildRequired() || getCertificatePinner().getPins().isEmpty()) {
             try {
                 buildPins();
             } catch (ApproovException e) {
-                Throwable cause = (e.getCause() != null) ? e.getCause() : e;
-                ApproovLog.e(TAG, "Approov pinning: pins unavailable for " + host + ": " + cause);
-                SSLPeerUnverifiedException failure = new SSLPeerUnverifiedException(
-                        "Approov pinning: pins unavailable for " + host);
-                failure.initCause(cause);
-                throw failure;
+                ApproovLog.e(TAG, "Approov pinning: pins not read for " + host + ", OS trust used: "
+                        + e.getMessage());
+                return;
             }
         }
         warnIfOsTrustOnly(host);
