@@ -1001,7 +1001,8 @@ public class ApproovService {
         ApproovLog.d(TAG, "addSubstitutionQueryParam " + key);
         try {
             // the key is quoted so that a key such as "a.b" never matches another parameter
-            Pattern pattern = Pattern.compile("[\\?&]" + Pattern.quote(key) + "=([^&;]+)");
+            // an empty value matches too, so that it is reported as a value that cannot be a secure string key
+            Pattern pattern = Pattern.compile("[\\?&]" + Pattern.quote(key) + "=([^&;]*)");
             substitutionQueryParams.put(key, pattern);
         } catch (PatternSyntaxException e) {
             ApproovLog.e(TAG, "addSubstitutionQueryParam " + key + " error: " + e.getMessage());
@@ -1847,14 +1848,21 @@ class ApproovInterceptor implements Interceptor {
             String header = entry.getKey();
             String prefix = entry.getValue();
             String value = request.header(header);
-            if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length())) {
+            // OkHttp trims a header value, so a header that holds only its prefix has an empty key
+            if ((value != null) && (value.startsWith(prefix) || value.equals(prefix.trim()))) {
                 // the placeholder is left if the request may not receive secure strings
                 if (noSecureStrings != null) {
                     logPlaceholderLeft(noSecureStringsWarns, "Secure string not substituted in header " + header
                             + ": " + noSecureStrings + ", placeholder left");
                     continue;
                 }
-                String key = value.substring(prefix.length());
+                String key = (value.length() > prefix.length()) ? value.substring(prefix.length()) : "";
+                // a value that cannot be a secure string key, such as an app token, is left as the app wrote it
+                if (!isSecureStringKey(key)) {
+                    ApproovLog.d(TAG, "Secure string not substituted in header " + header
+                            + ": value cannot be a secure string key, left as written");
+                    continue;
+                }
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(key, null));
                 ApproovLog.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
@@ -1914,6 +1922,13 @@ class ApproovInterceptor implements Interceptor {
                 // we have found an occurrence of the query parameter to be replaced so we look up the existing
                 // value as a key for a secure string
                 String queryValue = matcher.group(1);
+                // a value that cannot be a secure string key, as it is in the encoded URL, is left as written
+                if (!isSecureStringKey(queryValue)) {
+                    ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey
+                            + ": value cannot be a secure string key, left as written");
+                    occurrence++;
+                    continue;
+                }
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(queryValue, null));
                 ApproovLog.d(TAG, "Substituting query parameter: " + queryKey + ", " + approovResults.getStatus().toString());
@@ -1998,6 +2013,20 @@ class ApproovInterceptor implements Interceptor {
         if (ApproovService.isMessageSigningEnabled())
             request = ApproovMessageSigning.sign(request, changes);
         return request;
+    }
+
+    // the characters and length of a secure string key; the SDK throws an exception for any other key
+    private static final Pattern SECURE_STRING_KEY = Pattern.compile("[A-Za-z0-9._~-]{1,64}");
+
+    /**
+     * Determines if a value can be a secure string key: 1 to 64 characters, all from A-Z, a-z, 0-9, '.', '_', '~'
+     * and '-'. Any other value is never looked up.
+     *
+     * @param value is the value to check
+     * @return true if the value can be a secure string key
+     */
+    static boolean isSecureStringKey(String value) {
+        return (value != null) && SECURE_STRING_KEY.matcher(value).matches();
     }
 
     /**
