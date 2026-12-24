@@ -152,6 +152,18 @@ public class ApproovService {
     }
 
     /**
+     * Converts a RuntimeException thrown by an Approov SDK signature call into an ApproovException with it as the
+     * cause, without a log line: message signing reports a missing signature once per process at its own level,
+     * and at debug level after that, with the cause.
+     *
+     * @param e is the exception thrown by the SDK
+     * @return the exception to throw
+     */
+    static ApproovException signingSdkFailure(RuntimeException e) {
+        return new ApproovException(e);
+    }
+
+    /**
      * Reports an Approov SDK fetch that returned no result, logged at error level.
      *
      * @param call is the name of the SDK method, for the log and the exception message
@@ -1202,7 +1214,7 @@ public class ApproovService {
                 throw new ApproovException("no account signature available");
             return signature;
         } catch (RuntimeException e) {
-            throw sdkFailure("getAccountMessageSignature", e);
+            throw signingSdkFailure(e);
         }
     }
 
@@ -1223,7 +1235,7 @@ public class ApproovService {
                 throw new ApproovException("no install signature available");
             return signature;
         } catch (RuntimeException e) {
-            throw sdkFailure("getInstallMessageSignature", e);
+            throw signingSdkFailure(e);
         }
     }
 
