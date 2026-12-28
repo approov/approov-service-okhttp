@@ -1586,9 +1586,10 @@ class ApproovInterceptor implements Interceptor {
      * The state that the attempts of one call share: the request configuration read at the first attempt, so that a
      * change while the call is in flight never applies to its later attempts, and what decides who owns the query of
      * each attempt. The query of every redirect target is the server's, also when the redirect is to the same URL,
-     * and so is the query of a follow-up to the same URL, such as an Authenticator retry or a 408 retry. Every other attempt has the app's query: the first attempt,
-     * a request that an app interceptor sends, also with a changed URL, and a follow-up to the same URL as one of
-     * those. The attempts of one call are sequential, and the state is only read and changed under its own lock.
+     * and so is the query of a follow-up to the same resource, such as an Authenticator retry or a 408 retry. A
+     * redirect target is matched by its origin, and a follow-up by its scheme, host, port and path, as an app network
+     * interceptor can change the rest. Every other attempt has the app's query: the first attempt, a request that an
+     * app interceptor sends, also with a changed URL, and a follow-up to the same resource as one of those. The attempts of one call are sequential, and the state is only read and changed under its own lock.
      */
     private static final class CallState {
         final ApproovService.RequestConfig config;
@@ -1614,13 +1615,14 @@ class ApproovInterceptor implements Interceptor {
          */
         synchronized boolean startAttempt(HttpUrl url) {
             boolean appQuery;
-            if ((redirectTarget != null) && isSameResource(url, redirectTarget)) {
+            if ((redirectTarget != null) && isSameOrigin(url, redirectTarget)) {
                 // the target of the redirect that the call just received, also when its URL is the same as the last
-                // attempt's; the query is not compared, as an app network interceptor can add to it
+                // attempt's; neither the path nor the query is compared, as an app network interceptor can change
+                // them
                 appQuery = false;
-            } else if (url.equals(lastURL)) {
-                // a follow-up to the same URL without a redirect, such as an Authenticator retry, keeps the owner
-                // of the query
+            } else if ((lastURL != null) && isSameResource(url, lastURL)) {
+                // a follow-up to the same resource without a redirect, such as an Authenticator retry, keeps the
+                // owner of the query; the query is not compared, as an app network interceptor can change it
                 appQuery = lastAppQuery;
             } else {
                 // the first attempt, or a request that an app interceptor sends
@@ -1630,6 +1632,17 @@ class ApproovInterceptor implements Interceptor {
             lastAppQuery = appQuery;
             redirectTarget = null;
             return appQuery;
+        }
+
+        /**
+         * Determines if two URLs have the same scheme, host and port, whatever their paths and queries.
+         *
+         * @param a is the first URL
+         * @param b is the second URL
+         * @return true if only the paths, the queries or the fragments can differ
+         */
+        private static boolean isSameOrigin(HttpUrl a, HttpUrl b) {
+            return a.scheme().equals(b.scheme()) && a.host().equals(b.host()) && (a.port() == b.port());
         }
 
         /**
@@ -1646,7 +1659,7 @@ class ApproovInterceptor implements Interceptor {
 
         /**
          * Records the response to an attempt, so that the next attempt is known to be a redirect target if it goes
-         * to the scheme, host, port and path of the resolved Location.
+         * to the scheme, host and port of the resolved Location.
          *
          * @param url is the URL of the attempt, before any substitution
          * @param response is the response to the attempt
@@ -1962,7 +1975,7 @@ class ApproovInterceptor implements Interceptor {
             // every occurrence of the parameter in the query is substituted, each value looked up as its own
             // key, and the search is confined to the query after the first '?' and before any '#'
             int occurrence = 0;
-            int from = replacementURL.indexOf('?');
+            int from = queryStart(replacementURL);
             while (from >= 0) {
                 int hash = replacementURL.indexOf('#', from);
                 Matcher matcher = pattern.matcher(replacementURL);
@@ -2072,6 +2085,18 @@ class ApproovInterceptor implements Interceptor {
         return request;
     }
 
+    /**
+     * Finds where the query of a URL starts, after its '?'. A '?' in the fragment does not start a query.
+     *
+     * @param url is the URL as text
+     * @return the index of the '?' that starts the query, or -1 if the URL has no query
+     */
+    static int queryStart(String url) {
+        int question = url.indexOf('?');
+        int hash = url.indexOf('#');
+        return ((hash >= 0) && (question > hash)) ? -1 : question;
+    }
+
     // the characters and length of a value that can be a secure string key; any other value is never looked up
     private static final Pattern SECURE_STRING_KEY = Pattern.compile("[A-Za-z0-9._~-]{1,64}");
 
@@ -2179,7 +2204,7 @@ class ApproovInterceptor implements Interceptor {
 
         // log the substitution query parameters found in the app's query, after the first '?' and before any '#'
         String url = request.url().toString();
-        int from = url.indexOf('?');
+        int from = queryStart(url);
         if (!appQuery || (from < 0))
             return;
         int hash = url.indexOf('#', from);

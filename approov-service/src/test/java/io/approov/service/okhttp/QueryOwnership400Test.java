@@ -144,4 +144,60 @@ public class QueryOwnership400Test {
                 .url(chain.request().url().newBuilder().host("127.0.0.1").port(two.b.getPort())
                         .encodedPath("/new").build()).build()), true);
     }
+
+    @Test
+    public void aRedirectTargetWhosePathAnAppNetworkInterceptorRewritesKeepsTheServersQuery() throws Exception {
+        // the app's network interceptor puts a prefix before each path, so the attempt that the layer sees differs
+        // in its path from the Location that OkHttp resolves
+        Interceptor prefix = chain -> chain.proceed(chain.request().newBuilder().url(chain.request().url()
+                .newBuilder().encodedPath("/v2" + chain.request().url().encodedPath()).build()).build());
+        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().addNetworkInterceptor(prefix));
+        two.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/target?key=" + PLACEHOLDER));
+        two.a.enqueue(new MockResponse().setBody("ok"));
+        try (Response response = ApproovService.getOkHttpClient().newCall(
+                new Request.Builder().url(two.a.url("/start")).build()).execute()) {
+            assertEquals(200, response.code());
+        }
+        two.a.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest target = two.a.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(target);
+        assertEquals("/v2/target", target.getRequestUrl().encodedPath());
+        assertEquals("the redirect target keeps the server's query", PLACEHOLDER,
+                target.getRequestUrl().queryParameter("key"));
+        assertEquals("no secure string is looked up for the server's query: " + sdk.snapshot(), 0,
+                sdk.count("fetchSecureStringAndWait"));
+    }
+
+    @Test
+    public void aFollowUpToARedirectTargetWithAChangingAppQueryValueKeepsTheServersQuery() throws Exception {
+        // the app's network interceptor adds a value that changes on each attempt
+        int[] attempt = {0};
+        Interceptor nonce = chain -> chain.proceed(chain.request().newBuilder().url(chain.request().url()
+                .newBuilder().setQueryParameter("nonce", Integer.toString(++attempt[0])).build()).build());
+        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().addNetworkInterceptor(nonce)
+                .authenticator((route, response) ->
+                        (response.priorResponse() != null) && (response.priorResponse().code() == 401) ? null
+                                : response.request().newBuilder().header("Authorization", "Basic retried").build()));
+        redirectThenFollowUpKeepsTheServersKey();
+    }
+
+    // a redirect from a to a target on b whose query carries a secure string key as its value; b answers 401 first
+    // and then 200, and each attempt to b keeps that value
+    private void redirectThenFollowUpKeepsTheServersKey() throws Exception {
+        HttpUrl target = withKey(two.bUrl("/target"));
+        two.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target.toString()));
+        two.b.enqueue(new MockResponse().setResponseCode(401));
+        two.b.enqueue(new MockResponse().setBody("ok"));
+        try (Response response = ApproovService.getOkHttpClient().newCall(
+                new Request.Builder().url(two.a.url("/start")).build()).execute()) {
+            assertEquals(200, response.code());
+        }
+        for (String what : new String[] {"the redirect target", "the follow-up"}) {
+            RecordedRequest recorded = two.b.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(what, recorded);
+            assertEquals(what + " keeps the server's query", PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
+        }
+        assertEquals("no secure string is looked up for the server's query: " + sdk.snapshot(), 0,
+                sdk.count("fetchSecureStringAndWait"));
+    }
 }
