@@ -347,7 +347,8 @@ public class ApproovService {
         try {
             newlyInitialized = Approov.initialize(context.getApplicationContext(), config, "auto", comment);
         } catch (RuntimeException e) {
-            ApproovLog.e(TAG, "initialize: Approov SDK failed: " + e);
+            // the message of the exception may quote the Approov config string, so only its class is logged
+            ApproovLog.e(TAG, "initialize: Approov SDK failed: " + e.getClass().getName());
             throw e;
         }
         boolean protectionWasEnabled = approovProtectionEnabled;
@@ -1026,6 +1027,10 @@ public class ApproovService {
      * @param key is the query parameter key name to be added for substitution
      */
     public static synchronized void addSubstitutionQueryParam(String key) {
+        if (key == null) {
+            ApproovLog.e(TAG, "addSubstitutionQueryParam: null key ignored");
+            return;
+        }
         ApproovLog.d(TAG, "addSubstitutionQueryParam " + key);
         try {
             // the key is quoted so that a key such as "a.b" never matches another parameter
@@ -1068,6 +1073,10 @@ public class ApproovService {
      * invalid regular expression is logged as an error and nothing is added
      */
     public static synchronized void addExclusionURLRegex(String urlRegex) {
+        if (urlRegex == null) {
+            ApproovLog.e(TAG, "addExclusionURLRegex: null expression ignored");
+            return;
+        }
         try {
             Pattern pattern = Pattern.compile(urlRegex);
             exclusionURLRegexs.put(urlRegex, pattern);
@@ -1745,8 +1754,14 @@ class ApproovInterceptor implements Interceptor {
         Request attempt = request;
         if ("websocket".equalsIgnoreCase(request.header("Upgrade")))
             ApproovLog.d(TAG, "Upgrade request to " + url.host() + " forwarded without Approov processing");
-        else
-            attempt = applyProtection(request, state.config, appQuery, call);
+        else {
+            try {
+                attempt = applyProtection(request, state.config, appQuery, call);
+            } catch (RuntimeException e) {
+                // only an IOException leaves the request path, also for a result of the SDK that cannot be read
+                throw ApproovService.sdkFailure("Approov processing for " + url.host(), e);
+            }
+        }
 
         // the pins are checked after the token fetch of this attempt, so that the pins it brings are used
         ApproovService.checkPins(chain, attempt);
