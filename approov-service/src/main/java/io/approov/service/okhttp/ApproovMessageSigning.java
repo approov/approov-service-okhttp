@@ -319,9 +319,10 @@ final class ApproovMessageSigning {
     }
 
     /**
-     * Generates a SHA-256 digest of the request body as a Content-Digest header, if the body is repeatable and its
-     * length is known, and adds the header to the covered components. A request with no body, a one shot body or
-     * a body of unknown length gets no digest. An empty body has a digest like any other.
+     * Generates a SHA-256 digest of the request body as a Content-Digest header, if the body can be read without
+     * consuming it, and adds the header to the covered components. A request with no body, a one shot body or a
+     * duplex body gets no digest. A body of unknown length that can be read again has a digest, and so has an
+     * empty body.
      *
      * @param provider is the component provider for the request, which receives the request with the header
      * @param params is the signature parameters to be updated
@@ -329,15 +330,8 @@ final class ApproovMessageSigning {
      */
     static boolean generateBodyDigest(OkHttpComponentProvider provider, SignatureParameters params) {
         RequestBody body = provider.getRequest().body();
-        if ((body == null) || body.isOneShot())
+        if ((body == null) || body.isOneShot() || body.isDuplex())
             return false;
-        try {
-            if (body.contentLength() < 0)
-                return false;
-        } catch (IOException e) {
-            // ignore bodies that can't be interrogated
-            return false;
-        }
 
         // hash the body as it is written, into a sink that discards the bytes, so that the body is never held in
         // memory

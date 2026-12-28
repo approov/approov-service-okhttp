@@ -49,8 +49,9 @@ import okio.ByteString;
 /**
  * The body digest is hashed as the body is written, without a copy of the body
  * in memory. A body that fails while the digest is calculated leaves the request
- * signed without a Content-Digest. A one shot body or a body of unknown length
- * gets no digest, and the request is signed without it.
+ * signed without a Content-Digest. A body that can be read twice gets a digest,
+ * also when its length is unknown. A one shot body or a duplex body gets no
+ * digest, and the request is signed without it.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -193,12 +194,40 @@ public class BodyDigestStreaming370Test {
         assertSignedWithoutADigest("one shot", body, post(body));
     }
 
+    // a body of unknown length that can be written more than once, as each write gives the same bytes
+    private static final class RepeatableBody extends RequestBody {
+        int writes;
+
+        @Override
+        public MediaType contentType() {
+            return MediaType.get("application/json");
+        }
+
+        @Override
+        public long contentLength() {
+            return -1;
+        }
+
+        @Override
+        public void writeTo(BufferedSink sink) throws IOException {
+            writes++;
+            sink.write(DATA);
+        }
+    }
+
     @Test
-    public void aBodyOfUnknownLengthIsSignedWithoutADigest() throws Exception {
+    public void aRepeatableBodyOfUnknownLengthIsSignedWithADigest() throws Exception {
         TestSigning.install();
-        WrittenOnceBody body = new WrittenOnceBody(false, -1);
+        RepeatableBody body = new RepeatableBody();
         RecordedRequest recorded = post(body);
-        assertSignedWithoutADigest("unknown length", body, recorded);
+        assertNotNull("the request reached the server", recorded);
+        assertEquals("the digest of the body", "sha-256=:" + ByteString.of(DATA).sha256().base64() + ":",
+                recorded.getHeader("Content-Digest"));
+        String input = recorded.getHeader("Signature-Input");
+        assertNotNull("the request is signed", input);
+        assertTrue("the digest is a covered component: " + input, input.contains("\"content-digest\""));
+        assertEquals("the body is written to be hashed and to be sent", 2, body.writes);
+        assertEquals("the body is sent unchanged", ByteString.of(DATA), recorded.getBody().readByteString());
         // the framing depends on the protocol that the TLS server negotiates: chunked on HTTP/1.1, and on HTTP/2,
         // whose recorded headers carry the pseudo-header :scheme, data frames with no Content-Length
         if (recorded.getHeader(":scheme") != null) {
@@ -208,5 +237,36 @@ public class BodyDigestStreaming370Test {
             assertEquals("HTTP/1.1 sends a body of unknown length chunked", "chunked",
                     recorded.getHeader("Transfer-Encoding"));
         }
+    }
+
+    @Test
+    public void aDuplexBodyGetsNoDigestAndIsNotWrittenToBeHashed() throws Exception {
+        int[] writes = {0};
+        RequestBody duplex = new RequestBody() {
+            @Override
+            public MediaType contentType() {
+                return MediaType.get("application/json");
+            }
+
+            @Override
+            public long contentLength() {
+                return DATA.length;
+            }
+
+            @Override
+            public boolean isDuplex() {
+                return true;
+            }
+
+            @Override
+            public void writeTo(BufferedSink sink) {
+                writes[0]++;
+            }
+        };
+        Request request = new Request.Builder().url("https://example.com/upload").post(duplex).build();
+        assertFalse("no digest", ApproovMessageSigning.generateBodyDigest(
+                new ApproovMessageSigning.OkHttpComponentProvider(request),
+                new io.approov.util.okhttp.sig.SignatureParameters()));
+        assertEquals("the body is not written", 0, writes[0]);
     }
 }
