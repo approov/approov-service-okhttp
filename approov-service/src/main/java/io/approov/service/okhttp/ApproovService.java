@@ -1847,13 +1847,14 @@ class ApproovInterceptor implements Interceptor {
             String[] tokenHeader = ApproovService.snapshotTokenHeader();
             setTokenHeaderKey = tokenHeader[0];
             setTokenHeaderPrefix = tokenHeader[1];
-            setTokenHeaderValue = ApproovService.buildTokenHeaderValue(setTokenHeaderPrefix, approovResults);
+            // after a failed fetch the token header holds an empty token, whatever token the SDK gives
+            setTokenHeaderValue = failure ? setTokenHeaderPrefix
+                    : ApproovService.buildTokenHeaderValue(setTokenHeaderPrefix, approovResults);
 
-            // the trace header is sent whenever the SDK provides a value, even an empty one, so that the
-            // backend has evidence that Approov processing occurred; a null trace ID means none is available
+            // the trace header is sent when the SDK gives a trace ID; an empty trace ID counts as none
             String traceIDHeader = ApproovService.getTraceIDHeader();
             String traceID = approovResults.getTraceID();
-            if ((traceIDHeader != null) && (traceID != null)) {
+            if ((traceIDHeader != null) && (traceID != null) && !traceID.isEmpty()) {
                 setTraceIDHeaderKey = traceIDHeader;
                 setTraceIDHeaderValue = traceID;
             }

@@ -19,6 +19,7 @@ package io.approov.service.okhttp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -194,5 +195,40 @@ public class TokenStatusTable400Test {
             default:
                 fail("unknown row " + expected);
         }
+    }
+
+    // sends one request to the protected origin with the given token fetch response, and returns what the server
+    // received
+    private RecordedRequest sendWith(String response) throws Exception {
+        AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
+                + " \"response\": " + response + "}");
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        try (Response response1 = ApproovService.getOkHttpClient().newCall(
+                new Request.Builder().url(fixture.protectedServer.url("/p")).build()).execute()) {
+            assertEquals(200, response1.code());
+        }
+        RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(recorded);
+        return recorded;
+    }
+
+    @Test
+    public void anEmptyTraceIDIsNoTraceID() throws Exception {
+        for (String status : new String[] {"SUCCESS", "NO_NETWORK"}) {
+            RecordedRequest recorded = sendWith("{\"status\": \"" + status + "\", \"traceID\": \"\"}");
+            assertEquals(status + ": status", status, recorded.getHeader("Approov-Status"));
+            assertNull(status + ": no trace header", recorded.getHeader("Approov-TraceID"));
+            String input = recorded.getHeader("Signature-Input");
+            assertNotNull(status + ": signed", input);
+            assertFalse(status + ": the trace header is not covered: " + input,
+                    input.toLowerCase(java.util.Locale.ROOT).contains("approov-traceid"));
+        }
+    }
+
+    @Test
+    public void aTokenGivenWithAFailureStatusIsNotSent() throws Exception {
+        RecordedRequest recorded = sendWith("{\"status\": \"NO_NETWORK\", \"token\": \"TOKENMARK\"}");
+        assertEquals("the token header is empty", "", recorded.getHeader("Approov-Token"));
+        assertEquals("NO_NETWORK", recorded.getHeader("Approov-Status"));
     }
 }
