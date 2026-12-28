@@ -638,8 +638,9 @@ public class ApproovService {
     /**
      * Determines if a host is an Approov API domain, that is a key of the SDK public-key-sha256 pin set
      * other than the "*" managed trust roots key, compared without regard to case and ignoring one
-     * trailing dot. An empty pin set, or one the SDK fails to provide, lists no host. A pin set that the SDK fails
-     * to provide also makes the pin check drop the pins it read earlier and read them again. This only decides
+     * trailing dot. An empty pin set, one the SDK fails to provide, or one with content that cannot be used lists no
+     * host. A pin set that cannot be read in this way also makes the pin check drop the pins it read earlier and
+     * read them again. This only decides
      * what happens to a request whose token fetch failed, as one to a host that is not listed is sent
      * untouched whatever the request policy.
      *
@@ -659,6 +660,15 @@ public class ApproovService {
         }
         if (pins == null) {
             ApproovLog.d(TAG, "Approov SDK getPins returned no pins");
+            getPinningInterceptor().dropPinsAfterFailedRead();
+            return false;
+        }
+        try {
+            ApproovPinningInterceptor.buildPinner(pins, new HashSet<>(), new HashSet<>());
+        } catch (RuntimeException e) {
+            // a pin set with content that cannot be used lists no host either; the message of the exception may
+            // quote a pin, so only its class is logged
+            ApproovLog.d(TAG, "Approov SDK getPins gave pins that cannot be used: " + e.getClass().getName());
             getPinningInterceptor().dropPinsAfterFailedRead();
             return false;
         }
@@ -2341,28 +2351,7 @@ class ApproovPinningInterceptor implements Interceptor {
             throw pinsNotRead(new ApproovException("Approov SDK getPins returned no pins"));
         CertificatePinner pinner;
         try {
-            for (Map.Entry<String, List<String>> entry : allPins.entrySet()) {
-                String domain = entry.getKey();
-                if (!domain.equals("*")) {
-                    // the * domain is for managed trust roots and should not be added directly
-                    List<String> pins = entry.getValue();
-
-                    // if there are no pins then we try and use any managed trust roots
-                    if (pins.isEmpty() && (allPins.get("*") != null))
-                        pins = allPins.get("*");
-
-                    // with no pins and no managed trust roots the host is validated by OS trust only
-                    if (pins.isEmpty())
-                        osTrustOnly.add(normalizeHost(domain));
-                    else
-                        pinnedHosts.add(normalizeHost(domain));
-
-                    // add the required pins for the domain
-                    for (String pin : pins)
-                        pinBuilder = pinBuilder.add(normalizeHost(domain), "sha256/" + pin);
-                }
-            }
-            pinner = pinBuilder.build();
+            pinner = buildPinner(allPins, osTrustOnly, pinnedHosts);
         } catch (RuntimeException e) {
             // content that cannot be used, such as a null entry or a malformed pin; the message of the exception
             // may quote a pin, so only its class is kept
@@ -2374,6 +2363,43 @@ class ApproovPinningInterceptor implements Interceptor {
         osTrustOnly.removeAll(pinnedHosts);
         osTrustOnlyHosts = osTrustOnly;
         rebuildRequired = false;
+    }
+
+    /**
+     * Builds a certificate pinner from a pin set given by the SDK.
+     *
+     * @param allPins is the pin set, mapping each Approov domain to its pins, with the managed trust roots under "*"
+     * @param osTrustOnly receives each normalized domain that has no pins and no managed trust roots
+     * @param pinnedHosts receives each normalized domain that has pins
+     * @return the certificate pinner
+     * @throws RuntimeException if the pin set holds content that cannot be used, such as a null entry or a
+     * malformed pin, whose message may quote a pin
+     */
+    static CertificatePinner buildPinner(Map<String, List<String>> allPins, Set<String> osTrustOnly,
+                                         Set<String> pinnedHosts) {
+        CertificatePinner.Builder pinBuilder = new CertificatePinner.Builder();
+        for (Map.Entry<String, List<String>> entry : allPins.entrySet()) {
+            String domain = entry.getKey();
+            if (!domain.equals("*")) {
+                // the * domain is for managed trust roots and should not be added directly
+                List<String> pins = entry.getValue();
+
+                // if there are no pins then we try and use any managed trust roots
+                if (pins.isEmpty() && (allPins.get("*") != null))
+                    pins = allPins.get("*");
+
+                // with no pins and no managed trust roots the host is validated by OS trust only
+                if (pins.isEmpty())
+                    osTrustOnly.add(normalizeHost(domain));
+                else
+                    pinnedHosts.add(normalizeHost(domain));
+
+                // add the required pins for the domain
+                for (String pin : pins)
+                    pinBuilder = pinBuilder.add(normalizeHost(domain), "sha256/" + pin);
+            }
+        }
+        return pinBuilder.build();
     }
 
     /**

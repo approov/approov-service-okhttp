@@ -33,6 +33,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLog;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -54,7 +55,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 public class PinsNotRead400Test {
     private LocalHttpsFixture fixture;
 
-    // the pins the SDK gives: read normally, thrown, null, or an empty map
+    // the pins the SDK gives: read normally, thrown, null, an empty map, or the hosts with pins that cannot be used
     private volatile String pinsMode = "read";
 
     @Before
@@ -70,6 +71,12 @@ public class PinsNotRead400Test {
                     return Collections.emptyMap();
                 if ("null".equals(pinsMode))
                     return null;
+                if ("unusable".equals(pinsMode)) {
+                    Map<String, List<String>> unusable = new HashMap<>();
+                    for (String host : super.getPins(pinType).keySet())
+                        unusable.put(host, Collections.singletonList("not a pin"));
+                    return unusable;
+                }
                 return super.getPins(pinType);
             }
         });
@@ -151,6 +158,11 @@ public class PinsNotRead400Test {
     @Test
     public void closeFailureSendsARejectedRequestUntouchedWhenThePinsAreNull() throws Exception {
         assertRejectedUntouchedUnderCloseFailure("null");
+    }
+
+    @Test
+    public void closeFailureSendsARejectedRequestUntouchedWhenThePinsCannotBeUsed() throws Exception {
+        assertRejectedUntouchedUnderCloseFailure("unusable");
     }
 
     @Test
