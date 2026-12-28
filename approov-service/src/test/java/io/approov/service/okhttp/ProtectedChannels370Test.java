@@ -228,7 +228,14 @@ public class ProtectedChannels370Test {
             String expected = "Approov token fetch for localhost: " + status;
             if (e instanceof ApproovRejectionException) {
                 ApproovRejectionException rejection = (ApproovRejectionException) e;
-                expected = expected + ": " + rejection.getARC() + " " + rejection.getRejectionReasons();
+                // the ARC and the reasons are added only when the SDK gives them
+                String separator = ": ";
+                for (String part : new String[] {rejection.getARC(), rejection.getRejectionReasons()}) {
+                    if ((part != null) && !part.isEmpty()) {
+                        expected = expected + separator + part;
+                        separator = " ";
+                    }
+                }
             }
             assertEquals(what + " " + status, expected, e.getMessage());
         }

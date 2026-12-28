@@ -734,7 +734,16 @@ public class ApproovService {
         } else if (status == Approov.TokenFetchStatus.REJECTED) {
             String arc = approovResults.getARC();
             String reasons = approovResults.getRejectionReasons();
-            failure = new ApproovRejectionException(what + ": " + status + ": " + arc + " " + reasons, arc, reasons);
+            // the ARC and the rejection reasons are added only when the SDK gives them
+            StringBuilder message = new StringBuilder(what + ": " + status);
+            String separator = ": ";
+            for (String part : new String[] {arc, reasons}) {
+                if ((part != null) && !part.isEmpty()) {
+                    message.append(separator).append(part);
+                    separator = " ";
+                }
+            }
+            failure = new ApproovRejectionException(message.toString(), arc, reasons);
         } else {
             failure = new ApproovFetchStatusException(status, what + ": " + status);
         }
