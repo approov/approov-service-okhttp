@@ -114,7 +114,7 @@ fun getOkHttpClient(): OkHttpClient
 fun getOkHttpClient(builderName: String): OkHttpClient
 ```
 
-The client is built from the builder set with [setOkHttpClientBuilder](#setokhttpclientbuilder) the first time you ask for it, and is cached until the builder changes. You can get the client at any time, including before `initialize`. Its requests are protected from the time that `initialize` turns on protection.
+The client is built from a copy of the builder that you set with [setOkHttpClientBuilder](#setokhttpclientbuilder). It is built the first time you ask for it, and is cached until the builder changes. Your builder does not change. You can get the client at any time, including before `initialize`. Its requests are protected from the time that `initialize` turns on protection.
 
 A pin failure fails only that request. The connection is not closed, so other hosts that OkHttp has merged onto the same HTTP/2 connection are not affected.
 
@@ -178,7 +178,7 @@ fun setRequestPolicy(host: String, policy: ApproovRequestPolicy?)
 ```
 
 * `ApproovRequestPolicy.ALWAYS_PROCEED` is the default. No token fetch status fails a request.
-* `ApproovRequestPolicy.CLOSE_FAILURE` fails a request to one of your API domains when its token fetch returns a failure status other than `NO_APPROOV_SERVICE`. The request is not sent. A network status fails it with `ApproovNetworkException`, `REJECTED` with `ApproovRejectionException`, and every other failure status with `ApproovFetchStatusException`. The message is `Approov token fetch for <host>: <status>`.
+* `ApproovRequestPolicy.CLOSE_FAILURE` fails a request to one of your API domains when its token fetch returns a failure status other than `NO_APPROOV_SERVICE`. The request is not sent. A network status fails it with `ApproovNetworkException`, `REJECTED` with `ApproovRejectionException`, and every other failure status with `ApproovFetchStatusException`. The message is `Approov token fetch for <host>: <status>`. For `REJECTED`, the message also gives the ARC and the rejection reasons that the SDK gives.
 * For all hosts, `null` sets `ALWAYS_PROCEED`.
 * The policy of a host wins over the policy for all hosts. The host matches a request host exactly, without regard to case, and one trailing dot is ignored. It is never a pattern. `null` removes the policy of the host. A `null` host throws `IllegalArgumentException`.
 
@@ -343,10 +343,10 @@ fun removeSubstitutionQueryParam(key: String)
 fun getSubstitutionQueryParams(): Map<String, Pattern>
 ```
 
-* The `key` is matched as literal text. Every occurrence of it in the query is substituted, each value looked up as its own key.
+* The `key` is matched as literal text. Every occurrence of it in the query is substituted, each value looked up as its own key. A `null` key is logged as an error and nothing is added.
 * The status rules are the same as for [addSubstitutionHeader](#addsubstitutionheader).
 * The package inserts a secure string into the URL exactly as the Approov cloud returns it, without URL encoding. A secure string that OkHttp would not carry unchanged (one with `&`, `#`, a tab, CR or LF) is not substituted, and the placeholder stays. Store secure strings with reserved characters URL-encoded.
-* The package substitutes only your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL. So is the query of a follow-up to the same URL as a redirect target, such as an authenticator retry. The package never looks up its values. Every other attempt has your app's query. This includes the first attempt, and a request that an interceptor of your app sends, also with a changed URL.
+* The package substitutes only your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL. So is the query of a follow-up to a redirect target, such as an authenticator retry. It applies also when an interceptor of your app changes the path or the query. The package never looks up its values. Every other attempt has your app's query. This includes the first attempt, and a request that an interceptor of your app sends, also with a changed URL.
 * OkHttp can follow a redirect from its `Cache` without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
 * An OkHttp `Cache` stores a response under the URL that was sent. If that URL carries a substituted secure string, the cache stores the secret, unless the request says `Cache-Control: no-store`.
 * `getSubstitutionQueryParams` returns a copy, each key mapped to its compiled pattern.
@@ -368,7 +368,7 @@ fun removeExclusionURLRegex(urlRegex: String)
 fun getExclusionURLRegexs(): Map<String, Pattern>
 ```
 
-An invalid regular expression is logged as an error and nothing is added. `getExclusionURLRegexs` returns a copy.
+An invalid or `null` regular expression is logged as an error and nothing is added. `getExclusionURLRegexs` returns a copy.
 
 ## setDevKey
 [Sets a development key](https://approov.io/docs/latest/approov-usage-documentation/#using-a-development-key) that makes your app pass attestation. Use it when the app has to be re-signed for a test environment.
@@ -442,7 +442,7 @@ String fetchToken(String url) throws ApproovException
 fun fetchToken(url: String): String
 ```
 
-The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread. A configuration change that it reports updates the pins that the client applies.
+The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. For `REJECTED`, the message also gives the ARC and the rejection reasons that the SDK gives. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread. A configuration change that it reports updates the pins that the client applies.
 
 ## fetchSecureString
 Fetches the [secure string](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) with the given `key`, or defines a new one. With `newDef` set to `null`, it looks up the secure string. It returns `null` if no secure string is defined for `key`. With `newDef` not `null`, it defines a secure string for this app instance and returns the new value. An empty `newDef` removes the entry. Never cache the returned string.

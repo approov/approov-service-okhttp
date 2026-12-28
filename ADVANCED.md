@@ -34,10 +34,10 @@ The headers your backend may receive:
 
 * `Approov-Token` carries the Approov token, or is empty when no token could be fetched. Only your backend can tell from the token whether the app passed. See [Approov tokens](https://docs.approov.io/core-concepts/approov-tokens/architecture-and-security/).
 * `Approov-Status` carries the status of the token fetch, such as `SUCCESS`, `NO_NETWORK` or `REJECTED`. It tells your backend why a request has no valid token. The value is the SDK status name, unchanged.
-* `Signature` and `Signature-Input` carry the [signatures](#message-signing). `Content-Digest` carries a digest of the body when the body can be read twice.
+* `Signature` and `Signature-Input` carry the [signatures](#message-signing). `Content-Digest` carries a digest of the body when the package can read the body twice.
 * `Approov-TraceID` is an optional debug header. Your backend passes it through unchanged.
 
-The package sets these headers itself. A value that your app puts on one of them is replaced on every request that the package processes.
+The package sets these headers itself. Where the table gives a request one of these headers, the package replaces a value that your app put on it.
 
 The package does not process a request before `initialize`, in [bypass mode](#initialization), a WebSocket upgrade, or a request to an [excluded URL](#excluding-urls). OkHttp also skips the network interceptors for a response that it serves fully from its cache.
 
@@ -59,6 +59,8 @@ Under `CLOSE_FAILURE`, your app receives one of these exceptions from `execute()
 | `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK`, `CAPTIVE_PORTAL` | `ApproovNetworkException`. Your app can let the user retry. |
 | `REJECTED` | `ApproovRejectionException`, with the ARC and the rejection reasons |
 | any other failure status | `ApproovFetchStatusException` |
+
+The package never protects a request over plain `http`. Under `CLOSE_FAILURE`, such a request to one of your API domains fails with `ApproovFetchStatusException` and `BAD_URL`, whatever the token fetch status. `NO_APPROOV_SERVICE` is the exception, as above.
 
 You can set a policy for one host. It wins over the policy for all hosts. The host matches a request host exactly, without regard to case, and one trailing dot is ignored. The host is never a pattern. `null` removes the policy of the host.
 
@@ -91,7 +93,7 @@ Both signatures cover the same components:
 * `@method` and `@target-uri`
 * the token header, the trace header and the status header, when the request carries them
 * `Authorization`, `Content-Length` and `Content-Type`, when the request carries them
-* `Content-Digest`, a SHA-256 digest of the body, when the body can be read twice and its length is known
+* `Content-Digest`, a SHA-256 digest of the body, when the package can read the body twice. A one-shot body and a duplex body get no digest.
 
 Each signature has `created` and an `expires` 15 seconds later, from the server adjusted time (see [getServerAdjustedCurrentTimeMS](REFERENCE.md#getserveradjustedcurrenttimems)). The signed target URI leaves out a default port: `:443` for `https` and `:80` for `http`.
 
@@ -163,9 +165,9 @@ ApproovService.addSubstitutionQueryParam("api_key")
 
 A secure string key has 1 to 64 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. The package looks up only a value that can be a key. That is the header value after its prefix, or the query value as it is in the encoded URL. The package leaves any other value as your app wrote it, for example an app token in `Authorization`. It logs a `DEBUG` line that names the header or the query parameter.
 
-The package substitutes a secure string only for a request with the status `SUCCESS` or `UNPROTECTED_URL`, over `https`. If a secure string fetch fails, the status name replaces the placeholder and the request goes ahead. `UNKNOWN_KEY` is the exception: no secure string is defined for that value, so the value stays as your app wrote it. Header names are matched without regard to case. A header cannot be both a binding header and a substitution header.
+The package substitutes a secure string only for a request with the status `SUCCESS` or `UNPROTECTED_URL`, over `https`. If a secure string fetch fails, the status name replaces the placeholder and the request goes ahead. `UNKNOWN_KEY` is the exception: no secure string is defined for that value, so the value stays as your app wrote it. Header names are matched without regard to case. A header cannot be both a binding header and a substitution header. Do not give a substitution header the name of the token header, the status header or the trace header. The secure string then replaces the value that the package set.
 
-The package substitutes query parameters only in your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL, so the package never looks up its values. This also applies to a follow-up to the same URL as a redirect target, such as an authenticator retry. OkHttp can follow a redirect from its cache without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
+The package substitutes query parameters only in your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL, so the package never looks up its values. This also applies to a follow-up to a redirect target, such as an authenticator retry. It applies also when a network interceptor of your app changes the path or the query. OkHttp can follow a redirect from its cache without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
 
 The package puts a secure string into a query exactly as the Approov cloud gives it. A `+` in a query value can reach your backend as a space. A secure string that a header or a query cannot carry is not substituted. Your app can get such a value with `fetchSecureString` and send it in a form that your backend accepts.
 
@@ -173,7 +175,7 @@ When your backend does not receive the secret, the value it receives and the `Se
 
 ## Excluding URLs
 
-A request whose URL contains a match for an exclusion regular expression is sent untouched. The package fetches no token, adds no header, substitutes no secure string, adds no signature and does not check the connection against the Approov pins. The connection uses OS trust only. The expression is not anchored, and the package compares it with the full URL, query included.
+A request whose URL contains a match for an exclusion regular expression is sent untouched. The package fetches no token, adds no header, substitutes no secure string, adds no signature and does not check the connection against the Approov pins. The connection uses OS trust only. The expression is not anchored, and the package compares it with the full URL, query included. The URL of a redirect target comes from the server, so its query can also match. Start each expression with the scheme and the host, as in the example below, so that it matches only the URLs that you mean.
 
 ```kotlin
 ApproovService.addExclusionURLRegex("^https://api\\.example\\.com/health.*")
@@ -189,7 +191,7 @@ The package checks the TLS connection of each request that it processes to a dom
 
 A request whose connection fails the check fails with `SSLPeerUnverifiedException`, the same exception that OkHttp's own `CertificatePinner` throws. A certificate that OS trust rejects fails earlier, with `SSLHandshakeException`. The check uses the certificate chain that your device's trust store accepted, never a certificate the server only appends. A failure logs an error under the `ApproovPinningInterceptor` tag that names the host.
 
-When the SDK cannot give the pins, the connection uses OS trust only. The package then logs an error that names the host and the cause. The package reads the pins again before the next connection that it checks.
+When the SDK cannot give the pins, or gives pins that the package cannot use, the connection uses OS trust only. The package then logs an error that names the host and the cause. The package reads the pins again before the next connection that it checks.
 
 ## OkHttp version
 

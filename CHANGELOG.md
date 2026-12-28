@@ -39,7 +39,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - The package does all its work in one network interceptor, which runs last, immediately before each network attempt. Your own interceptors no longer see the token, the secure strings or the signatures.
 - `Response.request()` shows the request without the Approov changes. `Response.networkResponse().request()` shows the request that was sent.
 - Each network attempt gets its own token fetch, status header and signatures, also a redirect, a retry or an `Authenticator` retry.
-- The query of every redirect target is the server's, also for a redirect to the same URL. So is the query of a follow-up to the same URL as a redirect target. The package never looks up its values as secure string keys. An attempt that an interceptor of your app sends, also with a changed URL, gets its query placeholders substituted.
+- The query of every redirect target is the server's, also for a redirect to the same URL. So is the query of a follow-up to a redirect target, also when a network interceptor of your app changes its path or query. The package never looks up its values as secure string keys. An attempt that an interceptor of your app sends, also with a changed URL, gets its query placeholders substituted.
 - If the app cancels a call during a token or secure string fetch, the package does not send the request. The call fails with `IOException("Canceled")`.
 - For a redirect target, the debug log line gives the host only.
 - The interceptor logs under the `ApproovInterceptor` tag.
@@ -47,6 +47,12 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - A connection uses OS trust when the SDK cannot give the pins.
 - A value that cannot be a secure string key is not looked up.
 - The error message of a request that `CLOSE_FAILURE` fails names the host only.
+- An empty trace ID is not sent. The `Approov-TraceID` header is absent.
+- The signed target URI leaves out the user info (`user:password@`).
+- A request body that the package can read twice gets a `Content-Digest`, also when its length is unknown. A duplex body gets none.
+- A configuration change that a direct fetch or a secure string fetch reports updates the pins.
+- `getOkHttpClient` builds its client from a copy of your builder, and does not change your builder.
+- `addExclusionURLRegex(null)` and `addSubstitutionQueryParam(null)` log an error and do not throw.
 
 ## [3.7.2] - 2026-12-07
 
