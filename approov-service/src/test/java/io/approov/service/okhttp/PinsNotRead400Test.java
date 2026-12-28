@@ -74,7 +74,7 @@ public class PinsNotRead400Test {
                 if ("unusable".equals(pinsMode)) {
                     Map<String, List<String>> unusable = new HashMap<>();
                     for (String host : super.getPins(pinType).keySet())
-                        unusable.put(host, Collections.singletonList("not a pin"));
+                        unusable.put(host, Collections.singletonList("not*a*pin"));
                     return unusable;
                 }
                 return super.getPins(pinType);

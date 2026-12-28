@@ -52,7 +52,7 @@ public class ConfigChangeAnyFetch400Test {
 
     @Before
     public void setUp() throws Exception {
-        fixture = new LocalHttpsFixture(true);
+        fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
         sdk = RecordingSdk.install(new RecordingSdk() {
             @Override

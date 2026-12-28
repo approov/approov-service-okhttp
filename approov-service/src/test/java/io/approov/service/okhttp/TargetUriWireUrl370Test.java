@@ -324,7 +324,10 @@ public class TargetUriWireUrl370Test {
                 .build());
         assertNull("OkHttp sends a body of unknown length chunked", received.header("Content-Length"));
         assertEquals("chunked", received.header("Transfer-Encoding"));
-        assertNull("a body of unknown length has no digest", received.header("Content-Digest"));
+        // the body can be read twice, so it has a digest although its length is unknown
+        assertEquals("a body of unknown length that can be read twice has a digest",
+                "sha-256=:" + okio.ByteString.encodeUtf8("chunked").sha256().base64() + ":",
+                received.header("Content-Digest"));
         verifyBothSignatures(received);
     }
 
