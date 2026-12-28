@@ -442,7 +442,7 @@ String fetchToken(String url) throws ApproovException
 fun fetchToken(url: String): String
 ```
 
-The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread. It does not update the pins that the client applies.
+The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread. A configuration change that it reports updates the pins that the client applies.
 
 ## fetchSecureString
 Fetches the [secure string](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) with the given `key`, or defines a new one. With `newDef` set to `null`, it looks up the secure string. It returns `null` if no secure string is defined for `key`. With `newDef` not `null`, it defines a secure string for this app instance and returns the new value. An empty `newDef` removes the entry. Never cache the returned string.

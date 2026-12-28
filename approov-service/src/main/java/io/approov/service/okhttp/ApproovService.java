@@ -1373,6 +1373,9 @@ public class ApproovService {
             throw sdkNoResult(call);
         }
         recordLastARC(approovResults);
+
+        // a configuration change reported on any fetch updates the pins that the clients apply
+        updatePinsIfConfigChanged(approovResults);
         return approovResults;
     }
 
@@ -1935,6 +1938,7 @@ class ApproovInterceptor implements Interceptor {
                 }
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(key, null));
+                ApproovService.updatePinsIfConfigChanged(approovResults);
                 ApproovLog.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
                 checkCanceled(call, "during a secure string fetch", url);
                 String secureString = approovResults.getSecureString();
@@ -2001,6 +2005,7 @@ class ApproovInterceptor implements Interceptor {
                 }
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(queryValue, null));
+                ApproovService.updatePinsIfConfigChanged(approovResults);
                 ApproovLog.d(TAG, "Substituting query parameter: " + queryKey + ", " + approovResults.getStatus().toString());
                 checkCanceled(call, "during a secure string fetch", url);
                 String secureString = approovResults.getSecureString();
