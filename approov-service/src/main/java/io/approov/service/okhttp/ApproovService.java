@@ -1601,7 +1601,10 @@ class ApproovInterceptor implements Interceptor {
      * and so is the query of a follow-up to the same resource, such as an Authenticator retry or a 408 retry. A
      * redirect target is matched by its origin, and a follow-up by its scheme, host, port and path, as an app network
      * interceptor can change the rest. Every other attempt has the app's query: the first attempt, a request that an
-     * app interceptor sends, also with a changed URL, and a follow-up to the same resource as one of those. The attempts of one call are sequential, and the state is only read and changed under its own lock.
+     * app interceptor sends, also with a changed URL, and a follow-up to the same resource as one of those. The
+     * exception is an app interceptor that handles a redirect itself: its next request to the origin of the Location
+     * is taken as the redirect target, so its query placeholders are not substituted. The attempts of one call are
+     * sequential, and the state is only read and changed under its own lock.
      */
     private static final class CallState {
         final ApproovService.RequestConfig config;
