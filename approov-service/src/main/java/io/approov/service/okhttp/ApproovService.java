@@ -85,8 +85,8 @@ public class ApproovService {
     // the Attestation Response Code (ARC) from the most recent fetch result, or empty if none
     private static String lastARC = "";
 
-    // the Approov pinning interceptor shared by every client, created on first use
-    private static ApproovPinningInterceptor pinningInterceptor = null;
+    // the Approov pins shared by every client, created on first use
+    private static ApproovPins approovPins = null;
 
     // builders to be used for new OkHttp clients where each can be named
     private static Map<String, OkHttpClient.Builder> okHttpBuilders = new HashMap<>();
@@ -301,12 +301,12 @@ public class ApproovService {
      */
     public static void initialize(Context context, String config, String comment) {
         // the pins are rebuilt once the lock is released, keeping the lock order ApproovService then
-        // pinning interceptor, and no prefetch is started as the SDK manages prefetching
+        // ApproovPins, and no prefetch is started as the SDK manages prefetching
         if (initializeLocked(context, config, comment)) {
             try {
                 rebuildPins();
             } catch (ApproovException e) {
-                // the pinning interceptor reads the pins again before its next connection check, and a
+                // the pin check reads the pins again before its next connection check, and a
                 // connection whose pins cannot be read uses OS trust
                 ApproovLog.e(TAG, "Approov pins not read: " + e.getMessage());
             }
@@ -440,7 +440,7 @@ public class ApproovService {
         approovServiceEnabled = false;
         approovProtectionEnabled = false;
         lastARC = "";
-        pinningInterceptor = null;
+        approovPins = null;
         okHttpBuilders = new HashMap<>();
         okHttpClients = new HashMap<>();
         approovTokenHeader = APPROOV_TOKEN_HEADER;
@@ -656,27 +656,27 @@ public class ApproovService {
             // a pin set that cannot be read lists no host, and the pins read earlier are never used again; the pin
             // check of the request reads them again and logs the error line with the host and the cause
             ApproovLog.d(TAG, "Approov SDK getPins failed: " + e);
-            getPinningInterceptor().dropPinsAfterFailedRead();
+            getApproovPins().dropPinsAfterFailedRead();
             return false;
         }
         if (pins == null) {
             ApproovLog.d(TAG, "Approov SDK getPins returned no pins");
-            getPinningInterceptor().dropPinsAfterFailedRead();
+            getApproovPins().dropPinsAfterFailedRead();
             return false;
         }
         try {
-            ApproovPinningInterceptor.buildPinner(pins, new HashSet<>(), new HashSet<>());
+            ApproovPins.buildPinner(pins, new HashSet<>(), new HashSet<>());
         } catch (RuntimeException e) {
             // a pin set with content that cannot be used lists no host either; the message of the exception may
             // quote a pin, so only its class is logged
             ApproovLog.d(TAG, "Approov SDK getPins gave pins that cannot be used: " + e.getClass().getName());
-            getPinningInterceptor().dropPinsAfterFailedRead();
+            getApproovPins().dropPinsAfterFailedRead();
             return false;
         }
-        String wanted = ApproovPinningInterceptor.normalizeHost(host);
+        String wanted = ApproovPins.normalizeHost(host);
         for (String domain : pins.keySet()) {
             if ((domain != null) && !domain.equals("*")
-                    && ApproovPinningInterceptor.normalizeHost(domain).equals(wanted))
+                    && ApproovPins.normalizeHost(domain).equals(wanted))
                 return true;
         }
         return false;
@@ -845,7 +845,7 @@ public class ApproovService {
     public static synchronized void setRequestPolicy(String host, ApproovRequestPolicy policy) {
         if (host == null)
             throw new IllegalArgumentException("setRequestPolicy: null host");
-        String key = ApproovPinningInterceptor.normalizeHost(host);
+        String key = ApproovPins.normalizeHost(host);
         if (policy == null)
             hostRequestPolicies.remove(key);
         else
@@ -873,7 +873,7 @@ public class ApproovService {
     public static synchronized ApproovRequestPolicy getRequestPolicy(String host) {
         if (host == null)
             throw new IllegalArgumentException("getRequestPolicy: null host");
-        ApproovRequestPolicy policy = hostRequestPolicies.get(ApproovPinningInterceptor.normalizeHost(host));
+        ApproovRequestPolicy policy = hostRequestPolicies.get(ApproovPins.normalizeHost(host));
         return (policy != null) ? policy : requestPolicy;
     }
 
@@ -930,7 +930,7 @@ public class ApproovService {
          * @return the request policy
          */
         ApproovRequestPolicy policyFor(String host) {
-            ApproovRequestPolicy hostPolicy = hostPolicies.get(ApproovPinningInterceptor.normalizeHost(host));
+            ApproovRequestPolicy hostPolicy = hostPolicies.get(ApproovPins.normalizeHost(host));
             return (hostPolicy != null) ? hostPolicy : policy;
         }
 
@@ -1425,29 +1425,29 @@ public class ApproovService {
     }
 
     /**
-     * Rebuilds the pins in the pinning interceptor after a dynamic configuration change or when Approov
+     * Rebuilds the Approov pins after a dynamic configuration change or when Approov
      * protection is enabled. The pins are built without holding the ApproovService lock, so that the lock
-     * order is always ApproovService then pinning interceptor.
+     * order is always ApproovService then ApproovPins.
      *
      * @throws ApproovException if the SDK fails to provide pins that the layer can use, in which case the pins
      * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
      * read; it is not logged here, so the caller logs it
      */
     static void rebuildPins() throws ApproovException {
-        ApproovPinningInterceptor interceptor;
+        ApproovPins pins;
         synchronized (ApproovService.class) {
-            if (pinningInterceptor == null) {
-                // a new interceptor builds the current pins as it is constructed
-                getPinningInterceptor();
+            if (approovPins == null) {
+                // new Approov pins are built from the SDK as they are constructed
+                getApproovPins();
                 return;
             }
-            interceptor = pinningInterceptor;
+            pins = approovPins;
         }
-        interceptor.buildPins();
+        pins.buildPins();
     }
 
     /**
-     * Checks the connection of a network attempt against the current pins, using the pinning interceptor shared
+     * Checks the connection of a network attempt against the current pins, using the Approov pins shared
      * by every client.
      *
      * @param chain is the network chain of the attempt
@@ -1455,18 +1455,18 @@ public class ApproovService {
      * @throws IOException if the pin check fails
      */
     static void checkPins(Interceptor.Chain chain, Request request) throws IOException {
-        getPinningInterceptor().check(chain, request);
+        getApproovPins().check(chain, request);
     }
 
     /**
-     * Gets the pinning interceptor shared by every client, creating it on first use.
+     * Gets the Approov pins shared by every client, creating it on first use.
      *
-     * @return the shared pinning interceptor
+     * @return the shared Approov pins
      */
-    private static synchronized ApproovPinningInterceptor getPinningInterceptor() {
-        if (pinningInterceptor == null)
-            pinningInterceptor = new ApproovPinningInterceptor();
-        return pinningInterceptor;
+    private static synchronized ApproovPins getApproovPins() {
+        if (approovPins == null)
+            approovPins = new ApproovPins();
+        return approovPins;
     }
 
     /**
@@ -1476,7 +1476,7 @@ public class ApproovService {
      */
     @VisibleForTesting
     static synchronized CertificatePinner getCertificatePinner() {
-        return getPinningInterceptor().getCertificatePinner();
+        return getApproovPins().getCertificatePinner();
     }
 
     /**
@@ -2341,11 +2341,11 @@ class ApproovInterceptor implements Interceptor {
     }
 }
 
-// the pin check of the Approov interceptor, which checks the current pins for the host of every request; it is not
-// added to a client itself, but it remains an interceptor so that the pin check can be run on its own
-class ApproovPinningInterceptor implements Interceptor {
+// the Approov pins shared by every client, and the pin check that the Approov interceptor runs on each attempt
+// against the current pins for the host of the attempt
+class ApproovPins {
     // logging tag
-    private final static String TAG = "ApproovPinningInterceptor";
+    private final static String TAG = "ApproovPins";
 
     // the certificate pinner to use for pinning that may be rebuilt if there is a change in the pinning
     // configuration
@@ -2363,10 +2363,10 @@ class ApproovPinningInterceptor implements Interceptor {
     private final Set<String> warnedOsTrustOnlyHosts = new HashSet<>();
 
     /**
-     * Construct a new pinning interceptor. If the SDK fails to provide the pins then they are read again
+     * Constructs the Approov pins. If the SDK fails to provide the pins then they are read again
      * before the next connection check.
      */
-    public ApproovPinningInterceptor() {
+    public ApproovPins() {
         try {
             buildPins();
         } catch (ApproovException e) {
@@ -2384,7 +2384,7 @@ class ApproovPinningInterceptor implements Interceptor {
      */
     public void buildPins() throws ApproovException {
         // read the protection state before taking this lock, as the lock order is always ApproovService then
-        // pinning interceptor
+        // ApproovPins
         boolean protectionEnabled = ApproovService.isApproovProtectionEnabled();
         synchronized (this) {
             buildPinsLocked(protectionEnabled);
@@ -2485,7 +2485,7 @@ class ApproovPinningInterceptor implements Interceptor {
     /**
      * Drops the pins read earlier after a read of the pins failed elsewhere, so that they are never used, and
      * makes the next connection check read them again. The caller holds no ApproovService lock, so the lock order
-     * stays ApproovService then pinning interceptor.
+     * stays ApproovService then ApproovPins.
      */
     synchronized void dropPinsAfterFailedRead() {
         certificatePinner = new CertificatePinner.Builder().build();
@@ -2534,15 +2534,6 @@ class ApproovPinningInterceptor implements Interceptor {
         return certificatePinner;
     }
 
-    @Override
-    public Response intercept(Chain chain) throws IOException {
-        // before initialization and in bypass mode no Approov pinning is applied, only OS trust
-        Request request = chain.request();
-        if (ApproovService.isApproovProtectionEnabled())
-            check(chain, request);
-        return chain.proceed(request);
-    }
-
     /**
      * Checks the connection of a network attempt against the current pins for the host of the attempt.
      *
@@ -2550,7 +2541,7 @@ class ApproovPinningInterceptor implements Interceptor {
      * @param request is the attempt as it is to be sent
      * @throws IOException if the connection does not match the pins; pins that cannot be read never fail it
      */
-    void check(Chain chain, Request request) throws IOException {
+    void check(Interceptor.Chain chain, Request request) throws IOException {
         // there is no TLS handshake on a cleartext connection, so there is nothing to pin: the request is
         // handed over unchanged, as the request policy of the Approov interceptor decides whether a cleartext
         // request to an Approov API domain fails
@@ -2563,7 +2554,7 @@ class ApproovPinningInterceptor implements Interceptor {
         // a different case or a trailing dot escapes the pins
         String host = normalizeHost(request.url().host());
 
-        // the pins may not have been available when this interceptor was constructed (the SDK only holds
+        // the pins may not have been available when this object was constructed (the SDK only holds
         // pins once a token has been fetched) so build them now if there are still none, or if the last
         // attempt to read them failed. A connection whose pins cannot be read uses OS trust, and one error line
         // names the host and the cause, never a pin

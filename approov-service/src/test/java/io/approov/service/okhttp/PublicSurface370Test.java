@@ -71,7 +71,7 @@ public class PublicSurface370Test {
     // the types of the package that are not public, and the removed types, which must not be public
     private static final String[] NON_PUBLIC_TYPES = {
         "ApproovLog", "ApproovMessageSigning", "ApproovRequestMutations", "ApproovInterceptor",
-        "ApproovPinningInterceptor", "ApproovServiceMutator", "ApproovDefaultMessageSigning",
+        "ApproovPins", "ApproovServiceMutator", "ApproovDefaultMessageSigning",
     };
 
     // the public methods of ApproovService, by name

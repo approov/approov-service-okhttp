@@ -1226,7 +1226,7 @@ public class ApproovServiceMiniSdkTest {
      * Dynamic Pinning Updates (isForceApplyPins): the SDK can ask for the
      * current pins to be applied without a
      * configuration change. The pins are rebuilt even though the pinner already
-     * holds pins (so the empty-pinner rebuild in the pinning interceptor does not
+     * holds pins (so the empty-pinner rebuild in the pin check does not
      * apply), the request is checked against the rebuilt pins, and there is no new
      * configuration to acknowledge with fetchConfig.
      */
@@ -1975,7 +1975,7 @@ public class ApproovServiceMiniSdkTest {
         }
         CertificatePinner valid = new CertificatePinner.Builder().add(getTargetHost(), CertificatePinner.pin(peer)).build();
         AtomicInteger reads = new AtomicInteger();
-        ApproovPinningInterceptor interceptor = new ApproovPinningInterceptor() {
+        ApproovPins interceptor = new ApproovPins() {
             @Override synchronized CertificatePinner getCertificatePinner() {
                 CertificatePinner snapshot = super.getCertificatePinner();
                 if (reads.incrementAndGet() == 2) {
@@ -1992,10 +1992,10 @@ public class ApproovServiceMiniSdkTest {
                 return snapshot;
             }
         };
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, valid);
-        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(interceptor).build();
+        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(pinCheck(interceptor)).build();
         Request request = new Request.Builder().url(getTargetURL()).build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -2418,22 +2418,24 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testCleartextConnectionIsNeverBlockedByPinning() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovPinningInterceptor interceptor = new ApproovPinningInterceptor();
+        ApproovPins interceptor = new ApproovPins();
         CertificatePinner pinned = new CertificatePinner.Builder()
             .add("pinned.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").build();
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, pinned);
 
         Request toPinned = new Request.Builder().url("http://pinned.example.com/").build();
         NoHandshakeChain pinnedChain = new NoHandshakeChain(toPinned);
         // the chain's response has no body, so it is not closed (OkHttp 4 refuses to close it)
-        assertEquals(200, interceptor.intercept(pinnedChain).code());
+        interceptor.check(pinnedChain, toPinned);
+        assertEquals(200, pinnedChain.proceed(toPinned).code());
         assertSame(toPinned, pinnedChain.proceededWith);
 
         Request toUnpinned = new Request.Builder().url("http://unpinned.example.com/").build();
         NoHandshakeChain chain = new NoHandshakeChain(toUnpinned);
-        interceptor.intercept(chain);
+        interceptor.check(chain, chain.request());
+        chain.proceed(chain.request());
         assertSame(toUnpinned, chain.proceededWith);
     }
 
@@ -2444,7 +2446,7 @@ public class ApproovServiceMiniSdkTest {
     public void testPinsNotRebuiltOnEveryRequestOncePresent() throws Exception {
         reinitializeServiceWithTargetHost("");
         AtomicInteger rebuilds = new AtomicInteger();
-        ApproovPinningInterceptor interceptor = new ApproovPinningInterceptor() {
+        ApproovPins interceptor = new ApproovPins() {
             @Override public synchronized void buildPins() throws ApproovException {
                 rebuilds.incrementAndGet();
                 super.buildPins();
@@ -2456,11 +2458,11 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = new OkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             peer = response.handshake().peerCertificates().get(0);
         }
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, new CertificatePinner.Builder().add(getTargetHost(), CertificatePinner.pin(peer)).build());
         int afterConstruction = rebuilds.get();
-        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(interceptor).build();
+        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(pinCheck(interceptor)).build();
         for (int i = 0; i < 3; i++) {
             try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
                 assertEquals(200, response.code());
@@ -2499,23 +2501,32 @@ public class ApproovServiceMiniSdkTest {
             java.util.Collections.<java.security.cert.Certificate>emptyList());
     }
 
-    private static ApproovPinningInterceptor interceptorWith(ApproovPinningInterceptor interceptor,
+    private static ApproovPins interceptorWith(ApproovPins interceptor,
             CertificatePinner pinner) throws Exception {
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, pinner);
         return interceptor;
     }
 
+    // a network interceptor that runs the pin check of the given pins on each attempt, then sends it
+    private static okhttp3.Interceptor pinCheck(ApproovPins pins) {
+        return chain -> {
+            pins.check(chain, chain.request());
+            return chain.proceed(chain.request());
+        };
+    }
+
     // runs one connection check for the host over the given handshake
-    private static HandshakeChain check(ApproovPinningInterceptor interceptor, String host,
+    private static HandshakeChain check(ApproovPins interceptor, String host,
             okhttp3.Handshake handshake) throws IOException {
         HandshakeChain chain = new HandshakeChain(new Request.Builder().url("https://" + host + "/").build(), handshake);
-        interceptor.intercept(chain);
+        interceptor.check(chain, chain.request());
+        chain.proceed(chain.request());
         return chain;
     }
 
-    private static void assertRejected(ApproovPinningInterceptor interceptor, String host,
+    private static void assertRejected(ApproovPins interceptor, String host,
             okhttp3.Handshake handshake) throws IOException {
         try {
             check(interceptor, host, handshake);
@@ -2533,7 +2544,7 @@ public class ApproovServiceMiniSdkTest {
     public void testMispinnedHostRequestedFirstIsRejected() throws Exception {
         reinitializeServiceWithTargetHost("");
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor(), sharedCertificatePinner(cert));
+        ApproovPins interceptor = interceptorWith(new ApproovPins(), sharedCertificatePinner(cert));
         assertRejected(interceptor, BAD_HOST, handshakeFor(cert));
     }
 
@@ -2547,7 +2558,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
         okhttp3.Handshake handshake = handshakeFor(cert);
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor(), sharedCertificatePinner(cert));
+        ApproovPins interceptor = interceptorWith(new ApproovPins(), sharedCertificatePinner(cert));
         assertNotNull(check(interceptor, GOOD_HOST, handshake).proceededWith);
         assertRejected(interceptor, BAD_HOST, handshake);
         // and over an equal but distinct handshake object, as a new connection carries
@@ -2564,7 +2575,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
         okhttp3.Handshake handshake = handshakeFor(cert);
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor(), sharedCertificatePinner(cert));
+        ApproovPins interceptor = interceptorWith(new ApproovPins(), sharedCertificatePinner(cert));
         assertNotNull(check(interceptor, GOOD_HOST, handshake).proceededWith);
         // the pins rotate: the good host's pin no longer matches
         interceptor.buildPins();
@@ -2582,7 +2593,7 @@ public class ApproovServiceMiniSdkTest {
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
         okhttp3.Handshake handshake = handshakeFor(cert);
         AtomicInteger reads = new AtomicInteger();
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor() {
+        ApproovPins interceptor = interceptorWith(new ApproovPins() {
             @Override synchronized CertificatePinner getCertificatePinner() {
                 reads.incrementAndGet();
                 return super.getCertificatePinner();

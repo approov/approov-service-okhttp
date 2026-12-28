@@ -59,7 +59,7 @@ import okhttp3.mockwebserver.MockResponse;
 public class LoggingLevel370Test {
     private static final Set<String> LAYER_TAGS = new HashSet<>(Arrays.asList(
             "ApproovService", "ApproovInterceptor",
-            "ApproovPinningInterceptor", "ApproovMsgSign"));
+            "ApproovPins", "ApproovMsgSign"));
 
     // a distinctive line logged at each level, and the call that logs it
     private static final String ERROR_LINE = "getDeviceID: SDK not initialized";

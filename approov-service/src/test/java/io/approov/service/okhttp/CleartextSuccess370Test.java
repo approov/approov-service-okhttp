@@ -64,7 +64,7 @@ public class CleartextSuccess370Test {
 
     @Before
     public void setUp() throws Exception {
-        // localhost is an Approov API domain; the pinning interceptor never blocks a cleartext connection
+        // localhost is an Approov API domain; the pin check never blocks a cleartext connection
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         cleartext = new MockWebServer();
         cleartext.start(InetAddress.getByName("localhost"), 0);

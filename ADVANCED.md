@@ -189,7 +189,7 @@ ApproovService.addExclusionURLRegex("^https://api\\.example\\.com/health.*")
 
 The package checks the TLS connection of each request that it processes to a domain you added to Approov. It checks against the certificate public keys configured for the domain. For a domain with none defined, it uses the Managed Trust Roots. The check uses the pins after the token fetch of the request, so new pins apply at once.
 
-A request whose connection fails the check fails with `SSLPeerUnverifiedException`, the same exception that OkHttp's own `CertificatePinner` throws. A certificate that OS trust rejects fails earlier, with `SSLHandshakeException`. The check uses the certificate chain that your device's trust store accepted, never a certificate the server only appends. A failure logs an error under the `ApproovPinningInterceptor` tag that names the host.
+A request whose connection fails the check fails with `SSLPeerUnverifiedException`, the same exception that OkHttp's own `CertificatePinner` throws. A certificate that OS trust rejects fails earlier, with `SSLHandshakeException`. The check uses the certificate chain that your device's trust store accepted, never a certificate the server only appends. A failure logs an error under the `ApproovPins` tag that names the host.
 
 When the SDK cannot give the pins, or gives pins that the package cannot use, the connection uses OS trust only. The package then logs an error that names the host and the cause. The package reads the pins again before the next connection that it checks.
 
