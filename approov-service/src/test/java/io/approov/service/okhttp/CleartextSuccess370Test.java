@@ -19,8 +19,11 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
+import io.approov.mocksdk.testing.AttesterProxyController;
 import io.approov.sdk.Approov;
 
 import org.junit.After;
@@ -43,8 +46,9 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * A request sent over plain http goes out as the app wrote it, with its
  * placeholders and no Approov header, even when its token fetch returns SUCCESS,
- * under every request policy and with message signing on or off. No secure string
- * is fetched. The mini SDK answers BAD_URL for every http URL, so the SDK hook
+ * with message signing on or off. No secure string is fetched. CLOSE_FAILURE
+ * fails such a request to a listed host with BAD_URL, whatever status other than
+ * NO_APPROOV_SERVICE the SDK returns, and nothing is sent. The mini SDK answers BAD_URL for every http URL, so the SDK hook
  * fetches the token for the https form of the URL, standing in for an SDK that
  * answers SUCCESS for a cleartext URL.
  */
@@ -87,10 +91,9 @@ public class CleartextSuccess370Test {
     }
 
     @Test
-    public void aCleartextSuccessKeepsItsPlaceholdersUnderEveryPolicy() throws Exception {
+    public void aCleartextSuccessKeepsItsPlaceholdersUnlessCloseFailure() throws Exception {
         // null sets the default policy
-        ApproovRequestPolicy[] policies = {ApproovRequestPolicy.CLOSE_FAILURE,
-            ApproovRequestPolicy.ALWAYS_PROCEED, null};
+        ApproovRequestPolicy[] policies = {ApproovRequestPolicy.ALWAYS_PROCEED, null};
         for (ApproovRequestPolicy policy : policies) {
             for (boolean signing : new boolean[] {true, false}) {
                 ApproovService.setRequestPolicy(policy);
@@ -115,6 +118,30 @@ public class CleartextSuccess370Test {
                 assertTrue(what + ": the token was not fetched",
                         sdk.count("fetchApproovTokenAndWait") > tokenFetches);
             }
+        }
+    }
+
+    @Test
+    public void closeFailureFailsACleartextRequestToAListedHostWithBadUrlWhateverTheStatus() throws Exception {
+        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        for (String status : new String[] {"SUCCESS", "NO_NETWORK", "REJECTED"}) {
+            if (!"SUCCESS".equals(status))
+                AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
+                        + " \"response\": {\"status\": \"" + status + "\"}}");
+            int before = cleartext.getRequestCount();
+            HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
+            try (Response response = ApproovService.getOkHttpClient().newCall(
+                    new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
+                fail(status + ": the request must fail, got " + response.code());
+            } catch (ApproovFetchStatusException e) {
+                assertSame(status + ": " + e.getClass().getSimpleName(), ApproovFetchStatusException.class,
+                        e.getClass());
+                assertSame(status, Approov.TokenFetchStatus.BAD_URL, e.getTokenFetchStatus());
+                assertFalse(status + ": the message names the host only: " + e.getMessage(),
+                        e.getMessage().contains("/data") || e.getMessage().contains(PLACEHOLDER));
+            }
+            assertEquals(status + ": nothing is sent", before, cleartext.getRequestCount());
+            assertEquals(status + ": no secure string is fetched", 0, sdk.count("fetchSecureStringAndWait"));
         }
     }
 }

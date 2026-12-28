@@ -1801,6 +1801,16 @@ class ApproovInterceptor implements Interceptor {
         boolean secretsOnly = (tokenStatus == Approov.TokenFetchStatus.UNPROTECTED_URL);
         boolean failure = !tokenProtected && !secretsOnly && (tokenStatus != Approov.TokenFetchStatus.UNKNOWN_URL);
         String undelivered = undeliveredReason(url, approovResults);
+        if (!url.isHttps() && (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
+                && (config.policyFor(url.host()) == ApproovRequestPolicy.CLOSE_FAILURE)
+                && ApproovService.isApproovApiHost(url.host())) {
+            // a cleartext request is never protected, so the request policy fails one to an Approov API domain
+            // with BAD_URL, whatever other status the SDK returns, as NO_APPROOV_SERVICE never fails a request
+            ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
+                    + ApproovService.describeStatus(approovResults) + ", cleartext request failed by CLOSE_FAILURE");
+            throw new ApproovFetchStatusException(Approov.TokenFetchStatus.BAD_URL,
+                    "Approov token fetch for " + url.host() + ": " + Approov.TokenFetchStatus.BAD_URL);
+        }
         if (failure && !ApproovService.isApproovApiHost(url.host())) {
             // a failure status says nothing about the host, so a host that is not an Approov API domain is
             // treated like UNKNOWN_URL and the request is sent untouched, whatever the request policy
@@ -2485,8 +2495,8 @@ class ApproovPinningInterceptor implements Interceptor {
      */
     void check(Chain chain, Request request) throws IOException {
         // there is no TLS handshake on a cleartext connection, so there is nothing to pin: the request is
-        // handed over unchanged, as the Approov SDK reports a cleartext URL as BAD_URL to the Approov
-        // interceptor, whose request policy decides whether such a request to an Approov API domain fails
+        // handed over unchanged, as the request policy of the Approov interceptor decides whether a cleartext
+        // request to an Approov API domain fails
         Connection connection = chain.connection();
         Handshake handshake = (connection != null) ? connection.handshake() : null;
         if (handshake == null)
