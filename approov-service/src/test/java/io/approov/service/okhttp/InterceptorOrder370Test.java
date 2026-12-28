@@ -134,4 +134,21 @@ public class InterceptorOrder370Test {
         assertNull("the redirect hop carries no signature: " + redirected, redirected.get("Signature"));
         assertEquals(PLACEHOLDER, redirected.get("Api-Key"));
     }
+
+    @Test
+    public void theAppsOwnBuilderIsLeftUnchanged() {
+        OkHttpClient.Builder builder = fixture.trustingBuilder();
+        ApproovService.setOkHttpClientBuilder(builder);
+        ApproovService.getOkHttpClient();
+        for (Interceptor interceptor : builder.interceptors())
+            assertFalse("the app's builder: " + interceptor, interceptor instanceof ApproovInterceptor);
+        for (Interceptor interceptor : builder.networkInterceptors())
+            assertFalse("the app's builder: " + interceptor, interceptor instanceof ApproovInterceptor);
+
+        // a client that the app builds later from its own builder, with its own network interceptor added, has
+        // no Approov interceptor that runs before the app's one
+        builder.addNetworkInterceptor(chain -> chain.proceed(chain.request()));
+        for (Interceptor interceptor : builder.build().networkInterceptors())
+            assertFalse("a client the app builds: " + interceptor, interceptor instanceof ApproovInterceptor);
+    }
 }

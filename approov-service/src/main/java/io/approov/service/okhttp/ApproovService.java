@@ -1504,10 +1504,13 @@ public class ApproovService {
                 okHttpBuilder = new OkHttpClient.Builder();
             }
 
-            // remove any existing ApproovInterceptor from a builder that the app reuses, or to which the app added
-            // one, so that only the one added below processes the requests
-            for (List<Interceptor> interceptors : Arrays.asList(okHttpBuilder.interceptors(),
-                    okHttpBuilder.networkInterceptors())) {
+            // the client is built from a copy, so that the app's own builder never holds the Approov interceptor
+            OkHttpClient.Builder builder = okHttpBuilder.build().newBuilder();
+
+            // remove any ApproovInterceptor that the app added to its builder, so that only the one added below
+            // processes the requests
+            for (List<Interceptor> interceptors : Arrays.asList(builder.interceptors(),
+                    builder.networkInterceptors())) {
                 Iterator<Interceptor> iter = interceptors.iterator();
                 while (iter.hasNext()) {
                     if (iter.next() instanceof ApproovInterceptor)
@@ -1526,8 +1529,8 @@ public class ApproovService {
 
             // the Approov interceptor is the last network interceptor, so it runs after the app's own network
             // interceptors, on each attempt immediately before the request is sent
-            okHttpBuilder.addNetworkInterceptor(new ApproovInterceptor());
-            okHttpClient = okHttpBuilder.build();
+            builder.addNetworkInterceptor(new ApproovInterceptor());
+            okHttpClient = builder.build();
 
             // cache the client for future usages
             okHttpClients.put(builderName, okHttpClient);
