@@ -48,7 +48,7 @@ import okhttp3.mockwebserver.RecordedRequest;
  * A request sent over plain http goes out as the app wrote it, with its
  * placeholders and no Approov header, even when its token fetch returns SUCCESS,
  * with message signing on or off, whatever the status. No secure string is
- * fetched, and the request decision of the app is never called for it. The mini
+ * fetched, and the request decider of the app is never called for it. The mini
  * SDK answers BAD_URL for every http URL, so the SDK hook
  * fetches the token for the https form of the URL, standing in for an SDK that
  * answers SUCCESS for a cleartext URL.
@@ -119,9 +119,9 @@ public class CleartextSuccess370Test {
 
     @Test
     public void aCleartextRequestToAListedHostIsSentAsWrittenAndNeverDecided() throws Exception {
-        // a request decision that stops every request it is asked about is never asked about a cleartext request
+        // a request decider that stops every request it is asked about is never asked about a cleartext request
         AtomicInteger decisions = new AtomicInteger();
-        ApproovService.setRequestDecision(outcome -> {
+        ApproovService.setRequestDecider(outcome -> {
             decisions.incrementAndGet();
             return ApproovDecision.FAIL;
         });
@@ -140,6 +140,6 @@ public class CleartextSuccess370Test {
             assertEquals(status + ": the placeholder stays", PLACEHOLDER, recorded.getHeader("Api-Key"));
         }
         assertEquals("no secure string is fetched", 0, sdk.count("fetchSecureStringAndWait"));
-        assertEquals("the request decision is never called", 0, decisions.get());
+        assertEquals("the request decider is never called", 0, decisions.get());
     }
 }

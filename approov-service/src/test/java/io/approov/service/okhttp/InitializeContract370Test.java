@@ -68,7 +68,7 @@ public class InitializeContract370Test {
 
     private Context context;
     private RecordingSdk sdk;
-    // a request decision of the app, kept by every initialize
+    // a request decider of the app, kept by every initialize
     private static final ApproovRequestDecider DECISION = outcome -> ApproovDecision.PROCEED;
     private final OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(4321, TimeUnit.MILLISECONDS);
 
@@ -358,7 +358,7 @@ public class InitializeContract370Test {
         ApproovService.addSubstitutionHeader("Api-Key", "Key ");
         ApproovService.addSubstitutionQueryParam("api_key");
         ApproovService.addExclusionURLRegex("^https://excluded\\.example\\.com/");
-        ApproovService.setRequestDecision(DECISION);
+        ApproovService.setRequestDecider(DECISION);
         ApproovService.setMessageSigningEnabled(false);
         ApproovService.setOkHttpClientBuilder(builder);
         ApproovService.recordLastARC(resultWithArc("CONFIGUREDARC"));
@@ -373,7 +373,7 @@ public class InitializeContract370Test {
         assertNull(ApproovService.getTraceIDHeader());
         assertEquals("X-Approov-Status", ApproovService.getStatusHeader());
         assertEquals("Authorization", ApproovService.getBindingHeader());
-        assertSame("the request decision is kept", DECISION, ApproovService.getRequestDecision());
+        assertSame("the request decider is kept", DECISION, ApproovService.getRequestDecider());
         assertFalse("message signing stays off", ApproovService.isMessageSigningEnabled());
         assertSame("the cached client is kept", configuredClient, ApproovService.getOkHttpClient());
         assertEquals("the builder set before is the one used", 4321, ApproovService.getOkHttpClient().callTimeoutMillis());

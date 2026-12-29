@@ -45,7 +45,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * The Approov SDK 4.0 network statuses are NO_NETWORK, POOR_NETWORK, UNTRUSTED_NETWORK and CAPTIVE_PORTAL. Each one
  * is a network failure that an app can retry: the direct methods throw ApproovNetworkException, and a request that
- * the request decision of the app stops fails with ApproovNetworkException, sending nothing. Without a request
+ * the request decider of the app stops fails with ApproovNetworkException, sending nothing. Without a request
  * decision the request goes ahead with the status in the status header. NO_NETWORK_PERMISSION and
  * MISSING_LIB_DEPENDENCY are failure statuses, but not network statuses.
  */
@@ -114,7 +114,7 @@ public class NetworkStatus400Test {
 
     @Test
     public void aStoppedRequestFailsWithTheNetworkException() throws Exception {
-        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
         for (String status : NETWORK_STATUSES)
             assertRequestFails(status, true);
         for (String status : NOT_NETWORK_STATUSES)

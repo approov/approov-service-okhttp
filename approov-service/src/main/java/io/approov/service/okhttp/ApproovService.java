@@ -110,8 +110,8 @@ public class ApproovService {
     // any header to be used for binding in Approov tokens or null if not set
     private static String bindingHeader = null;
 
-    // the request decision of the app, or null if every request goes ahead
-    private static ApproovRequestDecider requestDecision = null;
+    // the request decider of the app, or null if every request goes ahead
+    private static ApproovRequestDecider requestDecider = null;
 
     // true if message signing is enabled
     private static boolean messageSigningEnabled = true;
@@ -303,7 +303,7 @@ public class ApproovService {
      * string and comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
      * state untouched. An empty Approov config string enables the service in bypass mode, without Approov
      * protection, and is ignored once protection is enabled. initialize never resets the configuration: the
-     * headers, substitutions, exclusions, the request decision, message signing, the logging level and the OkHttp
+     * headers, substitutions, exclusions, the request decider, message signing, the logging level and the OkHttp
      * client builders set before or after it are kept. When protection is first enabled, the pins and the cached
      * clients are rebuilt.
      *
@@ -463,7 +463,7 @@ public class ApproovService {
         approovStatusHeader = APPROOV_STATUS_HEADER;
         approovTokenPrefix = APPROOV_TOKEN_PREFIX;
         bindingHeader = null;
-        requestDecision = null;
+        requestDecider = null;
         messageSigningEnabled = true;
         substitutionHeaders = new HashMap<>();
         substitutionQueryParams = new HashMap<>();
@@ -888,7 +888,7 @@ public class ApproovService {
     }
 
     /**
-     * Sets the request decision of the app, an ApproovRequestDecider that decides if a network attempt that the
+     * Sets the request decider of the app, an ApproovRequestDecider that decides if a network attempt that the
      * package protects goes ahead. Without one, no fetch status fails a request. The package calls it once for each
      * network attempt to an Approov API domain over https, after the token fetch and the secure string fetches, and
      * before the message signatures. It is never called for NO_APPROOV_SERVICE, which always goes ahead, so that an
@@ -899,18 +899,18 @@ public class ApproovService {
      *
      * @param decider is the function that decides, or null to remove it
      */
-    public static synchronized void setRequestDecision(ApproovRequestDecider decider) {
-        ApproovLog.d(TAG, "setRequestDecision " + ((decider != null) ? "set" : "removed"));
-        requestDecision = decider;
+    public static synchronized void setRequestDecider(ApproovRequestDecider decider) {
+        ApproovLog.d(TAG, "setRequestDecider " + ((decider != null) ? "set" : "removed"));
+        requestDecider = decider;
     }
 
     /**
-     * Gets the request decision of the app.
+     * Gets the request decider of the app.
      *
-     * @return the request decision, or null if there is none
+     * @return the request decider, or null if there is none
      */
-    static synchronized ApproovRequestDecider getRequestDecision() {
-        return requestDecision;
+    static synchronized ApproovRequestDecider getRequestDecider() {
+        return requestDecider;
     }
 
     /**
@@ -1748,8 +1748,8 @@ class ApproovInterceptor implements Interceptor {
      * otherwise, in which case its query is not substituted and the URL is logged by its host only
      * @param call is the call of the attempt, checked for cancellation after each fetch, or null
      * @return the protected request
-     * @throws IOException if the call was canceled during a fetch, the SDK fails, the request decision of the app
-     * stops the request, or the request decision throws or returns null
+     * @throws IOException if the call was canceled during a fetch, the SDK fails, the request decider of the app
+     * stops the request, or the request decider throws or returns null
      */
     static Request applyProtection(Request request, boolean appQuery, Call call) throws IOException {
         HttpUrl url = request.url();
@@ -1845,7 +1845,7 @@ class ApproovInterceptor implements Interceptor {
         boolean noSecureStringsWarns = isConfigurationReason(url, tokenStatus);
         Map<String, String> substitutionHeaders = ApproovService.getSubstitutionHeaders();
         Map<String, String> setSubstitutionHeaders = new LinkedHashMap<>(substitutionHeaders.size());
-        // the outcome of each secure string looked up, for the request decision of the app
+        // the outcome of each secure string looked up, for the request decider of the app
         List<ApproovPlaceholderOutcome> placeholderOutcomes = new ArrayList<>();
         List<String> secureStringHeaders = new ArrayList<>(substitutionHeaders.size());
         for (Map.Entry<String, String> entry : substitutionHeaders.entrySet()) {
@@ -1951,10 +1951,10 @@ class ApproovInterceptor implements Interceptor {
             }
         }
 
-        // the request decision of the app may stop the attempt, but never one with NO_APPROOV_SERVICE, so that an
+        // the request decider of the app may stop the attempt, but never one with NO_APPROOV_SERVICE, so that an
         // outage of the Approov service cannot stop the app
         if (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
-            applyRequestDecision(url, tokenResults, placeholderOutcomes, call);
+            applyRequestDecider(url, tokenResults, placeholderOutcomes, call);
 
         // gather the changes applied to the request and apply them
         ApproovRequestMutations changes = new ApproovRequestMutations();
@@ -2005,7 +2005,7 @@ class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Calls the request decision of the app, if there is one, and stops the attempt if it does not return PROCEED.
+     * Calls the request decider of the app, if there is one, and stops the attempt if it does not return PROCEED.
      *
      * @param url is the URL of the attempt
      * @param tokenResults is the result of the token fetch of the attempt
@@ -2013,9 +2013,9 @@ class ApproovInterceptor implements Interceptor {
      * @param call is the call of the attempt, checked for cancellation after the decision, or null
      * @throws IOException if the decision stops the attempt, or the call was canceled during it
      */
-    private static void applyRequestDecision(HttpUrl url, Approov.TokenFetchResult tokenResults,
+    private static void applyRequestDecider(HttpUrl url, Approov.TokenFetchResult tokenResults,
             List<ApproovPlaceholderOutcome> placeholders, Call call) throws IOException {
-        ApproovRequestDecider decider = ApproovService.getRequestDecision();
+        ApproovRequestDecider decider = ApproovService.getRequestDecider();
         if (decider == null)
             return;
         Approov.TokenFetchStatus status = tokenResults.getStatus();
@@ -2028,12 +2028,12 @@ class ApproovInterceptor implements Interceptor {
             // a checked exception can come through decide too, from Kotlin or a sneaky throw, and an IOException of
             // the app is wrapped as well, so that it is never taken for a result of the package; the message of the
             // exception may hold anything the app put in it, so only its class is logged
-            ApproovLog.e(TAG, "Request decision of the app failed for " + url.host() + ": " + e.getClass().getName());
-            throw new ApproovException("Approov request decision of the app failed for " + url.host(), e);
+            ApproovLog.e(TAG, "Request decider of the app failed for " + url.host() + ": " + e.getClass().getName());
+            throw new ApproovException("Approov request decider of the app failed for " + url.host(), e);
         }
         if (result == null) {
-            ApproovLog.e(TAG, "Request decision of the app returned null for " + url.host());
-            throw new ApproovException("Approov request decision of the app returned null for " + url.host());
+            ApproovLog.e(TAG, "Request decider of the app returned null for " + url.host());
+            throw new ApproovException("Approov request decider of the app returned null for " + url.host());
         }
         checkCanceled(call, "during the request decision", url);
         if (result == ApproovDecision.PROCEED)

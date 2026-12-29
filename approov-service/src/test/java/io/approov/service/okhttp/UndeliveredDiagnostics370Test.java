@@ -176,8 +176,8 @@ public class UndeliveredDiagnostics370Test {
 
     @Test
     public void aFailureForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
-        // a request decision is not called for a failure for a host that is not an Approov API domain
-        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        // a request decider is not called for a failure for a host that is not an Approov API domain
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                 + " \"response\": {\"status\": \"INTERNAL_ERROR\"}}");

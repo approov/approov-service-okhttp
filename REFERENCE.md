@@ -13,12 +13,12 @@ import io.approov.service.okhttp.ApproovService
 
 ## Requests and exceptions
 
-A request sent through an `OkHttpClient` from `getOkHttpClient` gets what [what each request carries](ADVANCED.md#what-each-request-carries) describes. When its token fetch returns a failure status, it goes ahead, unless the [request decision](#setrequestdecision) of your app stops it.
+A request sent through an `OkHttpClient` from `getOkHttpClient` gets what [what each request carries](ADVANCED.md#what-each-request-carries) describes. When its token fetch returns a failure status, it goes ahead, unless the [request decider](#setrequestdecider) of your app stops it.
 
 Only an `IOException` ever reaches `execute()` or `Callback.onFailure`, and nothing is rethrown on OkHttp's dispatcher thread. These exceptions can reach your code from a request:
 
-* An `ApproovFetchStatusException` (or a subclass) when the [request decision](#setrequestdecision) of your app stops the request.
-* An `ApproovException` when the request decision of your app throws or returns `null`.
+* An `ApproovFetchStatusException` (or a subclass) when the [request decider](#setrequestdecider) of your app stops the request.
+* An `ApproovException` when the request decider of your app throws or returns `null`.
 * `javax.net.ssl.SSLPeerUnverifiedException` when the connection fails the Approov connection check, as for any OkHttp pinning failure.
 * An `ApproovException` when the Approov SDK throws while the request is processed. Its cause is the SDK's exception, and its message is `Wrapped <exception class>: <exception message>`.
 * An `ApproovException` when a token or trace ID from the SDK has a character that a header cannot carry. The message names the header and never quotes the value. A configuration method never sets a header name or a token prefix that OkHttp cannot send.
@@ -163,17 +163,17 @@ val client = OkHttpClient.Builder()
 
 OkHttp does not run network interceptors for a WebSocket upgrade or for a response that it serves fully from its cache. Those requests get no Approov processing.
 
-## setRequestDecision
-Sets the [request decision](ADVANCED.md#stopping-a-request) of your app, an `ApproovRequestDecider` that decides if a network attempt goes ahead. `null` removes it. Without one, no fetch status fails a request.
+## setRequestDecider
+Sets the [request decider](ADVANCED.md#stopping-a-request) of your app, an `ApproovRequestDecider` that decides if a network attempt goes ahead. `null` removes it. Without one, no fetch status fails a request.
 
 **Java:**
 ```java
-void setRequestDecision(ApproovRequestDecider decider)
+void setRequestDecider(ApproovRequestDecider decider)
 ```
 
 **Kotlin:**
 ```kotlin
-fun setRequestDecision(decider: ApproovRequestDecider?)
+fun setRequestDecider(decider: ApproovRequestDecider?)
 ```
 
 * The package calls the function once for each network attempt, after the token fetch and the secure string fetches, and before the signatures. It calls it only for an `https` request whose token fetch returned `SUCCESS` or `UNPROTECTED_URL`, or a failure status for one of your API domains.
@@ -458,7 +458,7 @@ String fetchToken(String url) throws ApproovException
 fun fetchToken(url: String): String
 ```
 
-The request decision does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. A network status throws `ApproovNetworkException`. A token fetch never returns `REJECTED`: if the app fails attestation, the fetch returns `SUCCESS` with a token that your backend rejects. It may need network access, so do not call it from the UI thread. The package reads the pins after the fetch, and a configuration change that it reports also updates the configuration.
+The request decider does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. A network status throws `ApproovNetworkException`. A token fetch never returns `REJECTED`: if the app fails attestation, the fetch returns `SUCCESS` with a token that your backend rejects. It may need network access, so do not call it from the UI thread. The package reads the pins after the fetch, and a configuration change that it reports also updates the configuration.
 
 ## fetchSecureString
 Fetches the [secure string](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) with the given `key`, or defines a new one. With `newDef` set to `null`, it looks up the secure string. It returns `null` if no secure string is defined for `key`. With `newDef` not `null`, it defines a secure string for this app instance and returns the new value. An empty `newDef` removes the entry. Never cache the returned string.
@@ -474,7 +474,7 @@ String fetchSecureString(String key, String newDef) throws ApproovException
 fun fetchSecureString(key: String, newDef: String?): String?
 ```
 
-The request decision does not apply. `UNKNOWN_KEY` returns `null`. Every other status than `SUCCESS` throws an `ApproovFetchStatusException`, with the message `fetchSecureString <lookup|definition> for <key>: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread.
+The request decider does not apply. `UNKNOWN_KEY` returns `null`. Every other status than `SUCCESS` throws an `ApproovFetchStatusException`, with the message `fetchSecureString <lookup|definition> for <key>: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread.
 
 ## fetchCustomJWT
 Fetches a [custom JWT](https://approov.io/docs/latest/approov-usage-documentation/#custom-jwts) with the given `payload`, a marshaled JSON string.
@@ -490,7 +490,7 @@ String fetchCustomJWT(String payload) throws ApproovException
 fun fetchCustomJWT(payload: String): String
 ```
 
-The request decision does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the message `fetchCustomJWT: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread.
+The request decider does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the message `fetchCustomJWT: <status>`. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread.
 
 ## getLastARC
 Gets the [Attestation Response Code](https://approov.io/docs/latest/approov-usage-documentation/#attestation-response-code) (ARC) from the most recent fetch that this package made. That is a token, secure string or custom JWT fetch, on the request path or in a direct method. It makes no SDK call. It returns an empty string if no fetch was made, or if the last fetch gave no ARC or failed without a result. It also returns an empty string if ARC is not enabled for your account.
@@ -526,6 +526,6 @@ fun setInstallAttrsInToken(attrs: String)
 
 # Other public types
 
-* `ApproovRequestDecider`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. See [setRequestDecision](#setrequestdecision).
+* `ApproovRequestDecider`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. See [setRequestDecider](#setrequestdecider).
 * `ApproovLogLevel`: the enum with `OFF`, `ERROR`, `WARNING`, `INFO` and `DEBUG`. See [setLoggingLevel](#setlogginglevel).
 * `ApproovException`, `ApproovFetchStatusException`, `ApproovNetworkException` and `ApproovRejectionException`. See [requests and exceptions](#requests-and-exceptions).

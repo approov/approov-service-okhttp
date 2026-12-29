@@ -157,8 +157,8 @@ public class SecretsOnlyApi370Test {
     @Test
     public void theSecretIsSubstitutedOnAPinnedConnectionWithNoApproovHeaders() throws Exception {
         start("[\"" + serverPin + "\"]", null, true);
-        // UNPROTECTED_URL is not a failure, so a request decision that stops every failure lets it proceed
-        ApproovService.setRequestDecision(outcome -> (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
+        // UNPROTECTED_URL is not a failure, so a request decider that stops every failure lets it proceed
+        ApproovService.setRequestDecider(outcome -> (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
                 || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL)
                 ? ApproovDecision.PROCEED : ApproovDecision.FAIL);
         RecordedRequest recorded = sendAndTake();

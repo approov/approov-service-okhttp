@@ -40,7 +40,7 @@ import java.util.Collections;
 /**
  * Public API decisions, the same on every Approov package:
  * addExclusionURLRegex logs an error for an invalid regular expression and adds
- * nothing, without throwing (as in 3.5.8), and there is no request decision
+ * nothing, without throwing (as in 3.5.8), and there is no request decider
  * until the app sets one.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -93,23 +93,23 @@ public class PublicApiDecisions370Test {
     }
 
     @Test
-    public void thereIsNoRequestDecisionByDefault() throws Exception {
-        assertNull("the out-of-the-box decision", ApproovService.getRequestDecision());
+    public void thereIsNoRequestDeciderByDefault() throws Exception {
+        assertNull("the out-of-the-box decision", ApproovService.getRequestDecider());
         assertEquals("two answers", java.util.Arrays.asList(ApproovDecision.PROCEED, ApproovDecision.FAIL),
                 java.util.Arrays.asList(ApproovDecision.values()));
 
-        // initialize keeps the configuration, the request decision included
+        // initialize keeps the configuration, the request decider included
         ApproovRequestDecider decision = outcome -> ApproovDecision.PROCEED;
-        ApproovService.setRequestDecision(decision);
+        ApproovService.setRequestDecider(decision);
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
-        assertSame(decision, ApproovService.getRequestDecision());
+        assertSame(decision, ApproovService.getRequestDecider());
 
         // null removes it
-        ApproovService.setRequestDecision(null);
-        assertNull(ApproovService.getRequestDecision());
+        ApproovService.setRequestDecider(null);
+        assertNull(ApproovService.getRequestDecider());
 
         // the setter declares no checked exception
-        Method method = ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecider.class);
+        Method method = ApproovService.class.getMethod("setRequestDecider", ApproovRequestDecider.class);
         assertEquals(0, method.getExceptionTypes().length);
     }
 }

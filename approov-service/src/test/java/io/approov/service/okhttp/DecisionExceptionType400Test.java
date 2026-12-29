@@ -34,10 +34,10 @@ import org.robolectric.annotation.Config;
 import okhttp3.Request;
 
 /**
- * The exceptions with which the request decision of the app stops a request keep their Approov form through OkHttp,
+ * The exceptions with which the request decider of the app stops a request keep their Approov form through OkHttp,
  * whether the call is executed or enqueued: ApproovNetworkException for a network status and
  * ApproovFetchStatusException for every other status, SUCCESS included, each carrying the token fetch status. Without
- * a request decision, a secure string fetch failure never fails a request.
+ * a request decider, a secure string fetch failure never fails a request.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -91,7 +91,7 @@ public class DecisionExceptionType400Test {
 
     @Test
     public void decisionFailuresKeepTheirType() throws Exception {
-        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
         assertFailure("token NO_NETWORK", ApproovNetworkException.class, Approov.TokenFetchStatus.NO_NETWORK);
         assertFailure("token INTERNAL_ERROR", ApproovFetchStatusException.class,
                 Approov.TokenFetchStatus.INTERNAL_ERROR);

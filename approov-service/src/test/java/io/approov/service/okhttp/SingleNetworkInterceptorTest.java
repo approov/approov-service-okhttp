@@ -479,14 +479,14 @@ public class SingleNetworkInterceptorTest {
     @Test
     public void aStoppedRequestReachesTheAppOnceWithoutARetry() throws Exception {
         startTwo(false, b -> b);
-        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
         AttesterProxyController.setNextAttestationDirectiveJson(
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"UNTRUSTED_NETWORK\"}}");
         two.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
 
         try (Response response = ApproovService.getOkHttpClient().newCall(
                 apiRequest(two.protectedServer.url("/abort"))).execute()) {
-            fail("the request decision must stop the request, got " + response.code());
+            fail("the request decider must stop the request, got " + response.code());
         } catch (ApproovNetworkException expected) {
             // as expected
         }

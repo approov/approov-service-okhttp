@@ -48,7 +48,7 @@ import okhttp3.mockwebserver.RecordedRequest;
  * A request whose token fetch returned BAD_URL never receives a secure string, even when its URL is https. The SDK
  * reports BAD_URL for a URL it cannot parse, so such a request is not known to go to a protected domain. No
  * secure string is fetched, the placeholder goes out in the header and the query, the request carries no
- * Approov header, and a warning names the header or parameter, never the value. The request decision of the app
+ * Approov header, and a warning names the header or parameter, never the value. The request decider of the app
  * is never called for it, so it always goes ahead.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -142,7 +142,7 @@ public class BadUrlSubstitution370Test {
     @Test
     public void aBadUrlRequestIsNeverDecided() throws Exception {
         java.util.concurrent.atomic.AtomicInteger decisions = new java.util.concurrent.atomic.AtomicInteger();
-        ApproovService.setRequestDecision(outcome -> {
+        ApproovService.setRequestDecider(outcome -> {
             decisions.incrementAndGet();
             return ApproovDecision.FAIL;
         });
@@ -150,7 +150,7 @@ public class BadUrlSubstitution370Test {
         ShadowLog.reset();
         nextTokenFetchIsBadUrl();
         assertNoSecureString("decision FAIL", sendAndTake(request()));
-        assertEquals("the request decision is never called", 0, decisions.get());
+        assertEquals("the request decider is never called", 0, decisions.get());
         assertEquals("a secure string was fetched", 0, sdk.count("fetchSecureStringAndWait"));
     }
 }

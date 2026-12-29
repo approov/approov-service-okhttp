@@ -39,7 +39,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Message signing without a request decision: a request is signed on SUCCESS, a failure that
+ * Message signing without a request decider: a request is signed on SUCCESS, a failure that
  * proceeds to an Approov API domain has no token header and is not signed, and a same-origin redirect is signed
  * again.
  */

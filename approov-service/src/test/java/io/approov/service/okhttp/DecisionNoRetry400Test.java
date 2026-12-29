@@ -33,7 +33,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * A request that the request decision of the app stops is not tried again: the call makes one token fetch, and the
+ * A request that the request decider of the app stops is not tried again: the call makes one token fetch, and the
  * server receives nothing. This holds for SUCCESS too.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -49,7 +49,7 @@ public class DecisionNoRetry400Test {
         sdk = RecordingSdk.install();
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
     }
 
     @After

@@ -47,7 +47,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * A cleartext (http) request to an Approov API domain goes out exactly as the app wrote it after a failed token
- * fetch: no token, trace or status header, no secure string and no signature. The request decision of the app is
+ * fetch: no token, trace or status header, no secure string and no signature. The request decider of the app is
  * never called for it, so it never fails. The
  * SDK answers BAD_URL for every http URL. The request on the wire is compared with the same request sent by a
  * plain OkHttp client. The SDK hook fetches the token for the https form of the URL, so that the next-fetch
@@ -194,11 +194,11 @@ public class CleartextBadUrl371Test {
     @Test
     public void aBadUrlRequestIsNeverDecided() throws Exception {
         java.util.concurrent.atomic.AtomicInteger decisions = new java.util.concurrent.atomic.AtomicInteger();
-        ApproovService.setRequestDecision(outcome -> {
+        ApproovService.setRequestDecider(outcome -> {
             decisions.incrementAndGet();
             return ApproovDecision.FAIL;
         });
         assertSentAsWritten("decision FAIL", "BAD_URL");
-        assertEquals("the request decision is never called", 0, decisions.get());
+        assertEquals("the request decider is never called", 0, decisions.get());
     }
 }

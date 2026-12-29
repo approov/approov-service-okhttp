@@ -40,7 +40,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Each network attempt reads the request decision of the app and the exclusions as they are at that attempt. A change
+ * Each network attempt reads the request decider of the app and the exclusions as they are at that attempt. A change
  * applies from the next attempt, also when that is a redirect of a call in flight. A request held before its first
  * attempt reads them when it is sent.
  */
@@ -66,7 +66,7 @@ public class EachAttemptReads400Test {
     private TwoOriginFixture fixture;
     private ChangingSdk sdk;
 
-    // starts the package without a request decision; if held, an app network interceptor holds the first attempt and
+    // starts the package without a request decider; if held, an app network interceptor holds the first attempt and
     // runs the given action before the Approov interceptor reads the decision
     private void start(boolean held, Runnable duringHold) throws Exception {
         fixture = new TwoOriginFixture(true);
@@ -93,10 +93,10 @@ public class EachAttemptReads400Test {
         RecordingSdk.uninstall();
     }
 
-    // sets a request decision that stops a request whose token fetch fails with INTERNAL_ERROR, and makes the next
+    // sets a request decider that stops a request whose token fetch fails with INTERNAL_ERROR, and makes the next
     // token fetch fail so
     private static void changeToStopAFailure() {
-        ApproovService.setRequestDecision(outcome ->
+        ApproovService.setRequestDecider(outcome ->
                 (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.INTERNAL_ERROR)
                         ? ApproovDecision.FAIL : ApproovDecision.PROCEED);
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");

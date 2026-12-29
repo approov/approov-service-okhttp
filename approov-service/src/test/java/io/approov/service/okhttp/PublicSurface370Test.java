@@ -51,7 +51,7 @@ import java.util.jar.JarFile;
  * The 4.0.0 public surface. The public types of the package are ApproovService, ApproovRequestDecider,
  * ApproovDecision, ApproovRequestOutcome, ApproovPlaceholderOutcome, ApproovException, ApproovFetchStatusException,
  * ApproovNetworkException, ApproovRejectionException and ApproovLogLevel. Only ApproovPlaceholderOutcome has a public
- * nested type, its Kind. ApproovService has a fixed set of public methods, which include the request decision, the
+ * nested type, its Kind. ApproovService has a fixed set of public methods, which include the request decider, the
  * status header and the message signing switch. It has no service mutator and no request policy, and the
  * message signatures of the SDK are not public. The 3.5.8 names isInitialized, isApproovEnabled and setInstallAttrsInToken
  * are kept beside the newer names and behave the same.
@@ -86,7 +86,7 @@ public class PublicSurface370Test {
         "isMessageSigningEnabled", "networkInterceptor", "removeExclusionURLRegex", "removeSubstitutionHeader",
         "removeSubstitutionQueryParam", "setBindingHeader", "setDataHashInToken", "setDevKey",
         "setInstallAttributes", "setInstallAttrsInToken", "setLoggingLevel", "setMessageSigningEnabled",
-        "setOkHttpClientBuilder", "setRequestDecision", "setStatusHeader", "setTokenHeader", "setTraceIDHeader",
+        "setOkHttpClientBuilder", "setRequestDecider", "setStatusHeader", "setTokenHeader", "setTraceIDHeader",
     };
 
     // public methods of earlier versions that ApproovService no longer has
@@ -143,7 +143,7 @@ public class PublicSurface370Test {
 
     @Test
     public void proceedOnNetworkFailIsRemoved() {
-        // a decision on the network statuses belongs to the request decision of the app
+        // a decision on the network statuses belongs to the request decider of the app
         assertFalse(hasPublicMethod(ApproovService.class, "setProceedOnNetworkFail"));
         assertFalse(hasPublicMethod(ApproovService.class, "getProceedOnNetworkFail"));
     }

@@ -18,7 +18,7 @@
 package io.approov.service.okhttp;
 
 /**
- * The answer of a request decision of the app: let the network attempt go ahead, or stop it.
+ * The answer of the request decider of the app: let the network attempt go ahead, or stop it.
  */
 public enum ApproovDecision {
     /**

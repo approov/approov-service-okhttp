@@ -45,12 +45,12 @@ The package does not process a request before `initialize`, in [bypass mode](#in
 
 By default, no fetch status fails a request. After a failed token fetch, a request to one of your API domains goes ahead with the status header, and your backend decides.
 
-To stop a request in the app, set a request decision. This is an `ApproovRequestDecider`, a function that gets the outcome of the fetches for one network attempt. It returns `ApproovDecision.PROCEED` or `ApproovDecision.FAIL`. The outcome has the host, the token fetch status and the ARC. It also has the name and the status of each secure string that the package looked up. It never has the request, the URL, the token, a placeholder value or a secure string.
+To stop a request in the app, set a request decider, an `ApproovRequestDecider`. This is a function that gets the outcome of the fetches for one network attempt. It returns `ApproovDecision.PROCEED` or `ApproovDecision.FAIL`. The outcome has the host, the token fetch status and the ARC. It also has the name and the status of each secure string that the package looked up. It never has the request, the URL, the token, a placeholder value or a secure string.
 
 Stop a request on `POOR_NETWORK`:
 
 ```java
-ApproovService.setRequestDecision(outcome -> {
+ApproovService.setRequestDecider(outcome -> {
     if (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.POOR_NETWORK)
         return ApproovDecision.FAIL;
     return ApproovDecision.PROCEED;
@@ -60,7 +60,7 @@ ApproovService.setRequestDecision(outcome -> {
 Stop a request on `POOR_NETWORK` or `UNTRUSTED_NETWORK`:
 
 ```java
-ApproovService.setRequestDecision(outcome -> {
+ApproovService.setRequestDecider(outcome -> {
     switch (outcome.getTokenFetchStatus()) {
         case POOR_NETWORK:
         case UNTRUSTED_NETWORK:
@@ -74,7 +74,7 @@ ApproovService.setRequestDecision(outcome -> {
 Stop a request to one host only:
 
 ```java
-ApproovService.setRequestDecision(outcome -> {
+ApproovService.setRequestDecider(outcome -> {
     if (!outcome.getHost().equals("payments.example.com"))
         return ApproovDecision.PROCEED;
     switch (outcome.getTokenFetchStatus()) {
@@ -90,7 +90,7 @@ ApproovService.setRequestDecision(outcome -> {
 In Kotlin:
 
 ```kotlin
-ApproovService.setRequestDecision { outcome ->
+ApproovService.setRequestDecider { outcome ->
     when (outcome.tokenFetchStatus) {
         TokenFetchStatus.POOR_NETWORK, TokenFetchStatus.UNTRUSTED_NETWORK -> ApproovDecision.FAIL
         else -> ApproovDecision.PROCEED
@@ -122,9 +122,9 @@ Write the function with care:
 * `UNKNOWN_KEY` is common, because substitution headers often carry ordinary values. A function that stops a request for every secure string status other than `SUCCESS` also stops ordinary requests.
 * A failed attestation gives the token fetch status `SUCCESS`. The function can see the failure only as `REJECTED` for a secure string, or in the ARC if ARC is enabled on your account. Your backend must always check the token.
 
-Each network attempt reads the request decision and the exclusions that are set at that time. A change applies from the next attempt, also when that attempt is a retry, a redirect or an authenticator retry of a call in flight. `setRequestDecision(null)` removes the function.
+Each network attempt reads the request decider and the exclusions that are set at that time. A change applies from the next attempt, also when that attempt is a retry, a redirect or an authenticator retry of a call in flight. `setRequestDecider(null)` removes the function.
 
-The direct methods, such as `fetchToken`, do not use the request decision. They throw for every status other than `SUCCESS`, except that `fetchSecureString` returns `null` for `UNKNOWN_KEY`.
+The direct methods, such as `fetchToken`, do not use the request decider. They throw for every status other than `SUCCESS`, except that `fetchSecureString` returns `null` for `UNKNOWN_KEY`.
 
 ## Message signing
 
@@ -186,7 +186,7 @@ if (ApproovService.isApproovServiceEnabled() && ApproovService.isApproovProtecti
 
 In bypass mode, and before any `initialize`, requests through the client go out with no Approov processing. There is no token, signature, secure string or Approov connection check, only OS trust. The methods that call the SDK throw `ApproovException` without calling it. You can also use bypass mode as a feature flag, or while your app fetches the Approov config string remotely. A later `initialize` with the Approov config string turns Approov on, and clients you already got protect their requests from then on. Once protection is on, the package ignores an `initialize` with an empty string.
 
-`initialize` never resets your configuration. This covers the header names and the prefix, the binding header, the substitutions and the exclusions. It also covers the request decision, the signing switch, the logging level and the client builders. Configure immediately next to `initialize`. You can also configure before it. A setting applies to requests sent after you make it.
+`initialize` never resets your configuration. This covers the header names and the prefix, the binding header, the substitutions and the exclusions. It also covers the request decider, the signing switch, the logging level and the client builders. Configure immediately next to `initialize`. You can also configure before it. A setting applies to requests sent after you make it.
 
 When the SDK initializes, `initialize` logs `initialize: Approov protection enabled` at `INFO`. In bypass mode it logs `initialize: bypass mode, Approov protection not active` at `INFO`.
 

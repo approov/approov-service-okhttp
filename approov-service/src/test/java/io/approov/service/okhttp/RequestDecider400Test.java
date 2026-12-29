@@ -52,7 +52,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The request decision of the app. It is called once for each network attempt to an Approov API domain over https,
+ * The request decider of the app. It is called once for each network attempt to an Approov API domain over https,
  * after the token fetch and the secure string fetches and before the signatures, for SUCCESS, UNPROTECTED_URL and a
  * failure status. It is never called for NO_APPROOV_SERVICE, BAD_URL, UNKNOWN_URL, a failure for a host that is not
  * an Approov API domain, a request that is not https, an excluded request, before initialize or in bypass mode. The
@@ -62,13 +62,13 @@ import okhttp3.mockwebserver.RecordedRequest;
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
-public class RequestDecision400Test {
+public class RequestDecider400Test {
     private static final String PLACEHOLDER = "api-key-placeholder";
     private static final String SECRET = "real-api-key-value";
     private static final String SECRETS_ONLY =
             "\"fetchApproovToken\": [{\"urlRegex\": \"https://localhost:.*\", \"status\": \"UNPROTECTED_URL\"}]";
 
-    // a request decision that records each outcome and answers with the given decision
+    // a request decider that records each outcome and answers with the given decision
     private static final class Recorder implements ApproovRequestDecider {
         final List<ApproovRequestOutcome> outcomes = Collections.synchronizedList(new ArrayList<>());
         volatile ApproovDecision answer = ApproovDecision.PROCEED;
@@ -93,7 +93,7 @@ public class RequestDecision400Test {
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setRequestDecision(recorder);
+        ApproovService.setRequestDecider(recorder);
     }
 
     private void start() throws Exception {
@@ -341,7 +341,7 @@ public class RequestDecision400Test {
     public void aFunctionThatThrowsStopsTheAttempt() throws Exception {
         start();
         IllegalStateException thrown = new IllegalStateException("secret-in-the-message");
-        ApproovService.setRequestDecision(outcome -> {
+        ApproovService.setRequestDecider(outcome -> {
             throw thrown;
         });
         ShadowLog.reset();
@@ -392,7 +392,7 @@ public class RequestDecision400Test {
     public void aFunctionThatThrowsACheckedExceptionOrAnIOExceptionStopsTheAttempt() throws Exception {
         start();
         for (Exception thrown : new Exception[] {new Exception("checked"), new IOException("io")}) {
-            ApproovService.setRequestDecision(outcome -> sneakyThrow(thrown));
+            ApproovService.setRequestDecider(outcome -> sneakyThrow(thrown));
             for (boolean enqueued : new boolean[] {false, true}) {
                 String what = thrown.getClass().getSimpleName() + (enqueued ? " enqueue" : " execute");
                 ShadowLog.reset();
@@ -413,7 +413,7 @@ public class RequestDecision400Test {
     @Test
     public void aFunctionThatReturnsNullStopsTheAttempt() throws Exception {
         start();
-        ApproovService.setRequestDecision(outcome -> null);
+        ApproovService.setRequestDecider(outcome -> null);
         ShadowLog.reset();
         IOException e = failed(request());
         assertSame(ApproovException.class, e.getClass());
@@ -432,8 +432,8 @@ public class RequestDecision400Test {
     public void eachAttemptReadsTheFunctionSetAtThatTime() throws Exception {
         start();
         // the first attempt proceeds and sets a function that stops the redirect
-        ApproovService.setRequestDecision(outcome -> {
-            ApproovService.setRequestDecision(next -> ApproovDecision.FAIL);
+        ApproovService.setRequestDecider(outcome -> {
+            ApproovService.setRequestDecider(next -> ApproovDecision.FAIL);
             return ApproovDecision.PROCEED;
         });
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
@@ -450,7 +450,7 @@ public class RequestDecision400Test {
         java.util.concurrent.CountDownLatch both = new java.util.concurrent.CountDownLatch(2);
         // OkHttp names its threads after the URL, so the threads themselves are compared
         List<Thread> threads = Collections.synchronizedList(new ArrayList<>());
-        ApproovService.setRequestDecision(outcome -> {
+        ApproovService.setRequestDecider(outcome -> {
             threads.add(Thread.currentThread());
             both.countDown();
             try {
@@ -489,7 +489,7 @@ public class RequestDecision400Test {
     public void aCallCanceledDuringTheDecisionIsNotSent() throws Exception {
         start();
         AtomicReference<Call> call = new AtomicReference<>();
-        ApproovService.setRequestDecision(outcome -> {
+        ApproovService.setRequestDecider(outcome -> {
             call.get().cancel();
             return ApproovDecision.PROCEED;
         });
@@ -507,11 +507,11 @@ public class RequestDecision400Test {
     public void nullRemovesTheFunction() throws Exception {
         start();
         recorder.answer = ApproovDecision.FAIL;
-        ApproovService.setRequestDecision(null);
+        ApproovService.setRequestDecider(null);
         nextTokenStatus("INTERNAL_ERROR");
         RecordedRequest recorded = sent(request(), fixture.protectedServer);
         assertEquals("INTERNAL_ERROR", recorded.getHeader("Approov-Status"));
         assertTrue(recorder.outcomes.isEmpty());
-        assertNull(ApproovService.getRequestDecision());
+        assertNull(ApproovService.getRequestDecider());
     }
 }

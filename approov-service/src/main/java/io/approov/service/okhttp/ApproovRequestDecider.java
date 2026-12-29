@@ -19,7 +19,7 @@ package io.approov.service.okhttp;
 
 /**
  * A function of the app that decides if a network attempt that the package protects goes ahead. Set it with
- * ApproovService.setRequestDecision. The package calls it once for each network attempt to an Approov API domain
+ * ApproovService.setRequestDecider. The package calls it once for each network attempt to an Approov API domain
  * over https, after the token fetch and the secure string fetches, and before the message signatures. It is never
  * called for NO_APPROOV_SERVICE, BAD_URL or UNKNOWN_URL, for a failure status for a host that is not an Approov API
  * domain, for a request that is not https, for an excluded request, before initialize, or in bypass mode.

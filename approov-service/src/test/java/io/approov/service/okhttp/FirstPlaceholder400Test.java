@@ -195,10 +195,10 @@ public class FirstPlaceholder400Test {
     }
 
     @Test
-    public void theRequestDecisionGetsOneEntryForARepeatedName() throws Exception {
+    public void theRequestDeciderGetsOneEntryForARepeatedName() throws Exception {
         java.util.concurrent.atomic.AtomicReference<ApproovRequestOutcome> seen =
                 new java.util.concurrent.atomic.AtomicReference<>();
-        ApproovService.setRequestDecision(outcome -> {
+        ApproovService.setRequestDecider(outcome -> {
             seen.set(outcome);
             return ApproovDecision.PROCEED;
         });

@@ -40,7 +40,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Without a request decision, no token fetch status fails a request. A request to an Approov API domain goes ahead
+ * Without a request decider, no token fetch status fails a request. A request to an Approov API domain goes ahead
  * after a failed token fetch with the status header, and without a token header. A failure for a host that is not an
  * Approov API domain goes out untouched. The direct methods still throw for every status other than SUCCESS.
  */

@@ -24,7 +24,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * What the package learned for one network attempt, given to the request decision of the app. It is immutable. It
+ * What the package learned for one network attempt, given to the request decider of the app. It is immutable. It
  * never holds the request, the URL, the token, a placeholder value or a secure string.
  */
 public final class ApproovRequestOutcome {

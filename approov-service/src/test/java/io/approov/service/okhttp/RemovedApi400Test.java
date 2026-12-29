@@ -29,7 +29,7 @@ import java.util.Set;
 
 /**
  * The 4.0.0 public API has no service mutator, no precheck, no setUseApproovStatusIfNoToken and no message signing
- * types or methods other than the one switch, and no request policy. It has the request decision, the status header
+ * types or methods other than the one switch, and no request policy. It has the request decider, the status header
  * and the switch.
  */
 public class RemovedApi400Test {
@@ -73,10 +73,10 @@ public class RemovedApi400Test {
     @Test
     public void theReplacementsArePresent() throws Exception {
         Set<String> names = publicMethods(ApproovService.class);
-        for (String present : new String[] {"setRequestDecision", "setStatusHeader",
+        for (String present : new String[] {"setRequestDecider", "setStatusHeader",
                 "getStatusHeader", "setMessageSigningEnabled", "isMessageSigningEnabled", "networkInterceptor"})
             assertTrue(present + " must be present", names.contains(present));
-        ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecider.class);
+        ApproovService.class.getMethod("setRequestDecider", ApproovRequestDecider.class);
         for (String type : new String[] {"ApproovRequestDecider", "ApproovDecision", "ApproovRequestOutcome",
                 "ApproovPlaceholderOutcome"})
             assertTrue(type + " must be public", isPublicType(type));

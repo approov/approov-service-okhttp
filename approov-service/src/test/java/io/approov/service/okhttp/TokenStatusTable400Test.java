@@ -43,7 +43,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * One table without a request decision and one with a decision that always returns FAIL, with one row for each
+ * One table without a request decider and one with a decision that always returns FAIL, with one row for each
  * token fetch status, for a request to an Approov API domain over https that carries a header placeholder and a query placeholder. Each row says whether the request is
  * delivered, and what it carries: the token, status, trace and signature headers, and the placeholders. A token
  * fetch never returns REJECTED, so the tables have no row for it.
@@ -62,7 +62,7 @@ public class TokenStatusTable400Test {
     private static final String NETWORK = "ApproovNetworkException";
     private static final String STATUS = "ApproovFetchStatusException";
 
-    // no request decision
+    // no request decider
     private static final String[][] NO_DECISION = {
             {"SUCCESS", TOKEN},
             {"UNPROTECTED_URL", SECRETS},
@@ -79,7 +79,7 @@ public class TokenStatusTable400Test {
             {"BAD_URL", UNTOUCHED},
     };
 
-    // a request decision that always returns FAIL, which is never called for NO_APPROOV_SERVICE, UNKNOWN_URL or BAD_URL
+    // a request decider that always returns FAIL, which is never called for NO_APPROOV_SERVICE, UNKNOWN_URL or BAD_URL
     private static final String[][] FAIL_DECISION = {
             {"SUCCESS", STATUS},
             {"UNPROTECTED_URL", STATUS},
@@ -125,7 +125,7 @@ public class TokenStatusTable400Test {
 
     @Test
     public void failDecisionTable() throws Exception {
-        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
         runTable("FAIL", FAIL_DECISION);
     }
 
@@ -138,7 +138,7 @@ public class TokenStatusTable400Test {
     @Test
     public void failDecisionTableWithATokenPrefix() throws Exception {
         ApproovService.setTokenHeader("Approov-Token", "Bearer ");
-        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
         runTable("FAIL", FAIL_DECISION);
     }
 
