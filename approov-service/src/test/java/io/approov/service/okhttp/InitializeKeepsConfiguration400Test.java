@@ -50,7 +50,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 @Config(manifest = Config.NONE)
 public class InitializeKeepsConfiguration400Test {
     // a request decision of the app, kept by every initialize
-    private static final ApproovRequestDecision DECISION = outcome -> ApproovDecision.PROCEED;
+    private static final ApproovRequestDecider DECISION = outcome -> ApproovDecision.PROCEED;
     private static final String OTHER_CONFIG = "#other-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
     private static final String PLACEHOLDER = "api-key-placeholder";
     private static final String SECRET = "real-api-key-value";

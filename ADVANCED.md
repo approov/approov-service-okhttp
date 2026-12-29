@@ -45,7 +45,7 @@ The package does not process a request before `initialize`, in [bypass mode](#in
 
 By default, no fetch status fails a request. After a failed token fetch, a request to one of your API domains goes ahead with the status header, and your backend decides.
 
-To stop a request in the app, set a request decision. This is a function that gets the outcome of the fetches for one network attempt. It returns `ApproovDecision.PROCEED` or `ApproovDecision.FAIL`. The outcome has the host, the token fetch status and the ARC. It also has the name and the status of each secure string that the package looked up. It never has the request, the URL, the token, a placeholder value or a secure string.
+To stop a request in the app, set a request decision. This is an `ApproovRequestDecider`, a function that gets the outcome of the fetches for one network attempt. It returns `ApproovDecision.PROCEED` or `ApproovDecision.FAIL`. The outcome has the host, the token fetch status and the ARC. It also has the name and the status of each secure string that the package looked up. It never has the request, the URL, the token, a placeholder value or a secure string.
 
 Stop a request on `POOR_NETWORK`:
 

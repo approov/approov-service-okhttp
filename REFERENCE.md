@@ -164,16 +164,16 @@ val client = OkHttpClient.Builder()
 OkHttp does not run network interceptors for a WebSocket upgrade or for a response that it serves fully from its cache. Those requests get no Approov processing.
 
 ## setRequestDecision
-Sets the [request decision](ADVANCED.md#stopping-a-request) of your app, a function that decides if a network attempt goes ahead. `null` removes it. Without one, no fetch status fails a request.
+Sets the [request decision](ADVANCED.md#stopping-a-request) of your app, an `ApproovRequestDecider` that decides if a network attempt goes ahead. `null` removes it. Without one, no fetch status fails a request.
 
 **Java:**
 ```java
-void setRequestDecision(ApproovRequestDecision decision)
+void setRequestDecision(ApproovRequestDecider decider)
 ```
 
 **Kotlin:**
 ```kotlin
-fun setRequestDecision(decision: ApproovRequestDecision?)
+fun setRequestDecision(decider: ApproovRequestDecider?)
 ```
 
 * The package calls the function once for each network attempt, after the token fetch and the secure string fetches, and before the signatures. It calls it only for an `https` request whose token fetch returned `SUCCESS` or `UNPROTECTED_URL`, or a failure status for one of your API domains.
@@ -182,15 +182,17 @@ fun setRequestDecision(decision: ApproovRequestDecision?)
 * A function that throws or returns `null` stops the attempt with `ApproovException`. When it throws, the cause is the original exception, and one error line gives its class name.
 * Your API domains are the keys of the SDK pin set, not counting the `*` key. Each network attempt reads the function that is set at that time.
 
-### ApproovRequestDecision
+### ApproovRequestDecider
 
 ```java
-public interface ApproovRequestDecision {
+public interface ApproovRequestDecider {
     ApproovDecision decide(ApproovRequestOutcome outcome);
 }
 ```
 
 The function runs on the thread of the attempt, and can run on several threads at the same time. It must be fast and safe for threads. It must not send a request or call a method that fetches.
+
+The interface has one method, so your app can write the function as a lambda in Java or Kotlin. The package does not use `java.util.function.Function`, because that needs Android API 24, and the package supports API 23.
 
 ### ApproovDecision
 
@@ -524,6 +526,6 @@ fun setInstallAttrsInToken(attrs: String)
 
 # Other public types
 
-* `ApproovRequestDecision`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. See [setRequestDecision](#setrequestdecision).
+* `ApproovRequestDecider`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. See [setRequestDecision](#setrequestdecision).
 * `ApproovLogLevel`: the enum with `OFF`, `ERROR`, `WARNING`, `INFO` and `DEBUG`. See [setLoggingLevel](#setlogginglevel).
 * `ApproovException`, `ApproovFetchStatusException`, `ApproovNetworkException` and `ApproovRejectionException`. See [requests and exceptions](#requests-and-exceptions).

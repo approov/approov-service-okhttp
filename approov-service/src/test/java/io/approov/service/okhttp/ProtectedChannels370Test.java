@@ -86,7 +86,7 @@ public class ProtectedChannels370Test {
 
     // a request decision that stops every failure status, as the 3.7.x CLOSE_FAILURE did; it is never asked about
     // NO_APPROOV_SERVICE, BAD_URL or a host that is not an Approov API domain
-    private static final ApproovRequestDecision STOP_FAILURES = outcome ->
+    private static final ApproovRequestDecider STOP_FAILURES = outcome ->
             ((outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
                     || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL))
                     ? ApproovDecision.PROCEED : ApproovDecision.FAIL;
@@ -322,7 +322,7 @@ public class ProtectedChannels370Test {
     // replaces the fixture's scenario with one whose pin set is given, keeping its
     // secure strings, and reinitializes so that the SDK takes it
     private void pinSet(String pinEntries) {
-        ApproovRequestDecision decision = ApproovService.getRequestDecision();
+        ApproovRequestDecider decision = ApproovService.getRequestDecision();
         String name = "pins-" + java.util.UUID.randomUUID();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();

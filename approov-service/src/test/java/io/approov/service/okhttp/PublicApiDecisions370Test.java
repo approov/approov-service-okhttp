@@ -99,7 +99,7 @@ public class PublicApiDecisions370Test {
                 java.util.Arrays.asList(ApproovDecision.values()));
 
         // initialize keeps the configuration, the request decision included
-        ApproovRequestDecision decision = outcome -> ApproovDecision.PROCEED;
+        ApproovRequestDecider decision = outcome -> ApproovDecision.PROCEED;
         ApproovService.setRequestDecision(decision);
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
         assertSame(decision, ApproovService.getRequestDecision());
@@ -109,7 +109,7 @@ public class PublicApiDecisions370Test {
         assertNull(ApproovService.getRequestDecision());
 
         // the setter declares no checked exception
-        Method method = ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecision.class);
+        Method method = ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecider.class);
         assertEquals(0, method.getExceptionTypes().length);
     }
 }

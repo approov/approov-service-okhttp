@@ -69,7 +69,7 @@ public class InitializeContract370Test {
     private Context context;
     private RecordingSdk sdk;
     // a request decision of the app, kept by every initialize
-    private static final ApproovRequestDecision DECISION = outcome -> ApproovDecision.PROCEED;
+    private static final ApproovRequestDecider DECISION = outcome -> ApproovDecision.PROCEED;
     private final OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(4321, TimeUnit.MILLISECONDS);
 
     @Before

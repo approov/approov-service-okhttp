@@ -26,8 +26,13 @@ package io.approov.service.okhttp;
  * <p>
  * The function runs on the thread of the attempt, and can run on several threads at the same time. It must be fast
  * and safe for threads. It must not send a request or call a method of ApproovService that fetches.
+ * <p>
+ * The package needs a type for the function that the app gives it, and with one method an app can write it as a
+ * lambda in Java or Kotlin. java.util.function.Function would do the same job, but it needs Android API 24, and the
+ * package supports API 23. A named type also states in the API what the function gets and returns, and gives its
+ * rules one place in the documentation.
  */
-public interface ApproovRequestDecision {
+public interface ApproovRequestDecider {
     /**
      * Decides if a network attempt goes ahead.
      *

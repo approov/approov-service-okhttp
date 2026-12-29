@@ -48,7 +48,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * The 4.0.0 public surface. The public types of the package are ApproovService, ApproovRequestDecision,
+ * The 4.0.0 public surface. The public types of the package are ApproovService, ApproovRequestDecider,
  * ApproovDecision, ApproovRequestOutcome, ApproovPlaceholderOutcome, ApproovException, ApproovFetchStatusException,
  * ApproovNetworkException, ApproovRejectionException and ApproovLogLevel. Only ApproovPlaceholderOutcome has a public
  * nested type, its Kind. ApproovService has a fixed set of public methods, which include the request decision, the
@@ -66,7 +66,7 @@ public class PublicSurface370Test {
     // the public types of the package
     private static final String[] PUBLIC_TYPES = {
         "ApproovException", "ApproovFetchStatusException", "ApproovLogLevel", "ApproovNetworkException",
-        "ApproovRejectionException", "ApproovService", "ApproovRequestDecision", "ApproovDecision",
+        "ApproovRejectionException", "ApproovService", "ApproovRequestDecider", "ApproovDecision",
         "ApproovRequestOutcome", "ApproovPlaceholderOutcome",
     };
 

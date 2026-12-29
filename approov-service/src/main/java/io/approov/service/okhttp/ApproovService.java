@@ -111,7 +111,7 @@ public class ApproovService {
     private static String bindingHeader = null;
 
     // the request decision of the app, or null if every request goes ahead
-    private static ApproovRequestDecision requestDecision = null;
+    private static ApproovRequestDecider requestDecision = null;
 
     // true if message signing is enabled
     private static boolean messageSigningEnabled = true;
@@ -888,20 +888,20 @@ public class ApproovService {
     }
 
     /**
-     * Sets the request decision of the app, a function that decides if a network attempt that the package protects
-     * goes ahead. Without one, no fetch status fails a request. The package calls it once for each network attempt
-     * to an Approov API domain over https, after the token fetch and the secure string fetches, and before the
-     * message signatures. It is never called for NO_APPROOV_SERVICE, which always goes ahead, so that an outage of
-     * the Approov service cannot stop the app. FAIL stops the attempt with ApproovNetworkException for a network
-     * status and ApproovFetchStatusException for every other status, both with the token fetch status. A function
-     * that throws or returns null stops the attempt with ApproovException. Each attempt reads the function that is
-     * set at that time.
+     * Sets the request decision of the app, an ApproovRequestDecider that decides if a network attempt that the
+     * package protects goes ahead. Without one, no fetch status fails a request. The package calls it once for each
+     * network attempt to an Approov API domain over https, after the token fetch and the secure string fetches, and
+     * before the message signatures. It is never called for NO_APPROOV_SERVICE, which always goes ahead, so that an
+     * outage of the Approov service cannot stop the app. FAIL stops the attempt with ApproovNetworkException for a
+     * network status and ApproovFetchStatusException for every other status, both with the token fetch status. A
+     * function that throws or returns null stops the attempt with ApproovException. Each attempt reads the function
+     * that is set at that time.
      *
-     * @param decision is the request decision, or null to remove it
+     * @param decider is the function that decides, or null to remove it
      */
-    public static synchronized void setRequestDecision(ApproovRequestDecision decision) {
-        ApproovLog.d(TAG, "setRequestDecision " + ((decision != null) ? "set" : "removed"));
-        requestDecision = decision;
+    public static synchronized void setRequestDecision(ApproovRequestDecider decider) {
+        ApproovLog.d(TAG, "setRequestDecision " + ((decider != null) ? "set" : "removed"));
+        requestDecision = decider;
     }
 
     /**
@@ -909,7 +909,7 @@ public class ApproovService {
      *
      * @return the request decision, or null if there is none
      */
-    static synchronized ApproovRequestDecision getRequestDecision() {
+    static synchronized ApproovRequestDecider getRequestDecision() {
         return requestDecision;
     }
 
@@ -2015,15 +2015,15 @@ class ApproovInterceptor implements Interceptor {
      */
     private static void applyRequestDecision(HttpUrl url, Approov.TokenFetchResult tokenResults,
             List<ApproovPlaceholderOutcome> placeholders, Call call) throws IOException {
-        ApproovRequestDecision decision = ApproovService.getRequestDecision();
-        if (decision == null)
+        ApproovRequestDecider decider = ApproovService.getRequestDecision();
+        if (decider == null)
             return;
         Approov.TokenFetchStatus status = tokenResults.getStatus();
         ApproovRequestOutcome outcome = new ApproovRequestOutcome(ApproovPins.normalizeHost(url.host()), status,
                 tokenResults.getARC(), placeholders);
         ApproovDecision result;
         try {
-            result = decision.decide(outcome);
+            result = decider.decide(outcome);
         } catch (Exception e) {
             // a checked exception can come through decide too, from Kotlin or a sneaky throw, and an IOException of
             // the app is wrapped as well, so that it is never taken for a result of the package; the message of the

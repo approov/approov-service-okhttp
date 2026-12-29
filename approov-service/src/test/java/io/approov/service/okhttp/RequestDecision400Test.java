@@ -69,7 +69,7 @@ public class RequestDecision400Test {
             "\"fetchApproovToken\": [{\"urlRegex\": \"https://localhost:.*\", \"status\": \"UNPROTECTED_URL\"}]";
 
     // a request decision that records each outcome and answers with the given decision
-    private static final class Recorder implements ApproovRequestDecision {
+    private static final class Recorder implements ApproovRequestDecider {
         final List<ApproovRequestOutcome> outcomes = Collections.synchronizedList(new ArrayList<>());
         volatile ApproovDecision answer = ApproovDecision.PROCEED;
 

@@ -76,8 +76,8 @@ public class RemovedApi400Test {
         for (String present : new String[] {"setRequestDecision", "setStatusHeader",
                 "getStatusHeader", "setMessageSigningEnabled", "isMessageSigningEnabled", "networkInterceptor"})
             assertTrue(present + " must be present", names.contains(present));
-        ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecision.class);
-        for (String type : new String[] {"ApproovRequestDecision", "ApproovDecision", "ApproovRequestOutcome",
+        ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecider.class);
+        for (String type : new String[] {"ApproovRequestDecider", "ApproovDecision", "ApproovRequestOutcome",
                 "ApproovPlaceholderOutcome"})
             assertTrue(type + " must be public", isPublicType(type));
         // ApproovNetworkException is the documented type for a network status, no longer deprecated

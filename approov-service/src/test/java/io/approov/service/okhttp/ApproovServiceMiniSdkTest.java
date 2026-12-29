@@ -876,7 +876,7 @@ public class ApproovServiceMiniSdkTest {
 
     // a request decision that stops every failure status, as the 3.7.x CLOSE_FAILURE did; it is never asked about
     // NO_APPROOV_SERVICE, BAD_URL or UNKNOWN_URL
-    private static final ApproovRequestDecision STOP_FAILURES = outcome ->
+    private static final ApproovRequestDecider STOP_FAILURES = outcome ->
         ((outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
             || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL))
             ? ApproovDecision.PROCEED : ApproovDecision.FAIL;
@@ -1025,7 +1025,7 @@ public class ApproovServiceMiniSdkTest {
         Request header = new Request.Builder().url(getTargetURL()).header("Api-Key", "the-key").build();
         Request query = new Request.Builder().url(getTargetURL() + "?api_key=the-key").build();
 
-        for (ApproovRequestDecision decision : new ApproovRequestDecision[] {STOP_FAILURES, null}) {
+        for (ApproovRequestDecider decision : new ApproovRequestDecider[] {STOP_FAILURES, null}) {
             ApproovService.setRequestDecision(decision);
 
             JSONObject reply = send(client, header);

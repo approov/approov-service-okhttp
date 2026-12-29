@@ -39,7 +39,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - `getMessageSignature`, `setApproovHeader`, `getApproovTokenHeader`, `getApproovTokenPrefix`, `setApproovTraceIDHeader` and `getApproovTraceIDHeader` are removed. Use `setTokenHeader`, `getTokenHeader`, `getTokenPrefix`, `setTraceIDHeader` and `getTraceIDHeader`.
 
 ### Added
-- `ApproovService.setRequestDecision`, with `ApproovRequestDecision`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. The function of your app decides if a network attempt goes ahead.
+- `ApproovService.setRequestDecision`, with `ApproovRequestDecider`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. The function of your app decides if a network attempt goes ahead.
 - `ApproovService.setStatusHeader` and `getStatusHeader`. The `Approov-Status` header carries the token fetch status of each protected request.
 - `ApproovService.setMessageSigningEnabled` and `isMessageSigningEnabled`.
 - `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`.
