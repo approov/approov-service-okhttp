@@ -2087,8 +2087,13 @@ public class ApproovServiceMiniSdkTest {
             .addNetworkInterceptor(chain -> {
                 authorizations.add(chain.request().header("Authorization"));
                 Response response = chain.proceed(chain.request());
-                // this interceptor runs before Approov's, so the signature shows on the sent request
-                signatures.add(response.request().header("Signature"));
+                // the response carries the request as the app built it, so the signature is read from the echo of
+                // the server
+                try {
+                    signatures.add(getHeader(new JSONObject(response.peekBody(Long.MAX_VALUE).string()), "Signature"));
+                } catch (Exception e) {
+                    throw new IOException(e);
+                }
                 if (attempts.getAndIncrement() == 0)
                     return response.newBuilder().code(401).message("Unauthorized").build();
                 return response;

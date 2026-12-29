@@ -299,7 +299,7 @@ public class SingleNetworkInterceptorTest {
             assertNull("the request the app sees has no token", response.request().header("Approov-Token"));
             assertNull("the request the app sees has no signature", response.request().header("Signature"));
             assertEquals(PLACEHOLDER, response.request().header("Api-Key"));
-            assertEquals("the request on the wire has the token", TARGET_TOKEN,
+            assertNull("the network response has no token",
                     response.networkResponse().request().header("Approov-Token"));
             assertNull("the first response request has no token",
                     response.priorResponse().request().header("Approov-Token"));
@@ -348,7 +348,7 @@ public class SingleNetworkInterceptorTest {
             assertEquals(200, response.code());
             assertNull("the request the app sees has no token", response.request().header("Approov-Token"));
             assertNull("the request the app sees has no signature", response.request().header("Signature"));
-            assertNotNull("the request on the wire has the token",
+            assertNull("the network response has no token",
                     response.networkResponse().request().header("Approov-Token"));
         }
 
@@ -381,7 +381,7 @@ public class SingleNetworkInterceptorTest {
                 apiRequest(two.protectedServer.url("/auth"))).execute()) {
             assertEquals(200, response.code());
             assertNull(response.request().header("Approov-Token"));
-            assertNotNull(response.networkResponse().request().header("Approov-Token"));
+            assertNull(response.networkResponse().request().header("Approov-Token"));
         }
 
         assertNotNull("the Authenticator ran", seen.get());

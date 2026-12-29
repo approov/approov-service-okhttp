@@ -1794,7 +1794,11 @@ class ApproovInterceptor implements Interceptor {
         // the pins are checked after the token fetch of this attempt, so that the pins it brings are used
         ApproovService.checkPins(chain, attempt);
         checkCanceled(call, "before the attempt is sent", url);
-        return proceed(chain, attempt, state, url);
+        Response response = proceed(chain, attempt, state, url);
+
+        // the response carries the request as this interceptor received it, so that neither the network
+        // interceptors of the app nor the OkHttp cache see the token, a secure string or a signature
+        return response.newBuilder().request(request).build();
     }
 
     /**
