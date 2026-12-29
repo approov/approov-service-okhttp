@@ -234,11 +234,19 @@ public class CanonicalMessages370Test {
         assertEquals("Approov config string must not be null; pass \"\" for bypass mode",
                 assertThrows(IllegalArgumentException.class,
                         () -> ApproovService.initialize(fixture.context, null)).getMessage());
-        assertEquals("setLoggingLevel: null level", assertThrows(IllegalArgumentException.class,
-                () -> ApproovService.setLoggingLevel(null)).getMessage());
-        assertEquals("addSubstitutionHeader: null header", assertThrows(IllegalArgumentException.class,
-                () -> ApproovService.addSubstitutionHeader(null, "Bearer ")).getMessage());
+        // a configuration method changes nothing for a null argument and logs one error naming the method
+        ShadowLog.reset();
+        ApproovService.setLoggingLevel(null);
+        ApproovService.addSubstitutionHeader(null, "Bearer ");
         assertTrue("a null header is never stored", ApproovService.getSubstitutionHeaders().isEmpty());
+        List<String> errors = new ArrayList<>();
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            if (item.type == Log.ERROR)
+                errors.add(item.msg);
+        }
+        assertEquals(errors.toString(), 2, errors.size());
+        assertTrue(errors.get(0), errors.get(0).startsWith("setLoggingLevel: null level"));
+        assertTrue(errors.get(1), errors.get(1).startsWith("addSubstitutionHeader: null header"));
     }
 
     @Test

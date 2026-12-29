@@ -233,9 +233,9 @@ public class LoggingLevel370Test {
     }
 
     @Test
-    public void aNullLevelIsRejectedAndLeavesTheLevelUnchanged() {
+    public void aNullLevelIsIgnoredAndLeavesTheLevelUnchanged() {
         ApproovService.setLoggingLevel(ApproovLogLevel.ERROR);
-        assertThrows(IllegalArgumentException.class, () -> ApproovService.setLoggingLevel(null));
+        ApproovService.setLoggingLevel(null);
         logOneLineAtEachLevel();
         assertLevelsLogged("ERROR kept", true, false, false, false);
     }

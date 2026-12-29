@@ -46,6 +46,7 @@ import okhttp3.Call;
 import okhttp3.CertificatePinner;
 import okhttp3.Connection;
 import okhttp3.Handshake;
+import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
@@ -282,6 +283,23 @@ public class ApproovService {
     }
 
     /**
+     * Determines if OkHttp can send a header with the given name and value, as its own header rules decide.
+     *
+     * @param name is the header name
+     * @param value is the header value
+     * @return true if OkHttp accepts the header, false otherwise
+     */
+    static boolean isSendableHeader(String name, String value) {
+        try {
+            new Headers.Builder().add(name, value);
+            return true;
+        } catch (IllegalArgumentException e) {
+            // the message of the exception can quote the value, so it is not kept
+            return false;
+        }
+    }
+
+    /**
      * Initializes the ApproovService with an Approov config string and comment. Any caller in the process may
      * call this and all of them share the same service state. A non-empty Approov config string is always passed
      * to the Approov SDK with the comment unchanged and the SDK decides: a repeat with the same Approov config
@@ -465,12 +483,13 @@ public class ApproovService {
      * "adb shell setprop log.tag.ApproovService DEBUG", raises any level but OFF to DEBUG without a rebuild.
      * Note that the logging of the Approov SDK itself is not affected.
      *
-     * @param level is the logging level to be used
-     * @throws IllegalArgumentException if the level is null
+     * @param level is the logging level to be used; null changes nothing and is logged as an error
      */
     public static void setLoggingLevel(ApproovLogLevel level) {
-        if (level == null)
-            throw new IllegalArgumentException("setLoggingLevel: null level");
+        if (level == null) {
+            ApproovLog.e(TAG, "setLoggingLevel: null level ignored, the logging level is unchanged");
+            return;
+        }
         ApproovLog.setLevel(level);
         ApproovLog.d(TAG, "setLoggingLevel " + level);
     }
@@ -518,9 +537,10 @@ public class ApproovService {
      * carries the reason. The layer sets this header itself on every request it protects, replacing any value
      * the app put on it.
      *
-     * @param header is the header to place the Approov token on; null is ignored, so that every protected request
-     * carries the token header, and is logged as an error
-     * @param prefix is any prefix String for the Approov token header, or null for none
+     * @param header is the header to place the Approov token on; null or a name that OkHttp cannot send changes
+     * nothing and is logged as an error
+     * @param prefix is any prefix String for the Approov token header, or null for none; a prefix that OkHttp cannot
+     * send changes nothing and is logged as an error
      */
     public static synchronized void setTokenHeader(String header, String prefix) {
         if (header == null) {
@@ -528,9 +548,16 @@ public class ApproovService {
             ApproovLog.e(TAG, "setTokenHeader: null header ignored, the token header and prefix are unchanged");
             return;
         }
+        String newPrefix = (prefix != null) ? prefix : APPROOV_TOKEN_PREFIX;
+        // the name and the prefix are checked before either changes; the line never holds the prefix
+        if (!isSendableHeader(header, newPrefix)) {
+            ApproovLog.e(TAG, "setTokenHeader: header name or prefix that OkHttp cannot send ignored, "
+                    + "the token header and prefix are unchanged");
+            return;
+        }
         ApproovLog.d(TAG, "setTokenHeader " + header + ", " + prefix);
         approovTokenHeader = header;
-        approovTokenPrefix = (prefix != null) ? prefix : APPROOV_TOKEN_PREFIX;
+        approovTokenPrefix = newPrefix;
     }
 
     /**
@@ -555,9 +582,15 @@ public class ApproovService {
      * Sets the header that any optional Approov TraceID debug value is added on. By default the TraceID is
      * provided on "Approov-TraceID" if one is available.
      *
-     * @param header is the header to place the Approov TraceID on, or null to disable the header
+     * @param header is the header to place the Approov TraceID on, or null to disable the header; a name that OkHttp
+     * cannot send changes nothing and is logged as an error
      */
     public static synchronized void setTraceIDHeader(String header) {
+        if ((header != null) && !isSendableHeader(header, "")) {
+            ApproovLog.e(TAG, "setTraceIDHeader: header name that OkHttp cannot send ignored, the trace header is "
+                    + "unchanged");
+            return;
+        }
         ApproovLog.d(TAG, "setTraceIDHeader " + header);
         approovTraceIDHeader = header;
     }
@@ -578,9 +611,15 @@ public class ApproovService {
      * no valid token. It is not sent for UNKNOWN_URL or UNPROTECTED_URL, for a failure on a host that is not an
      * Approov API domain, for an excluded request, or for a request that is not https.
      *
-     * @param header is the header to place the Approov token fetch status on, or null to disable the header
+     * @param header is the header to place the Approov token fetch status on, or null to disable the header; a name
+     * that OkHttp cannot send changes nothing and is logged as an error
      */
     public static synchronized void setStatusHeader(String header) {
+        if ((header != null) && !isSendableHeader(header, "")) {
+            ApproovLog.e(TAG, "setStatusHeader: header name that OkHttp cannot send ignored, the status header is "
+                    + "unchanged");
+            return;
+        }
         ApproovLog.d(TAG, "setStatusHeader " + header);
         approovStatusHeader = header;
     }
@@ -797,16 +836,16 @@ public class ApproovService {
      * to bind them to the value. This may then be verified by the backend API integration. This
      * method should typically only be called once.
      *
-     * @param header is the header to use for Approov token binding
-     * @throws IllegalArgumentException if the header is already used for secure string substitution
+     * @param header is the header to use for Approov token binding; a header that is already used for secure string
+     * substitution changes nothing and is logged as an error
      */
     public static synchronized void setBindingHeader(String header) {
-        ApproovLog.d(TAG, "setBindingHeader " + header);
-        if ((header != null) && (substitutionHeaders != null) &&
-                (findSubstitutionHeaderKey(header) != null)) {
-            throw new IllegalArgumentException("Header " + header +
-                    " cannot be used for both token binding and secure string substitution");
+        if ((header != null) && (findSubstitutionHeaderKey(header) != null)) {
+            ApproovLog.e(TAG, "setBindingHeader: header " + header + " is used for secure string substitution, "
+                    + "the binding header is unchanged");
+            return;
         }
+        ApproovLog.d(TAG, "setBindingHeader " + header);
         bindingHeader = header;
     }
 
@@ -837,13 +876,14 @@ public class ApproovService {
      * host exactly, without regard to case and ignoring one trailing dot, as the pins are looked up. It is never a
      * pattern.
      *
-     * @param host is the host the policy applies to
+     * @param host is the host the policy applies to; null changes nothing and is logged as an error
      * @param policy is the request policy for the host, or null to remove the policy of the host
-     * @throws IllegalArgumentException if the host is null
      */
     public static synchronized void setRequestPolicy(String host, ApproovRequestPolicy policy) {
-        if (host == null)
-            throw new IllegalArgumentException("setRequestPolicy: null host");
+        if (host == null) {
+            ApproovLog.e(TAG, "setRequestPolicy: null host ignored, the request policies are unchanged");
+            return;
+        }
         String key = ApproovPins.normalizeHost(host);
         if (policy == null)
             hostRequestPolicies.remove(key);
@@ -865,13 +905,12 @@ public class ApproovService {
      * Gets the request policy that applies to a request to a host: the policy of the host if it has one, or
      * otherwise the policy for every host.
      *
-     * @param host is the request host
+     * @param host is the request host, or null for the policy for every host
      * @return the request policy, never null
-     * @throws IllegalArgumentException if the host is null
      */
     public static synchronized ApproovRequestPolicy getRequestPolicy(String host) {
         if (host == null)
-            throw new IllegalArgumentException("getRequestPolicy: null host");
+            return requestPolicy;
         ApproovRequestPolicy policy = hostRequestPolicies.get(ApproovPins.normalizeHost(host));
         return (policy != null) ? policy : requestPolicy;
     }
@@ -928,19 +967,22 @@ public class ApproovService {
      * changes the value. With any other status the value stays as the app wrote it and the request goes ahead.
      * An app that needs the reason calls fetchSecureString.
      *
-     * @param header is the header to be marked for substitution
+     * @param header is the header to be marked for substitution; null, or the token binding header, changes nothing
+     * and is logged as an error
      * @param requiredPrefix is any required prefix to the value being substituted or null if not required
-     * @throws IllegalArgumentException if the header is null or is already used for token binding
      */
     public static synchronized void addSubstitutionHeader(String header, String requiredPrefix) {
-        ApproovLog.d(TAG, "addSubstitutionHeader " + header + ", " + requiredPrefix);
         // a null header would fail every protected request, so it is refused here
-        if (header == null)
-            throw new IllegalArgumentException("addSubstitutionHeader: null header");
-        if ((bindingHeader != null) && header.equalsIgnoreCase(bindingHeader)) {
-            throw new IllegalArgumentException("Header " + header +
-                    " cannot be used for both token binding and secure string substitution");
+        if (header == null) {
+            ApproovLog.e(TAG, "addSubstitutionHeader: null header ignored, the substitution headers are unchanged");
+            return;
         }
+        if ((bindingHeader != null) && header.equalsIgnoreCase(bindingHeader)) {
+            ApproovLog.e(TAG, "addSubstitutionHeader: header " + header + " is the token binding header, "
+                    + "the substitution headers are unchanged");
+            return;
+        }
+        ApproovLog.d(TAG, "addSubstitutionHeader " + header + ", " + requiredPrefix);
 
         // header names are case-insensitive so remove any equivalent entry first, keeping the casing of the
         // latest call
@@ -1931,9 +1973,7 @@ class ApproovInterceptor implements Interceptor {
         ApproovRequestMutations changes = new ApproovRequestMutations();
         Request.Builder builder = request.newBuilder();
         if (setTokenHeaderKey != null) {
-            // a prefix a header cannot carry is an app configuration error, while such a token is an SDK problem
-            if (!ApproovService.isSafeHeaderValue(setTokenHeaderPrefix))
-                throw ApproovService.unsafeHeaderValue(setTokenHeaderKey);
+            // the prefix is checked when it is set, while a token a header cannot carry is an SDK problem
             if (!ApproovService.isSafeHeaderValue(tokenResults.getToken()))
                 throw ApproovService.unsafeSdkValue("token", setTokenHeaderKey);
             setHeader(builder, setTokenHeaderKey, setTokenHeaderValue);

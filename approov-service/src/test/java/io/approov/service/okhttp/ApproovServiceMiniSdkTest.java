@@ -253,20 +253,14 @@ public class ApproovServiceMiniSdkTest {
     /**
      * A header cannot be used for both token binding and secure-string
      * substitution because the token would bind the pre-substitution placeholder
-     * while the backend receives the substituted value.
+     * while the backend receives the substituted value. The first setting stays.
      */
     @Test
-    public void testBindingHeaderThenSubstitutionHeaderConflictIsRejected() {
+    public void testBindingHeaderThenSubstitutionHeaderConflictIsIgnored() {
         ApproovService.setBindingHeader("Authorization");
-
-        try {
-            ApproovService.addSubstitutionHeader("authorization", "Bearer ");
-            fail("Expected conflicting substitution header to be rejected");
-        } catch (IllegalArgumentException e) {
-            assertEquals("Header authorization cannot be used for both token binding and secure string substitution",
-                e.getMessage());
-        }
+        ApproovService.addSubstitutionHeader("authorization", "Bearer ");
         assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
+        assertEquals("Authorization", ApproovService.getBindingHeader());
     }
 
     /**
@@ -274,16 +268,9 @@ public class ApproovServiceMiniSdkTest {
      * casing.
      */
     @Test
-    public void testSubstitutionHeaderThenBindingHeaderConflictIsRejected() {
+    public void testSubstitutionHeaderThenBindingHeaderConflictIsIgnored() {
         ApproovService.addSubstitutionHeader("Authorization", "Bearer ");
-
-        try {
-            ApproovService.setBindingHeader("authorization");
-            fail("Expected conflicting binding header to be rejected");
-        } catch (IllegalArgumentException e) {
-            assertEquals("Header authorization cannot be used for both token binding and secure string substitution",
-                e.getMessage());
-        }
+        ApproovService.setBindingHeader("authorization");
         assertNull(ApproovService.getBindingHeader());
         assertEquals("Bearer ", ApproovService.getSubstitutionHeaders().get("Authorization"));
     }

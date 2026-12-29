@@ -19,6 +19,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import io.approov.mocksdk.testing.AttesterProxyController;
@@ -40,8 +41,8 @@ import okhttp3.mockwebserver.MockResponse;
  * A token or trace ID the Approov SDK
  * issued that contains a character a header cannot carry is reported as an SDK
  * problem naming the header, never as the app's configuration error, and the
- * value is never quoted. A token prefix the app set that a
- * header cannot carry is still the app's configuration error.
+ * value is never quoted. A token prefix that a header cannot carry is
+ * never set, so the request is sent with the earlier prefix.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -118,11 +119,15 @@ public class SdkUnsafeHeaderValue370Test {
     }
 
     @Test
-    public void control_anUnsafeTokenPrefixIsTheAppsConfigurationError() throws Exception {
+    public void control_anUnsafeTokenPrefixIsNeverSet() throws Exception {
         ApproovService.setTokenHeader("Authorization", "Beareré ");
-        ApproovException e = RequestPathProbe.assertFailure("prefix", probe.run(request(), false),
-                ApproovException.class);
-        assertEquals("Approov header Authorization: " + APP_CONFIG_MESSAGE, e.getMessage());
+        assertEquals("Approov-Token", ApproovService.getTokenHeader());
+        assertEquals("", ApproovService.getTokenPrefix());
+        fixture.server.enqueue(new MockResponse().setBody("ok"));
+        RequestPathProbe.assertOk("prefix", probe.run(request(), false));
+        okhttp3.mockwebserver.RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
+        assertFalse("the token is sent on the earlier header", recorded.getHeader("Approov-Token").isEmpty());
+        assertNull("not on the header of the bad setting", recorded.getHeader("Authorization"));
     }
 
     @Test
