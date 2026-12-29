@@ -348,7 +348,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testEveryTokenFetchFailureProceedsWithoutTokenAndWithStatusHeader() throws Exception {
         String[] statuses = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE",
-            "INTERNAL_ERROR", "REJECTED", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
+            "INTERNAL_ERROR", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
         for (String status : statuses) {
             reinitializeServiceWithTargetHost("");
             setDirective("{" +
@@ -613,15 +613,15 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * getLastARC reports the ARC of the most recent fetch this layer made and
-     * performs no fetch of its own. After a rejected interceptor request it returns
-     * that rejection's ARC; a following successful request replaces it.
+     * performs no fetch of its own. After a failed interceptor request it returns
+     * that failure's ARC; a following successful request replaces it.
      */
     @Test
     public void testGetLastARCReportsMostRecentFetchWithoutFetching() throws Exception {
         reinitializeServiceWithTargetHost("");
         ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         assertEquals("", ApproovService.getLastARC());
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\", \"arc\": \"REJECTARC1\"}}");
+        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
         OkHttpClient client = ApproovService.getOkHttpClient();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
@@ -709,22 +709,23 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Token Fallback Status (error status mapping)
+     * Secure string fallback status (error status mapping). A token fetch never
+     * returns REJECTED, which comes only from a secure string or a custom JWT.
      *
-     * REJECTED → ApproovFetchStatusException
+     * REJECTED → ApproovRejectionException
      */
     @Test
-    public void testFetchTokenThrowsFetchStatusExceptionForRejected() throws Exception {
+    public void testFetchSecureStringThrowsRejectionExceptionForRejected() throws Exception {
         reinitializeServiceWithTargetHost("");
         setDirective("{" +
-            "  \"operation\": \"fetchApproovToken\"," +
+            "  \"operation\": \"fetchSecureString\"," +
             "  \"response\": {" +
             "    \"status\": \"REJECTED\"" +
             "  }" +
             "}");
 
         try {
-            ApproovService.fetchToken(getTargetURL());
+            ApproovService.fetchSecureString("some-key", null);
             fail("Expected ApproovFetchStatusException");
         } catch (ApproovFetchStatusException e) {
             String msg = e.getMessage();
@@ -883,28 +884,26 @@ public class ApproovServiceMiniSdkTest {
     // ==================================================================================
 
     /**
-     * Under CLOSE_FAILURE a REJECTED token fetch fails the request with
-     * ApproovRejectionException, an ApproovException that carries the status and
-     * the ARC, and nothing reaches the server. getLastARC still reports the ARC of
-     * the rejection.
+     * Under CLOSE_FAILURE a failed token fetch fails the request with
+     * ApproovFetchStatusException, an ApproovException that carries the status,
+     * and nothing reaches the server. getLastARC still reports the ARC of the
+     * failure.
      */
     @Test
-    public void testCloseFailureRejectionFailsWithTheArcAndSendsNothing() throws Exception {
+    public void testCloseFailureFailureKeepsTheArcAndSendsNothing() throws Exception {
         reinitializeServiceWithTargetHost("");
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         AtomicInteger sent = countSentRequests();
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\", \"arc\": \"REJECTARC1\"}}");
+        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
         OkHttpClient client = ApproovService.getOkHttpClient();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
-            fail("Expected ApproovRejectionException, got " + response.code());
+            fail("Expected ApproovFetchStatusException, got " + response.code());
         } catch (ApproovException e) {
-            assertSame(e.toString(), ApproovRejectionException.class, e.getClass());
-            ApproovRejectionException rejection = (ApproovRejectionException) e;
-            assertEquals(Approov.TokenFetchStatus.REJECTED, rejection.getTokenFetchStatus());
-            assertEquals("REJECTARC1", rejection.getARC());
-            assertTrue(e.getMessage(), e.getMessage().startsWith(
-                "Approov token fetch for " + getTargetURLHost() + ": REJECTED: REJECTARC1"));
+            assertSame(e.toString(), ApproovFetchStatusException.class, e.getClass());
+            assertEquals(Approov.TokenFetchStatus.INTERNAL_ERROR,
+                ((ApproovFetchStatusException) e).getTokenFetchStatus());
+            assertEquals("Approov token fetch for " + getTargetURLHost() + ": INTERNAL_ERROR", e.getMessage());
         }
         assertEquals("nothing reaches the server", 0, sent.get());
         assertEquals("REJECTARC1", ApproovService.getLastARC());
@@ -923,7 +922,7 @@ public class ApproovServiceMiniSdkTest {
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy(getTargetURLHost()));
         AtomicInteger sent = countSentRequests();
 
-        String[] statuses = {"REJECTED", "NO_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE"};
+        String[] statuses = {"INTERNAL_ERROR", "NO_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE"};
         for (String status : statuses) {
             JSONObject reply = sendWithTokenStatus(status);
             assertNull(status, getHeader(reply, "Approov-Token"));
@@ -933,21 +932,21 @@ public class ApproovServiceMiniSdkTest {
 
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy(getTargetURLHost()));
-        assertTokenFetchAborts("REJECTED", ApproovRejectionException.class, sent);
+        assertTokenFetchAborts("INTERNAL_ERROR", ApproovFetchStatusException.class, sent);
 
         ApproovService.setRequestPolicy(null);
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
-        JSONObject reply = sendWithTokenStatus("REJECTED");
+        JSONObject reply = sendWithTokenStatus("INTERNAL_ERROR");
         assertNull(getHeader(reply, "Approov-Token"));
-        assertEquals("REJECTED", getHeader(reply, "Approov-Status"));
+        assertEquals("INTERNAL_ERROR", getHeader(reply, "Approov-Status"));
     }
 
     /**
      * Every CLOSE_FAILURE token fetch decision. SUCCESS adds the token,
      * NO_APPROOV_SERVICE no token header, UNKNOWN_URL and UNPROTECTED_URL send
      * no Approov headers. The network statuses fail the request with
-     * ApproovNetworkException, REJECTED with ApproovRejectionException and every
-     * other status with ApproovFetchStatusException, with nothing reaching the
+     * ApproovNetworkException and every other status with
+     * ApproovFetchStatusException, with nothing reaching the
      * server. BAD_URL fails too, as the policy applies before a BAD_URL request is
      * sent untouched.
      */
@@ -974,7 +973,6 @@ public class ApproovServiceMiniSdkTest {
         String[] network = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
         for (String status : network)
             assertTokenFetchAborts(status, ApproovNetworkException.class, sent);
-        assertTokenFetchAborts("REJECTED", ApproovRejectionException.class, sent);
         String[] others = {"INTERNAL_ERROR", "BAD_URL", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
         for (String status : others)
             assertTokenFetchAborts(status, ApproovFetchStatusException.class, sent);

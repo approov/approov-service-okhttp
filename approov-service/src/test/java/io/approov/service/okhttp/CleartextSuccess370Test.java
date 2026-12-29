@@ -124,7 +124,7 @@ public class CleartextSuccess370Test {
     @Test
     public void closeFailureFailsACleartextRequestToAListedHostWithBadUrlWhateverTheStatus() throws Exception {
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        for (String status : new String[] {"SUCCESS", "NO_NETWORK", "REJECTED"}) {
+        for (String status : new String[] {"SUCCESS", "NO_NETWORK", "INTERNAL_ERROR"}) {
             if (!"SUCCESS".equals(status))
                 AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                         + " \"response\": {\"status\": \"" + status + "\"}}");

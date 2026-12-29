@@ -173,7 +173,7 @@ public class LogLevels370Test {
         });
         // a failure status makes the layer check if the host is an Approov API domain, which reads the pins
         io.approov.mocksdk.testing.AttesterProxyController.setNextAttestationDirectiveJson(
-                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\"}}");
+                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         ShadowLog.reset();
         fixture.server.enqueue(new MockResponse().setBody("ok"));
         try (Response response = ApproovService.getOkHttpClient().newCall(

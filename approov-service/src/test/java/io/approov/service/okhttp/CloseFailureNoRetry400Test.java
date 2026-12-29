@@ -61,7 +61,7 @@ public class CloseFailureNoRetry400Test {
 
     @Test
     public void aFailedRequestMakesOneTokenFetchAndSendsNothing() throws Exception {
-        for (String status : new String[] {"NO_NETWORK", "REJECTED", "INTERNAL_ERROR"}) {
+        for (String status : new String[] {"NO_NETWORK", "INTERNAL_ERROR", "DISABLED"}) {
             AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                     + " \"response\": {\"status\": \"" + status + "\"}}");
             int fetches = sdk.count("fetchApproovTokenAndWait");

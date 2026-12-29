@@ -46,6 +46,8 @@ import org.robolectric.annotation.Config;
  * ApproovNetworkException, REJECTED throws ApproovRejectionException with the
  * ARC and reasons, and every other status ApproovFetchStatusException, as in the
  * other Approov Android packages. The message names the operation and the status.
+ * A token fetch never returns REJECTED, so only the secure string and custom JWT
+ * fetches are checked for it.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -99,7 +101,9 @@ public class ErrorStatus370Test {
     private void assertStatuses(String operation, String method, DirectCall call) {
         for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"})
             assertThrowsWithStatus(operation, method, call, status, ApproovNetworkException.class);
-        assertThrowsWithStatus(operation, method, call, "REJECTED", ApproovRejectionException.class);
+        // a token fetch never returns REJECTED, which comes only from a secure string or a custom JWT
+        if (!"fetchToken".equals(method))
+            assertThrowsWithStatus(operation, method, call, "REJECTED", ApproovRejectionException.class);
         for (String status : new String[] {"INTERNAL_ERROR", "DISABLED", "BAD_URL", "NO_APPROOV_SERVICE"})
             assertThrowsWithStatus(operation, method, call, status, ApproovFetchStatusException.class);
     }

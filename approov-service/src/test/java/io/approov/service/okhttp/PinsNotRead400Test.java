@@ -146,7 +146,7 @@ public class PinsNotRead400Test {
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         pinsMode = mode;
         AttesterProxyController.setNextAttestationDirectiveJson(
-                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\"}}");
+                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         LocalHttpsFixture.assertNoApproovHeaders(assertDelivered("pins that cannot be read list no host: " + mode));
     }
 

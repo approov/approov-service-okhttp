@@ -35,8 +35,8 @@ import okhttp3.Request;
 
 /**
  * The exceptions with which CLOSE_FAILURE fails a request keep their Approov form through OkHttp, whether the call
- * is executed or enqueued: ApproovNetworkException for a network status, ApproovRejectionException for REJECTED, and
- * each is an ApproovFetchStatusException carrying the status. A secure string fetch failure never fails a request,
+ * is executed or enqueued: ApproovNetworkException for a network status and ApproovFetchStatusException for every
+ * other status, each carrying the status. A token fetch never returns REJECTED. A secure string fetch failure never fails a request,
  * under either request policy.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -91,7 +91,6 @@ public class CloseFailureExceptionType400Test {
     @Test
     public void closeFailureFailuresKeepTheirType() throws Exception {
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        assertFailure("token REJECTED", ApproovRejectionException.class, Approov.TokenFetchStatus.REJECTED);
         assertFailure("token NO_NETWORK", ApproovNetworkException.class, Approov.TokenFetchStatus.NO_NETWORK);
         assertFailure("token INTERNAL_ERROR", ApproovFetchStatusException.class,
                 Approov.TokenFetchStatus.INTERNAL_ERROR);

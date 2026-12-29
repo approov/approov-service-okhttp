@@ -176,7 +176,7 @@ public class CleartextBadUrl371Test {
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         assertSentAsWritten("CLOSE_FAILURE", "NO_APPROOV_SERVICE");
         TestSigning.installAlwaysProceed();
-        assertSentAsWritten("signing", "REJECTED");
+        assertSentAsWritten("signing", "INTERNAL_ERROR");
     }
 
     @Test

@@ -119,12 +119,12 @@ public class NoLayerPrefetch370Test {
         // method whose SDK call threw (no result, no ARC) leaves none behind
         ApproovService.initialize(context, CONFIG);
         AttesterProxyController.setNextAttestationDirectiveJson(
-                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARC-1\"}}");
+                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"ARC-1\"}}");
         try {
             ApproovService.fetchToken("https://api.example.com/");
-            fail("REJECTED must throw from fetchToken");
+            fail("INTERNAL_ERROR must throw from fetchToken");
         } catch (ApproovFetchStatusException e) {
-            assertEquals(io.approov.sdk.Approov.TokenFetchStatus.REJECTED, e.getTokenFetchStatus());
+            assertEquals(io.approov.sdk.Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
         }
         assertEquals("ARC-1", ApproovService.getLastARC());
 

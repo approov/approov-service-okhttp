@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config;
 
 /**
  * The message of a REJECTED failure adds the ARC and the rejection reasons only when the SDK gives them, so it
- * never says "null".
+ * never says "null". A token fetch never returns REJECTED, so a secure string fetch gives the rejection here.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -51,12 +51,12 @@ public class RejectionMessage400Test {
         ApproovService.reset();
     }
 
-    // a direct token fetch that the SDK rejects with the given response fields
+    // a direct secure string fetch that the SDK rejects with the given response fields
     private ApproovRejectionException rejection(String fields) throws Exception {
-        AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
+        AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchSecureString\","
                 + " \"response\": {\"status\": \"REJECTED\"" + fields + "}}");
         try {
-            ApproovService.fetchToken(fixture.server.url("/p").toString());
+            ApproovService.fetchSecureString("some-key", null);
             throw new AssertionError("the fetch must be rejected");
         } catch (ApproovRejectionException e) {
             return e;
@@ -65,7 +65,7 @@ public class RejectionMessage400Test {
 
     // the message adds the ARC and the reasons that the exception carries, leaving out an absent one
     private static void assertMessage(ApproovRejectionException e) {
-        String expected = "fetchToken: REJECTED";
+        String expected = "fetchSecureString lookup for some-key: REJECTED";
         String separator = ": ";
         for (String part : new String[] {e.getARC(), e.getRejectionReasons()}) {
             if ((part != null) && !part.isEmpty()) {
@@ -79,7 +79,7 @@ public class RejectionMessage400Test {
 
     @Test
     public void theArcAndTheReasonsAreAddedOnlyWhenGiven() throws Exception {
-        assertEquals("fetchToken: REJECTED: ARC5 root",
+        assertEquals("fetchSecureString lookup for some-key: REJECTED: ARC5 root",
                 rejection(", \"arc\": \"ARC5\", \"rejectionReasons\": \"root\"").getMessage());
         assertMessage(rejection(", \"arc\": \"ARC6\""));
         assertMessage(rejection(", \"rejectionReasons\": \"root\""));

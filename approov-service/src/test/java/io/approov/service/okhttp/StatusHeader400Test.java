@@ -145,7 +145,7 @@ public class StatusHeader400Test {
         LocalHttpsFixture.assertNoApproovHeaders(recorded);
 
         // a failure status for a host that is not listed
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         recorded = send(client, fixture.otherUrl("/unlisted"), fixture.otherServer);
         LocalHttpsFixture.assertNoApproovHeaders(recorded);
 

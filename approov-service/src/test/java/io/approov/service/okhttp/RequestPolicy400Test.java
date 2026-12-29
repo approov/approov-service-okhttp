@@ -57,7 +57,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 @Config(manifest = Config.NONE)
 public class RequestPolicy400Test {
     private static final String[] NETWORK = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
-    private static final String[] OTHER = {"REJECTED", "INTERNAL_ERROR", "DISABLED", "NO_NETWORK_PERMISSION",
+    private static final String[] OTHER = {"INTERNAL_ERROR", "DISABLED", "NO_NETWORK_PERMISSION",
             "MISSING_LIB_DEPENDENCY"};
 
     private TwoProtectedOrigins two;
@@ -189,7 +189,7 @@ public class RequestPolicy400Test {
             ApproovService.setRequestPolicy(spelling, ApproovRequestPolicy.CLOSE_FAILURE);
             assertSame(spelling, ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy("localhost"));
             assertSame(spelling, ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy("LOCALHOST."));
-            TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+            TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
             IOException e = failed(client, two.a.url("/p"));
             assertTrue(spelling + ": " + e, e instanceof ApproovFetchStatusException);
             ApproovService.setRequestPolicy(spelling, null);
@@ -216,26 +216,25 @@ public class RequestPolicy400Test {
     }
 
     @Test
-    public void getLastARCReturnsTheArcOfARejectedRequest() throws Exception {
+    public void getLastARCReturnsTheArcOfAFailedRequest() throws Exception {
         startTwo();
         OkHttpClient client = ApproovService.getOkHttpClient();
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
-                + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARCREJECTEDONE\"}}");
+                + " \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"ARCFAILEDONE\"}}");
         RecordedRequest recorded = send(client, two.a.url("/p"), two.a);
-        assertEquals("REJECTED", recorded.getHeader("Approov-Status"));
-        assertEquals("ARCREJECTEDONE", ApproovService.getLastARC());
+        assertEquals("INTERNAL_ERROR", recorded.getHeader("Approov-Status"));
+        assertEquals("ARCFAILEDONE", ApproovService.getLastARC());
 
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
-                + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARCREJECTEDTWO\"}}");
+                + " \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"ARCFAILEDTWO\"}}");
         IOException e = failed(client, two.a.url("/p"));
-        assertTrue(e.toString(), e instanceof ApproovRejectionException);
-        assertEquals("ARCREJECTEDTWO", ((ApproovRejectionException) e).getARC());
-        assertEquals("ARCREJECTEDTWO", ApproovService.getLastARC());
+        assertTrue(e.toString(), e instanceof ApproovFetchStatusException);
+        assertEquals("ARCFAILEDTWO", ApproovService.getLastARC());
     }
 
     @Test
-    public void aPolicyChangeDuringACallDoesNotChangeThatCall() throws Exception {
+    public void aPolicyChangeDuringACallAppliesToItsNextAttempt() throws Exception {
         startTwo();
         // an app network interceptor changes the policy once the first attempt has its response, which is a
         // redirect, and makes the token fetch of the follow-up fail
@@ -244,25 +243,20 @@ public class RequestPolicy400Test {
             Response response = chain.proceed(chain.request());
             if (response.isRedirect() && changed.compareAndSet(false, true)) {
                 ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-                TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+                TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
             }
             return response;
         }));
         OkHttpClient client = ApproovService.getOkHttpClient();
         two.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
-        two.a.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = client.newCall(new Request.Builder().url(two.a.url("/first")).build()).execute()) {
-            assertEquals("the call keeps ALWAYS_PROCEED", 200, response.code());
-        }
+        two.a.enqueue(new MockResponse().setBody("must-not-be-sent"));
+        IOException failure = failed(client, two.a.url("/first"));
+        assertTrue("the redirect fails under CLOSE_FAILURE: " + failure, failure instanceof ApproovFetchStatusException);
         assertTrue(changed.get());
-        two.a.takeRequest(5, TimeUnit.SECONDS);
-        RecordedRequest followUp = two.a.takeRequest(5, TimeUnit.SECONDS);
-        assertNotNull(followUp);
-        assertEquals("/next", followUp.getPath());
-        assertEquals("REJECTED", followUp.getHeader("Approov-Status"));
+        assertEquals("the redirect is not sent", 1, two.a.getRequestCount());
 
-        // a call that starts after the change uses it
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        // a call that starts after the change uses it too
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         IOException e = failed(client, two.a.url("/after"));
         assertTrue(e.toString(), e instanceof ApproovFetchStatusException);
     }
@@ -304,12 +298,12 @@ public class RequestPolicy400Test {
         startTwo();
         // ALWAYS_PROCEED does not make a direct method return on a failure status
         ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         try {
             ApproovService.fetchToken(two.a.url("/p").toString());
-            org.junit.Assert.fail("fetchToken must throw on REJECTED");
-        } catch (ApproovRejectionException e) {
-            assertSame(Approov.TokenFetchStatus.REJECTED, e.getTokenFetchStatus());
+            org.junit.Assert.fail("fetchToken must throw on INTERNAL_ERROR");
+        } catch (ApproovFetchStatusException e) {
+            assertSame(Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
         }
         // NO_APPROOV_SERVICE is a failure for a direct method too, while UNKNOWN_KEY means no secure string
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "NO_APPROOV_SERVICE");

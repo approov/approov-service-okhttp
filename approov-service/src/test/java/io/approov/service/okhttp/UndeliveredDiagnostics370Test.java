@@ -177,11 +177,11 @@ public class UndeliveredDiagnostics370Test {
 
     @Test
     public void closeFailureForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
-        // CLOSE_FAILURE does not apply to REJECTED for a host that is not an Approov API domain
+        // CLOSE_FAILURE does not apply to a failure for a host that is not an Approov API domain
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
-                + " \"response\": {\"status\": \"REJECTED\"}}");
+                + " \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
         try (Response response = ApproovService.getOkHttpClient().newCall(
@@ -190,7 +190,7 @@ public class UndeliveredDiagnostics370Test {
         }
         boolean logged = false;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
-            if (item.msg.startsWith("Approov token fetch for 127.0.0.1: REJECTED")
+            if (item.msg.startsWith("Approov token fetch for 127.0.0.1: INTERNAL_ERROR")
                     && item.msg.endsWith("not an Approov API domain, proceeding untouched")) {
                 assertEquals("logged above DEBUG: " + item.msg, android.util.Log.DEBUG, item.type);
                 logged = true;
@@ -203,7 +203,7 @@ public class UndeliveredDiagnostics370Test {
     public void nothingIsLoggedAtInfo() throws Exception {
         // INFO is the default level
         ApproovService.setLoggingLevel(ApproovLogLevel.INFO);
-        send("fetchApproovToken", "REJECTED");
+        send("fetchApproovToken", "INTERNAL_ERROR");
         assertTrue("logged at INFO: " + messages(diagnostics()), diagnostics().isEmpty());
         assertNoLineNaming("Api-Key");
         send("fetchSecureString", "REJECTED");
