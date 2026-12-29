@@ -40,7 +40,8 @@ import okhttp3.Request;
 /**
  * A signature that cannot be produced is logged once per process at a visible level, and at debug level after
  * that, for each kind. The request is signed with the other signature, or goes unsigned. A request that is left
- * unsigned because its signature base cannot be built is logged in the same way.
+ * unsigned because its signature base cannot be built is logged in the same way. A missing account signature for a
+ * token without an mskid claim, as for an account without a message signing secret, is logged at debug level only.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -121,6 +122,72 @@ public class MissingSignatureLogging371Test {
         assertEquals(levels(Log.WARN), levels("install signature"));
         sign();
         assertEquals(levels(Log.DEBUG), levels("install signature"));
+    }
+
+    // a token with the given claims, in the form of a JWT; the signature part is not checked
+    private static String token(String claims) {
+        java.util.Base64.Encoder encoder = java.util.Base64.getUrlEncoder().withoutPadding();
+        return encoder.encodeToString("{\"alg\":\"HS256\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                + "." + encoder.encodeToString(claims.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".c2ln";
+    }
+
+    @Test
+    public void aMissingAccountSignatureForATokenWithoutMskidIsDebugOnly() throws Exception {
+        accountMissing = true;
+        Request signed = sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\",\"exp\":1}")).build());
+        assertEquals("the install signature only", "install", members(signed.header("Signature")));
+        assertEquals(levels(Log.DEBUG), levels("account signature"));
+        sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\",\"exp\":1}")).build());
+        assertEquals(levels(Log.DEBUG), levels("account signature"));
+    }
+
+    @Test
+    public void aMissingAccountSignatureForATokenWithMskidIsWarnedOnce() throws Exception {
+        accountMissing = true;
+        Request signed = sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\",\"mskid\":\"key1\"}")).build());
+        assertEquals("the install signature only", "install", members(signed.header("Signature")));
+        assertEquals(levels(Log.WARN), levels("account signature"));
+    }
+
+    @Test
+    public void aMissingAccountSignatureForATokenWithoutMskidAfterAPrefixIsDebugOnly() throws Exception {
+        accountMissing = true;
+        ApproovRequestMutations changes = new ApproovRequestMutations();
+        changes.setTokenHeaderKey("Authorization");
+        changes.setTokenHeaderPrefix("Bearer ");
+        ApproovMessageSigning.sign(new Request.Builder().url("https://localhost/data")
+                .header("Authorization", "Bearer " + token("{\"did\":\"device\"}")).build(), changes);
+        assertEquals(levels(Log.DEBUG), levels("account signature"));
+    }
+
+    @Test
+    public void aRequestWithAMskidlessTokenAndNoSignatureIsStillAnError() throws Exception {
+        installMissing = true;
+        accountMissing = true;
+        Request unsigned = sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\"}")).build());
+        assertNull(unsigned.header("Signature"));
+        boolean error = false;
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            if ((item.type == Log.ERROR) && item.msg.startsWith("Message signing: no signature produced"))
+                error = true;
+        }
+        assertTrue("the unsigned request is an error", error);
+        ShadowLog.reset();
+    }
+
+    // the names of the members of a Signature header, separated by commas
+    private static String members(String signature) {
+        StringBuilder names = new StringBuilder();
+        for (String member : signature.split(",\\s*")) {
+            if (names.length() > 0)
+                names.append(",");
+            names.append(member.substring(0, member.indexOf('=')));
+        }
+        return names.toString();
     }
 
     @Test

@@ -21,6 +21,8 @@ import android.util.Base64;
 
 import io.approov.util.okhttp.tink.subtle.EllipticCurves;
 
+import org.json.JSONObject;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -57,7 +59,9 @@ import okio.Okio;
  * the token, trace and status headers that the layer added, Authorization, Content-Length and Content-Type when the
  * request carries them, and Content-Digest when a digest of the body can be computed. Each signature has created and
  * an expires 15 seconds later. A signature that cannot be produced is left out and the request goes ahead with the
- * other one, or unsigned, since your backend API is the enforcement point. Signing never fails a request.
+ * other one, or unsigned, since your backend API is the enforcement point. Signing never fails a request. The SDK
+ * gives no account signature if the account has no message signing secret, and the token then has no mskid claim,
+ * so that case is logged at debug level only.
  */
 final class ApproovMessageSigning {
     // logging tag
@@ -215,7 +219,14 @@ final class ApproovMessageSigning {
         for (Map.Entry<String, String> entry : missing.entrySet()) {
             String line = "Message signing: " + entry.getKey() + " signature " + entry.getValue()
                     + ", signed without it";
-            AtomicBoolean logged = SIG_ID_INSTALL.equals(entry.getKey()) ? installMissingLogged : accountMissingLogged;
+            boolean install = SIG_ID_INSTALL.equals(entry.getKey());
+            if (!install && (hasMskidClaim(request, changes) == Boolean.FALSE)) {
+                // an account without a message signing secret gets no account signature, and its token has no
+                // mskid claim, so this is not a problem
+                ApproovLog.d(TAG, line + ", the token has no mskid claim");
+                continue;
+            }
+            AtomicBoolean logged = install ? installMissingLogged : accountMissingLogged;
             if (ApproovLog.isEnabled(ApproovLogLevel.WARNING) && logged.compareAndSet(false, true))
                 ApproovLog.w(TAG, line);
             else
@@ -229,6 +240,35 @@ final class ApproovMessageSigning {
                 .header("Signature", Dictionary.valueOf(signatures).serialize())
                 .header("Signature-Input", Dictionary.valueOf(signatureInputs).serialize())
                 .build();
+    }
+
+    /**
+     * Determines if the Approov token of a request has an mskid claim, which the token has only if the account has a
+     * message signing secret. The token is never logged.
+     *
+     * @param request is the request that carries the token header
+     * @param changes is the protection the Approov interceptor applied to it
+     * @return TRUE if the claims have mskid, FALSE if they do not, or null if the claims cannot be read, as for an
+     * encrypted token
+     */
+    static Boolean hasMskidClaim(Request request, ApproovRequestMutations changes) {
+        try {
+            String value = request.header(changes.getTokenHeaderKey());
+            if (value == null)
+                return null;
+            String prefix = changes.getTokenHeaderPrefix();
+            String token = ((prefix != null) && value.startsWith(prefix)) ? value.substring(prefix.length()) : value;
+            String[] parts = token.split("\\.", -1);
+            if (parts.length != 3)
+                return null;
+            byte[] payload = Base64.decode(parts[1], Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+            JSONObject claims = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+            return claims.has("mskid");
+        } catch (Exception e) {
+            // claims that cannot be read are reported as unknown, and the exception is not kept as it can quote the
+            // token
+            return null;
+        }
     }
 
     /**
