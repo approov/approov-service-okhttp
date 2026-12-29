@@ -799,14 +799,13 @@ public class ApproovService {
     }
 
     /**
-     * Rebuilds the pins if a token fetch result indicates a dynamic configuration update, or that the SDK
-     * requires the current pins to be applied without a configuration change.
+     * Fetches the dynamic configuration if a fetch result reports a configuration change.
      *
-     * @param approovResults is the token fetch result
+     * @param approovResults is the fetch result
+     * @return true if the fetch reports a configuration change, false otherwise
      * @throws ApproovException if the SDK fails to provide the configuration
      */
-    static void updatePinsIfConfigChanged(Approov.TokenFetchResult approovResults) throws ApproovException {
-        // fetch any updated dynamic configuration
+    private static boolean fetchConfigIfChanged(Approov.TokenFetchResult approovResults) throws ApproovException {
         boolean configChanged = approovResults.isConfigChanged();
         if (configChanged) {
             try {
@@ -816,6 +815,40 @@ public class ApproovService {
             }
             ApproovLog.d(TAG, "Dynamic configuration updated");
         }
+        return configChanged;
+    }
+
+    /**
+     * Reads the pins from the SDK after a token fetch, whatever the fetch reports, as another Approov package in the
+     * same app can receive the report of a change first. Pins that are the same as those in use change nothing and
+     * log nothing. The dynamic configuration is fetched only if the fetch reports a configuration change.
+     *
+     * @param approovResults is the token fetch result
+     * @throws ApproovException if the SDK fails to provide the configuration
+     */
+    static void updatePinsAfterTokenFetch(Approov.TokenFetchResult approovResults) throws ApproovException {
+        fetchConfigIfChanged(approovResults);
+
+        // pins that cannot be read never fail the request, as the pin check reads them again and the connection
+        // uses OS trust while they cannot be read
+        try {
+            if (rebuildPins())
+                ApproovLog.d(TAG, "Pins updated");
+        } catch (ApproovException e) {
+            ApproovLog.d(TAG, "Pins not read: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Rebuilds the pins if a secure string or custom JWT fetch result indicates a dynamic configuration update, or
+     * that the SDK requires the current pins to be applied without a configuration change.
+     *
+     * @param approovResults is the fetch result
+     * @throws ApproovException if the SDK fails to provide the configuration
+     */
+    static void updatePinsIfConfigChanged(Approov.TokenFetchResult approovResults) throws ApproovException {
+        // fetch any updated dynamic configuration
+        boolean configChanged = fetchConfigIfChanged(approovResults);
 
         // rebuild the pins once if either is indicated; pins that cannot be read never fail the request, as the
         // pin check reads them again and the connection uses OS trust while they cannot be read
@@ -1234,7 +1267,7 @@ public class ApproovService {
     public static String fetchToken(String url) throws ApproovException {
         requireProtection("fetchToken");
         // fetch the Approov token
-        Approov.TokenFetchResult approovResults = directFetch("fetchApproovTokenAndWait",
+        Approov.TokenFetchResult approovResults = directFetch("fetchApproovTokenAndWait", true,
                 () -> Approov.fetchApproovTokenAndWait(url));
         ApproovLog.d(TAG, "fetchToken: " + approovResults.getStatus());
         if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
@@ -1307,7 +1340,7 @@ public class ApproovService {
             type = "definition";
 
         // fetch any secure string keyed by the value, catching any exceptions the SDK might throw
-        Approov.TokenFetchResult approovResults = directFetch("fetchSecureStringAndWait",
+        Approov.TokenFetchResult approovResults = directFetch("fetchSecureStringAndWait", false,
                 () -> Approov.fetchSecureStringAndWait(key, newDef));
         ApproovLog.d(TAG, "fetchSecureString " + type + " for " + key + ": " + approovResults.getStatus());
         // UNKNOWN_KEY means that no secure string is defined for the key, which is not a failure
@@ -1332,7 +1365,7 @@ public class ApproovService {
     public static String fetchCustomJWT(String payload) throws ApproovException {
         requireProtection("fetchCustomJWT");
         // fetch the custom JWT catching any exceptions the SDK might throw
-        Approov.TokenFetchResult approovResults = directFetch("fetchCustomJWTAndWait",
+        Approov.TokenFetchResult approovResults = directFetch("fetchCustomJWTAndWait", false,
                 () -> Approov.fetchCustomJWTAndWait(payload));
         ApproovLog.d(TAG, "fetchCustomJWT: " + approovResults.getStatus());
         if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
@@ -1375,11 +1408,13 @@ public class ApproovService {
      * that returns no result, is thrown as an ApproovException and leaves no ARC.
      *
      * @param call is the name of the SDK method, for the exception message
+     * @param tokenFetch is true for a token fetch, after which the pins are always read
      * @param fetch is the SDK call
      * @return the fetch result, never null
      * @throws ApproovException if the SDK throws or returns no result
      */
-    private static Approov.TokenFetchResult directFetch(String call, DirectFetch fetch) throws ApproovException {
+    private static Approov.TokenFetchResult directFetch(String call, boolean tokenFetch, DirectFetch fetch)
+            throws ApproovException {
         Approov.TokenFetchResult approovResults;
         try {
             approovResults = fetch.fetch();
@@ -1393,8 +1428,11 @@ public class ApproovService {
         }
         recordLastARC(approovResults);
 
-        // a configuration change reported on any fetch updates the pins that the clients apply
-        updatePinsIfConfigChanged(approovResults);
+        // the pins are read after every token fetch, and after any other fetch that reports a change
+        if (tokenFetch)
+            updatePinsAfterTokenFetch(approovResults);
+        else
+            updatePinsIfConfigChanged(approovResults);
         return approovResults;
     }
 
@@ -1439,21 +1477,22 @@ public class ApproovService {
      * protection is enabled. The pins are built without holding the ApproovService lock, so that the lock
      * order is always ApproovService then ApproovPins.
      *
+     * @return true if the pins in use changed, false if the SDK gave the same pins
      * @throws ApproovException if the SDK fails to provide pins that the layer can use, in which case the pins
      * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
      * read; it is not logged here, so the caller logs it
      */
-    static void rebuildPins() throws ApproovException {
+    static boolean rebuildPins() throws ApproovException {
         ApproovPins pins;
         synchronized (ApproovService.class) {
             if (approovPins == null) {
                 // new Approov pins are built from the SDK as they are constructed
                 getApproovPins();
-                return;
+                return true;
             }
             pins = approovPins;
         }
-        pins.buildPins();
+        return pins.buildPins();
     }
 
     /**
@@ -1763,8 +1802,8 @@ class ApproovInterceptor implements Interceptor {
             ApproovLog.d(TAG, "Token for " + (appQuery ? ApproovLog.loggableURL(url) : url.host()) + ": "
                     + approovResults.getLoggableToken());
 
-        // force a pinning rebuild if there is any dynamic config update
-        ApproovService.updatePinsIfConfigChanged(approovResults);
+        // the pins are read after every token fetch, so that a change another Approov package received is applied
+        ApproovService.updatePinsAfterTokenFetch(approovResults);
 
         // a call canceled during the fetch is not sent
         checkCanceled(call, "during the token fetch", url);
@@ -2263,6 +2302,9 @@ class ApproovPins {
     // the OS trust only hosts that have already been warned about
     private final Set<String> warnedOsTrustOnlyHosts = new HashSet<>();
 
+    // a copy of the pin set from which the pins in use were built, or null if no pins are held
+    private Map<String, List<String>> pinsInUse = null;
+
     /**
      * Constructs the Approov pins. If the SDK fails to provide the pins then they are read again
      * before the next connection check.
@@ -2279,16 +2321,17 @@ class ApproovPins {
      * Rebuild the pinning configuration. This is called when the dynamic configuration changes and we
      * need to update the pinning information, and the next connection check uses the new pins.
      *
+     * @return true if the pins in use changed, false if the SDK gave the same pins as those in use
      * @throws ApproovException if the SDK fails to provide pins that the layer can use, in which case the pins
      * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
      * read; it is not logged here, so the caller logs it
      */
-    public void buildPins() throws ApproovException {
+    public boolean buildPins() throws ApproovException {
         // read the protection state before taking this lock, as the lock order is always ApproovService then
         // ApproovPins
         boolean protectionEnabled = ApproovService.isApproovProtectionEnabled();
         synchronized (this) {
-            buildPinsLocked(protectionEnabled);
+            return buildPinsLocked(protectionEnabled);
         }
     }
 
@@ -2296,9 +2339,10 @@ class ApproovPins {
      * Rebuilds the pinning configuration while holding the lock.
      *
      * @param protectionEnabled is true if Approov protection is enabled
+     * @return true if the pins in use changed, false otherwise
      * @throws ApproovException if the SDK fails to provide pins that the layer can use
      */
-    private void buildPinsLocked(boolean protectionEnabled) throws ApproovException {
+    private boolean buildPinsLocked(boolean protectionEnabled) throws ApproovException {
         CertificatePinner.Builder pinBuilder = new CertificatePinner.Builder();
         if (!protectionEnabled) {
             // before initialization and in bypass mode no Approov pinning is applied and the SDK is not asked
@@ -2306,7 +2350,8 @@ class ApproovPins {
             certificatePinner = pinBuilder.build();
             osTrustOnlyHosts = Collections.emptySet();
             rebuildRequired = false;
-            return;
+            pinsInUse = null;
+            return false;
         }
         Set<String> osTrustOnly = new HashSet<>();
         Set<String> pinnedHosts = new HashSet<>();
@@ -2318,6 +2363,10 @@ class ApproovPins {
         }
         if (allPins == null)
             throw pinsNotRead(new ApproovException("Approov SDK getPins returned no pins"));
+
+        // the same pins as those in use change nothing
+        if (!rebuildRequired && allPins.equals(pinsInUse))
+            return false;
         CertificatePinner pinner;
         try {
             pinner = buildPinner(allPins, osTrustOnly, pinnedHosts);
@@ -2332,6 +2381,13 @@ class ApproovPins {
         osTrustOnly.removeAll(pinnedHosts);
         osTrustOnlyHosts = osTrustOnly;
         rebuildRequired = false;
+
+        // a copy is kept, so that a later change to the map of the SDK is never taken for the pins in use
+        Map<String, List<String>> copy = new HashMap<>();
+        for (Map.Entry<String, List<String>> entry : allPins.entrySet())
+            copy.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        pinsInUse = copy;
+        return true;
     }
 
     /**
@@ -2392,6 +2448,7 @@ class ApproovPins {
         certificatePinner = new CertificatePinner.Builder().build();
         osTrustOnlyHosts = Collections.emptySet();
         rebuildRequired = true;
+        pinsInUse = null;
     }
 
     // normalizes a host as the pins are looked up, in lowercase with one trailing dot removed

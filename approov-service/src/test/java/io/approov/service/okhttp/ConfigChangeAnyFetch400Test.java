@@ -39,7 +39,8 @@ import okhttp3.mockwebserver.MockResponse;
 /**
  * A configuration change that the SDK reports on any fetch makes the layer fetch the new configuration and read
  * the pins again: a direct token, secure string or custom JWT fetch, and a secure string fetch on the request
- * path, as well as the token fetch of the request.
+ * path, as well as the token fetch of the request. The pins are read after every token fetch, also without a
+ * change, while a secure string or custom JWT fetch without a change reads them not.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -130,6 +131,31 @@ public class ConfigChangeAnyFetch400Test {
     public void aDirectCustomJWTFetchReadsTheNewPins() throws Exception {
         assertConfigFetchedAndPinsRead("custom JWT", () ->
                 assertEquals("jwt", ApproovService.fetchCustomJWT("{}")));
+    }
+
+    @Test
+    public void aTokenFetchWithoutAChangeReadsThePinsAndFetchesNoConfiguration() throws Exception {
+        changeOn = "";
+        int configFetches = sdk.count("fetchConfig");
+        int pinReads = sdk.count("getPins");
+        ApproovService.fetchToken(fixture.server.url("/p").toString());
+        assertEquals("no configuration fetch: " + sdk.snapshot(), configFetches, sdk.count("fetchConfig"));
+        assertEquals("one read of the pins: " + sdk.snapshot(), pinReads + 1, sdk.count("getPins"));
+    }
+
+    @Test
+    public void aSecureStringOrCustomJWTFetchWithoutAChangeReadsNoPins() throws Exception {
+        changeOn = "";
+        int configFetches = sdk.count("fetchConfig");
+        int pinReads = sdk.count("getPins");
+        ApproovService.fetchSecureString("some-key", null);
+        try {
+            ApproovService.fetchCustomJWT("{}");
+        } catch (ApproovException e) {
+            // only the reads of the pins matter here, not the status of the fetch
+        }
+        assertEquals("no read of the pins: " + sdk.snapshot(), pinReads, sdk.count("getPins"));
+        assertEquals("no configuration fetch: " + sdk.snapshot(), configFetches, sdk.count("fetchConfig"));
     }
 
     @Test

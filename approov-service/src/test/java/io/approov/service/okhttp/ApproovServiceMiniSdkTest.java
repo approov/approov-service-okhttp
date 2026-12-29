@@ -1247,12 +1247,13 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Dynamic Pinning Updates: with neither isConfigChanged nor isForceApplyPins
-     * set, the pins already held are kept: the SDK is not asked for pins and the
-     * pending dummy pins are never applied.
+     * Dynamic Pinning Updates: the pins are read after every token fetch, also
+     * with neither isConfigChanged nor isForceApplyPins set, as another Approov
+     * package in the app can receive the report of a change first. New pins are
+     * used by the request, and fetchConfig is not called.
      */
     @Test
-    public void testNoConfigChangeOrForceApplyPinsKeepsPins() throws Exception {
+    public void testPinsAreReadAfterEveryTokenFetch() throws Exception {
         assertFalse(ApproovService.getCertificatePinner().getPins().isEmpty());
         RecordingSdk sdk = RecordingSdk.install();
         OkHttpClient client = ApproovService.getOkHttpClient();
@@ -1262,10 +1263,37 @@ public class ApproovServiceMiniSdkTest {
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"SUCCESS\"," +
             " \"configChanged\": false, \"forceApplyPins\": false}}");
         try (Response response = client.newCall(request).execute()) {
+            fail("Expected a pinning failure against the new pins, got " + response.code());
+        } catch (javax.net.ssl.SSLPeerUnverifiedException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+        }
+        assertEquals(1, sdk.count("getPins"));
+        assertEquals(0, sdk.count("fetchConfig"));
+    }
+
+    /**
+     * Dynamic Pinning Updates: pins that are the same as those in use change
+     * nothing and log nothing.
+     */
+    @Test
+    public void testSamePinsChangeNothingAndLogNothing() throws Exception {
+        ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
+        OkHttpClient client = ApproovService.getOkHttpClient();
+        Request request = new Request.Builder().url(getTargetURL()).get().build();
+        try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
         }
-        assertEquals(0, sdk.count("getPins"));
-        assertEquals(0, sdk.count("fetchConfig"));
+        CertificatePinner before = ApproovService.getCertificatePinner();
+        assertFalse(before.getPins().isEmpty());
+        RecordingSdk sdk = RecordingSdk.install();
+        org.robolectric.shadows.ShadowLog.reset();
+        try (Response response = client.newCall(request).execute()) {
+            assertEquals(200, response.code());
+        }
+        assertEquals("the pins are read", 1, sdk.count("getPins"));
+        assertSame("the pins in use are kept", before, ApproovService.getCertificatePinner());
+        for (org.robolectric.shadows.ShadowLog.LogItem item : org.robolectric.shadows.ShadowLog.getLogs())
+            assertFalse(item.msg, item.msg.contains("Pins"));
     }
 
     // ==================================================================================
@@ -2421,9 +2449,9 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         AtomicInteger rebuilds = new AtomicInteger();
         ApproovPins interceptor = new ApproovPins() {
-            @Override public synchronized void buildPins() throws ApproovException {
+            @Override public synchronized boolean buildPins() throws ApproovException {
                 rebuilds.incrementAndGet();
-                super.buildPins();
+                return super.buildPins();
             }
         };
         // the test scenario provides no pins for the host, so install a pinner holding the
