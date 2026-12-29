@@ -311,13 +311,13 @@ public class ApproovServiceMiniSdkTest {
      * Missing Artifacts Fallback
      *
      * When the Approov service is unavailable (NO_APPROOV_SERVICE), the request
-     * proceeds with the token header carrying an empty token, with the trace ID
+     * proceeds without the token header, with the trace ID
      * the SDK supplies with the failure, and with the status header carrying the
      * status name. With the status header turned off, only the status header is
      * not sent.
      */
     @Test
-    public void testUpdateRequestNoApproovServiceProceedsWithEmptyTokenHeader() throws Exception {
+    public void testUpdateRequestNoApproovServiceProceedsWithoutTokenHeader() throws Exception {
         reinitializeServiceWithTargetHost("");
         setDirective("{" +
             "  \"operation\": \"fetchApproovToken\"," +
@@ -331,8 +331,8 @@ public class ApproovServiceMiniSdkTest {
         Request request = new Request.Builder().url(getTargetURL()).build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            // NO_APPROOV_SERVICE proceeds with an empty token header, the trace ID and the status of the failure
-            assertEquals("", getHeader(reply, "Approov-Token"));
+            // NO_APPROOV_SERVICE proceeds without the token header, with the trace ID and the status of the failure
+            assertNull(getHeader(reply, "Approov-Token"));
             assertEquals("trace-no-service", getHeader(reply, "Approov-TraceID"));
             assertEquals("NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
         }
@@ -341,7 +341,7 @@ public class ApproovServiceMiniSdkTest {
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
+            assertNull(getHeader(reply, "Approov-Token"));
             assertNotNull(getHeader(reply, "Approov-TraceID"));
             assertNull("the status header is off", getHeader(reply, "Approov-Status"));
         }
@@ -352,14 +352,14 @@ public class ApproovServiceMiniSdkTest {
     // ==================================================================================
 
     /**
-     * Under ALWAYS_PROCEED every token fetch failure status proceeds with the token
-     * header carrying an empty token, with the trace ID the SDK supplies, and with
+     * Under ALWAYS_PROCEED every token fetch failure status proceeds without the
+     * token header, with the trace ID the SDK supplies, and with
      * the status header carrying the SDK status name. The status never goes in the
      * token header. BAD_URL, UNKNOWN_URL and UNPROTECTED_URL proceed with no Approov
      * header at all.
      */
     @Test
-    public void testEveryTokenFetchFailureProceedsWithEmptyTokenAndStatusHeader() throws Exception {
+    public void testEveryTokenFetchFailureProceedsWithoutTokenAndWithStatusHeader() throws Exception {
         String[] statuses = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE",
             "INTERNAL_ERROR", "REJECTED", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
         for (String status : statuses) {
@@ -378,7 +378,7 @@ public class ApproovServiceMiniSdkTest {
             try (Response response = client.newCall(request).execute()) {
                 assertEquals(status, 200, response.code());
                 JSONObject reply = new JSONObject(response.body().string());
-                assertEquals(status, "", getHeader(reply, "Approov-Token"));
+                assertNull(status, getHeader(reply, "Approov-Token"));
                 assertNotNull(status, getHeader(reply, "Approov-TraceID"));
                 assertEquals(status, status, getHeader(reply, "Approov-Status"));
             }
@@ -423,8 +423,8 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * The status header is "Approov-Status" by default. A failed fetch puts the
-     * status in the status header and only the configured prefix (an empty token)
-     * in the configured token header. The status header can be renamed, and set to
+     * status in the status header and adds no configured token header, also with
+     * a prefix. The status header can be renamed, and set to
      * null to turn it off.
      */
     @Test
@@ -436,14 +436,13 @@ public class ApproovServiceMiniSdkTest {
         OkHttpClient client = ApproovService.getOkHttpClient();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
-        // the default status header; the token header has the prefix and an empty token (the trailing space of
-        // the prefix is not kept on the wire)
+        // the default status header, and no token header with the prefix
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
             assertNull(getHeader(reply, "Approov-Token"));
-            assertEquals("Bearer", getHeader(reply, "X-Approov"));
+            assertNull(getHeader(reply, "X-Approov"));
             assertEquals("NO_NETWORK", getHeader(reply, "Approov-Status"));
             assertNotNull(getHeader(reply, "Approov-TraceID"));
         }
@@ -454,7 +453,7 @@ public class ApproovServiceMiniSdkTest {
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("Bearer", getHeader(reply, "X-Approov"));
+            assertNull(getHeader(reply, "X-Approov"));
             assertEquals("NO_NETWORK", getHeader(reply, "X-Approov-Status"));
             assertNull(getHeader(reply, "Approov-Status"));
         }
@@ -466,7 +465,7 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("Bearer", getHeader(reply, "X-Approov"));
+            assertNull(getHeader(reply, "X-Approov"));
             assertNull(getHeader(reply, "Approov-Status"));
             assertNull(getHeader(reply, "X-Approov-Status"));
             assertNotNull(getHeader(reply, "Approov-TraceID"));
@@ -602,14 +601,13 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A request proceeding on a failed token fetch carries the token header with
-     * an empty token, the trace ID and the status header, and while message
-     * signing is on it gets both signatures, which cover the empty token header
-     * and the status header. NO_APPROOV_SERVICE proceeds like this under
-     * CLOSE_FAILURE too.
+     * A request proceeding on a failed token fetch carries the trace ID and the
+     * status header, but no token header, and while message signing is on it gets
+     * no signature, as the backend needs the claims of a token to verify one.
+     * NO_APPROOV_SERVICE proceeds like this under CLOSE_FAILURE too.
      */
     @Test
-    public void testFailedTokenFetchCarriesEmptyTokenHeaderAndIsSigned() throws Exception {
+    public void testFailedTokenFetchCarriesNoTokenHeaderAndIsNotSigned() throws Exception {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         OkHttpClient client = ApproovService.getOkHttpClient();
@@ -620,15 +618,10 @@ public class ApproovServiceMiniSdkTest {
             try (Response response = client.newCall(request).execute()) {
                 assertEquals(policy.toString(), 200, response.code());
                 JSONObject reply = new JSONObject(response.body().string());
-                assertEquals(policy.toString(), "", getHeader(reply, "Approov-Token"));
+                assertNull(policy.toString(), getHeader(reply, "Approov-Token"));
                 assertNotNull(policy.toString(), getHeader(reply, "Approov-TraceID"));
                 assertEquals(policy.toString(), "NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
-                assertSignedOnAFailure(reply);
-                String signatureInput = getHeader(reply, "Signature-Input");
-                assertTrue("the empty token header is covered: " + signatureInput,
-                    signatureInput.contains("\"approov-token\""));
-                assertTrue("the status header is covered: " + signatureInput,
-                    signatureInput.contains("\"approov-status\""));
+                assertUnsignedOnAFailure(reply);
             }
         }
     }
@@ -648,7 +641,7 @@ public class ApproovServiceMiniSdkTest {
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("the rejection proceeds with an empty token", "", getHeader(reply, "Approov-Token"));
+            assertNull("the failure proceeds without a token", getHeader(reply, "Approov-Token"));
         }
         // no directive is queued now: a fetch inside getLastARC would return the
         // scenario's default ARC instead of the rejection's
@@ -834,9 +827,8 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * On the request path UNTRUSTED_NETWORK and CAPTIVE_PORTAL proceed like
-     * NO_NETWORK under ALWAYS_PROCEED, with an empty token header and the status in
-     * the status header, and while message signing is on the request is signed
-     * over both headers.
+     * NO_NETWORK under ALWAYS_PROCEED, with no token header and the status in the
+     * status header, and while message signing is on the request is not signed.
      */
     @Test
     public void testTheSdk4NetworkStatusesProceedOnTheWire() throws Exception {
@@ -848,12 +840,9 @@ public class ApproovServiceMiniSdkTest {
             try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
                 assertEquals(status, 200, response.code());
                 JSONObject reply = new JSONObject(response.body().string());
-                assertEquals(status, "", getHeader(reply, "Approov-Token"));
+                assertNull(status, getHeader(reply, "Approov-Token"));
                 assertEquals(status, status, getHeader(reply, "Approov-Status"));
-                assertSignedOnAFailure(reply);
-                String signatureInput = getHeader(reply, "Signature-Input");
-                assertTrue(status, signatureInput.contains("\"approov-token\""));
-                assertTrue(status, signatureInput.contains("\"approov-status\""));
+                assertUnsignedOnAFailure(reply);
             }
         }
     }
@@ -938,8 +927,8 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * The default request policy, and the one setRequestPolicy(null) sets, is
-     * ALWAYS_PROCEED: a REJECTED or a network token fetch status proceeds with an
-     * empty token header and the status in the status header. A host without a
+     * ALWAYS_PROCEED: a failure or a network token fetch status proceeds without a
+     * token header and with the status in the status header. A host without a
      * policy of its own gets the policy for every host.
      */
     @Test
@@ -952,7 +941,7 @@ public class ApproovServiceMiniSdkTest {
         String[] statuses = {"REJECTED", "NO_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE"};
         for (String status : statuses) {
             JSONObject reply = sendWithTokenStatus(status);
-            assertEquals(status, "", getHeader(reply, "Approov-Token"));
+            assertNull(status, getHeader(reply, "Approov-Token"));
             assertEquals(status, status, getHeader(reply, "Approov-Status"));
         }
         assertEquals(statuses.length, sent.get());
@@ -964,13 +953,13 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.setRequestPolicy(null);
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
         JSONObject reply = sendWithTokenStatus("REJECTED");
-        assertEquals("", getHeader(reply, "Approov-Token"));
+        assertNull(getHeader(reply, "Approov-Token"));
         assertEquals("REJECTED", getHeader(reply, "Approov-Status"));
     }
 
     /**
      * Every CLOSE_FAILURE token fetch decision. SUCCESS adds the token,
-     * NO_APPROOV_SERVICE an empty token header, UNKNOWN_URL and UNPROTECTED_URL send
+     * NO_APPROOV_SERVICE no token header, UNKNOWN_URL and UNPROTECTED_URL send
      * no Approov headers. The network statuses fail the request with
      * ApproovNetworkException, REJECTED with ApproovRejectionException and every
      * other status with ApproovFetchStatusException, with nothing reaching the
@@ -987,7 +976,7 @@ public class ApproovServiceMiniSdkTest {
         assertSuccessToken(reply);
         assertEquals("SUCCESS", getHeader(reply, "Approov-Status"));
         reply = sendWithTokenStatus("NO_APPROOV_SERVICE");
-        assertEquals("", getHeader(reply, "Approov-Token"));
+        assertNull(getHeader(reply, "Approov-Token"));
         assertEquals("NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
         for (String status : new String[] {"UNKNOWN_URL", "UNPROTECTED_URL"}) {
             reply = sendWithTokenStatus(status);
@@ -1031,7 +1020,7 @@ public class ApproovServiceMiniSdkTest {
         assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
         for (String status : network) {
             JSONObject reply = sendWithTokenStatus(status);
-            assertEquals(status, "", getHeader(reply, "Approov-Token"));
+            assertNull(status, getHeader(reply, "Approov-Token"));
             assertNotNull(status, getHeader(reply, "Approov-TraceID"));
             assertEquals(status, status, getHeader(reply, "Approov-Status"));
         }
@@ -1330,7 +1319,7 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Message signing does not depend on the request policy. Under both policies a
      * successful request is signed, and under ALWAYS_PROCEED a request that
-     * proceeds after a failed fetch is signed over its empty token header. A header
+     * proceeds after a failed fetch has no token header and is not signed. A header
      * that an app network interceptor adds is covered by the signature, as that
      * interceptor runs before the Approov interceptor.
      */
@@ -1351,9 +1340,8 @@ public class ApproovServiceMiniSdkTest {
         TestSigning.installAlwaysProceed();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         JSONObject failed = send(client, request);
-        assertEquals("", getHeader(failed, "Approov-Token"));
-        assertSignedOnAFailure(failed);
-        assertTrue(getHeader(failed, "Signature-Input").contains("\"approov-token\""));
+        assertNull(getHeader(failed, "Approov-Token"));
+        assertUnsignedOnAFailure(failed);
 
         // an app network interceptor adds a covered header before the Approov interceptor signs
         ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain ->
@@ -1817,7 +1805,7 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * Control: a held request whose fetch fails is sent under ALWAYS_PROCEED with
-     * an empty token header and one set of signatures over that empty token header.
+     * no token header and no signature.
      */
     @Test
     public void testHeldRequestFetchFailureIsOnWire() throws Exception {
@@ -1830,13 +1818,9 @@ public class ApproovServiceMiniSdkTest {
         };
         try (Response response = clientHeldBy(hold).newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
+            assertNull(getHeader(reply, "Approov-Token"));
             assertEquals("NO_NETWORK", getHeader(reply, "Approov-Status"));
-            assertSignedOnAFailure(reply);
-            String signatureInput = getHeader(reply, "Signature-Input");
-            assertTrue(signatureInput, signatureInput.contains("\"approov-token\""));
-            assertEquals("one signature", signatureInput.indexOf("install="),
-                signatureInput.lastIndexOf("install="));
+            assertUnsignedOnAFailure(reply);
         }
     }
 
@@ -1946,7 +1930,7 @@ public class ApproovServiceMiniSdkTest {
             try (Response first = chain.proceed(chain.request())) {
                 try {
                     JSONObject reply = new JSONObject(first.body().string());
-                    assertEquals("", getHeader(reply, "Approov-Token"));
+                    assertNull(getHeader(reply, "Approov-Token"));
                     assertEquals("NO_NETWORK", getHeader(reply, "Approov-Status"));
                 } catch (Exception e) {
                     throw new IOException(e);
@@ -1957,7 +1941,7 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
+            assertNull(getHeader(reply, "Approov-Token"));
             assertEquals("Retry must use its own fetch status", "POOR_NETWORK", getHeader(reply, "Approov-Status"));
         }
     }
@@ -2333,7 +2317,7 @@ public class ApproovServiceMiniSdkTest {
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
+            assertNull(getHeader(reply, "Approov-Token"));
         }
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -2728,18 +2712,13 @@ public class ApproovServiceMiniSdkTest {
         assertSuccessToken("success", reply);
     }
 
-    // asserts the signatures of a request that proceeds on a failure status: the install signature, and the
-    // account signature when the SDK has the account key, which it only gets from a successful attestation
-    private void assertSignedOnAFailure(JSONObject reply) throws Exception {
-        String signatureInput = getHeader(reply, "Signature-Input");
-        assertNotNull("Signature-Input missing", signatureInput);
-        assertTrue(signatureInput, signatureInput.startsWith("install=("));
-        assertTrue(signatureInput, signatureInput.contains("alg=\"ecdsa-p256-sha256\""));
-        String signature = getHeader(reply, "Signature");
-        assertNotNull("Signature missing", signature);
-        assertTrue(signature, signature.startsWith("install=:"));
-        assertEquals("the same members in both headers", signatureInput.contains(", account=("),
-            signature.contains(", account=:"));
+    // asserts that a request that proceeds on a failure status has no token header and no signature, as the
+    // backend needs the claims of a token to verify a signature
+    private void assertUnsignedOnAFailure(JSONObject reply) throws Exception {
+        assertNull("no token header", getHeader(reply, "Approov-Token"));
+        assertNull("no Signature", getHeader(reply, "Signature"));
+        assertNull("no Signature-Input", getHeader(reply, "Signature-Input"));
+        assertNull("no Content-Digest", getHeader(reply, "Content-Digest"));
     }
 
     // asserts both signatures as members of the same dictionaries

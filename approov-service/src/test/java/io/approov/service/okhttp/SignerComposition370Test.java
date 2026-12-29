@@ -20,6 +20,7 @@ package io.approov.service.okhttp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import io.approov.mocksdk.testing.AttesterProxyController;
@@ -39,8 +40,8 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * Message signing under the ALWAYS_PROCEED request policy: a request is signed on SUCCESS, a failure that
- * proceeds to an Approov API domain is signed over its empty token header and its status header, and a
- * same-origin redirect is signed again.
+ * proceeds to an Approov API domain has no token header and is not signed, and a same-origin redirect is signed
+ * again.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -115,18 +116,18 @@ public class SignerComposition370Test {
     }
 
     @Test
-    public void aNoNetworkRequestToAnApproovApiDomainProceedsWithAnEmptyTokenHeaderAndIsSigned() throws Exception {
+    public void aNoNetworkRequestToAnApproovApiDomainProceedsWithoutATokenHeaderAndIsNotSigned() throws Exception {
         // localhost is a key of the fixture's pin set, so it is an Approov API domain
         start();
         nextTokenFetch("NO_NETWORK");
         RecordedRequest recorded = sendAndTake(request("/data"));
         assertNotNull("ALWAYS_PROCEED lets NO_NETWORK proceed", recorded);
-        assertEquals("an empty token header", "", recorded.getHeader("Approov-Token"));
+        assertNull("no token header", recorded.getHeader("Approov-Token"));
         assertEquals("the trace ID of the failure", "trace-NO_NETWORK", recorded.getHeader("Approov-TraceID"));
         assertEquals("the status of the failure", "NO_NETWORK", recorded.getHeader("Approov-Status"));
-        assertInstallSigned("NO_NETWORK", recorded);
-        assertTrue("the status header is covered: " + recorded.getHeader("Signature-Input"),
-                recorded.getHeader("Signature-Input").contains("\"approov-status\""));
+        assertNull("no Signature", recorded.getHeader("Signature"));
+        assertNull("no Signature-Input", recorded.getHeader("Signature-Input"));
+        assertNull("no Content-Digest", recorded.getHeader("Content-Digest"));
     }
 
     @Test

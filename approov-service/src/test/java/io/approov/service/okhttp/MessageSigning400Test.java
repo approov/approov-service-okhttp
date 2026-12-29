@@ -157,15 +157,15 @@ public class MessageSigning400Test {
     }
 
     @Test
-    public void aRequestThatProceedsOnAFailureStatusIsSigned() throws Exception {
+    public void aRequestThatProceedsOnAFailureStatusIsNotSigned() throws Exception {
         start();
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
-        RecordedRequest recorded = send(get());
-        assertEquals("", recorded.getHeader("Approov-Token"));
-        assertEquals("REJECTED", recorded.getHeader("Approov-Status"));
-        String input = recorded.getHeader("Signature-Input");
-        assertNotNull("signed", input);
-        assertTrue(input, input.contains("\"approov-token\"") && input.contains("\"approov-status\""));
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
+        RecordedRequest recorded = send(post());
+        assertNull("no token header", recorded.getHeader("Approov-Token"));
+        assertEquals("INTERNAL_ERROR", recorded.getHeader("Approov-Status"));
+        assertNull("no Signature", recorded.getHeader("Signature"));
+        assertNull("no Signature-Input", recorded.getHeader("Signature-Input"));
+        assertNull("no Content-Digest", recorded.getHeader("Content-Digest"));
     }
 
     @Test

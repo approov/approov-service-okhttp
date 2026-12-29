@@ -1805,8 +1805,8 @@ class ApproovInterceptor implements Interceptor {
      * Applies Approov protection to a network attempt. A token is fetched for the attempt URL and the protection
      * its status allows is applied: on a token-protected API (SUCCESS) the token, trace and status headers, the
      * secure strings and the message signatures; on a secrets-only API (UNPROTECTED_URL) the secure strings only;
-     * and on a failure status for an Approov API domain that the request policy lets proceed the token header with
-     * an empty token, the trace and status headers and the message signatures, but no secure string. A request
+     * and on a failure status for an Approov API domain that the request policy lets proceed the trace and status
+     * headers only, with no token header, no message signature and no secure string. A request
      * that is not https, or whose token fetch returned UNKNOWN_URL or BAD_URL, or a failure for a host that is not
      * an Approov API domain, is returned unchanged. A secure string that cannot be fetched has its status written in
      * place of its placeholder. The query of a redirect target is the server's, so its values are never looked up
@@ -1891,11 +1891,10 @@ class ApproovInterceptor implements Interceptor {
         }
         if (failure)
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
-                    + ApproovService.describeStatus(approovResults) + ", proceeding with an empty token header");
+                    + ApproovService.describeStatus(approovResults) + ", proceeding without a token header");
 
-        // determine the headers to be added: the token, trace and status headers on any request that proceeds
-        // with them, where after a failed fetch the token header holds an empty token, and none on a secrets-only
-        // request
+        // determine the headers to be added: the token, trace and status headers on a token-protected request, the
+        // trace and status headers only after a failed fetch, and none on a secrets-only request
         String setTokenHeaderKey = null;
         String setTokenHeaderPrefix = null;
         String setTokenHeaderValue = null;
@@ -1903,13 +1902,14 @@ class ApproovInterceptor implements Interceptor {
         String setTraceIDHeaderValue = null;
         String setStatusHeaderKey = null;
         if (!secretsOnly) {
-            // the token header name and prefix are read together
-            String[] tokenHeader = ApproovService.snapshotTokenHeader();
-            setTokenHeaderKey = tokenHeader[0];
-            setTokenHeaderPrefix = tokenHeader[1];
-            // after a failed fetch the token header holds an empty token, whatever token the SDK gives
-            setTokenHeaderValue = failure ? setTokenHeaderPrefix
-                    : ApproovService.buildTokenHeaderValue(setTokenHeaderPrefix, approovResults);
+            // a request without a token gets no token header, so that it is also not signed, and a token header
+            // that the app set stays as it is; the token header name and prefix are read together
+            if (!failure) {
+                String[] tokenHeader = ApproovService.snapshotTokenHeader();
+                setTokenHeaderKey = tokenHeader[0];
+                setTokenHeaderPrefix = tokenHeader[1];
+                setTokenHeaderValue = ApproovService.buildTokenHeaderValue(setTokenHeaderPrefix, approovResults);
+            }
 
             // the trace header is sent when the SDK gives a trace ID; an empty trace ID counts as none
             String traceIDHeader = ApproovService.getTraceIDHeader();

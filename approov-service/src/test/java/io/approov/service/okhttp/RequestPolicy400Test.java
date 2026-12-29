@@ -19,6 +19,7 @@ package io.approov.service.okhttp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -103,10 +104,10 @@ public class RequestPolicy400Test {
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy("localhost"));
 
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         RecordedRequest recorded = send(ApproovService.getOkHttpClient(), two.a.url("/p"), two.a);
-        assertEquals("an empty token header", "", recorded.getHeader("Approov-Token"));
-        assertEquals("REJECTED", recorded.getHeader("Approov-Status"));
+        assertNull("no token header", recorded.getHeader("Approov-Token"));
+        assertEquals("INTERNAL_ERROR", recorded.getHeader("Approov-Status"));
     }
 
     @Test
@@ -140,7 +141,7 @@ public class RequestPolicy400Test {
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "NO_APPROOV_SERVICE");
         RecordedRequest recorded = send(ApproovService.getOkHttpClient(), two.a.url("/p"), two.a);
-        assertEquals("", recorded.getHeader("Approov-Token"));
+        assertNull(recorded.getHeader("Approov-Token"));
         assertEquals("NO_APPROOV_SERVICE", recorded.getHeader("Approov-Status"));
     }
 
@@ -151,7 +152,7 @@ public class RequestPolicy400Test {
         fixture.initialize();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        for (String status : new String[] {"REJECTED", "NO_NETWORK"}) {
+        for (String status : new String[] {"INTERNAL_ERROR", "NO_NETWORK"}) {
             TwoProtectedOrigins.nextStatus("fetchApproovToken", status);
             RecordedRequest recorded = send(ApproovService.getOkHttpClient(), fixture.otherUrl("/p"),
                     fixture.otherServer);
@@ -169,15 +170,15 @@ public class RequestPolicy400Test {
         assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
         OkHttpClient client = ApproovService.getOkHttpClient();
 
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         IOException e = failed(client, two.a.url("/p"));
         assertTrue(e.toString(), e instanceof ApproovFetchStatusException);
         assertEquals("host a received nothing", 0, two.a.getRequestCount());
 
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         RecordedRequest recorded = send(client, two.bUrl("/p"), two.b);
-        assertEquals("", recorded.getHeader("Approov-Token"));
-        assertEquals("REJECTED", recorded.getHeader("Approov-Status"));
+        assertNull(recorded.getHeader("Approov-Token"));
+        assertEquals("INTERNAL_ERROR", recorded.getHeader("Approov-Status"));
     }
 
     @Test

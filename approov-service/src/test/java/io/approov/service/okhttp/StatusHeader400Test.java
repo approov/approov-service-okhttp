@@ -90,12 +90,12 @@ public class StatusHeader400Test {
     }
 
     @Test
-    public void aRejectedRequestUnderAlwaysProceedCarriesAnEmptyTokenAndTheStatus() throws Exception {
+    public void aFailedRequestUnderAlwaysProceedCarriesNoTokenAndTheStatus() throws Exception {
         start();
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         RecordedRequest recorded = sendProtected();
-        assertEquals("", recorded.getHeader("Approov-Token"));
-        assertEquals("REJECTED", recorded.getHeader("Approov-Status"));
+        assertNull(recorded.getHeader("Approov-Token"));
+        assertEquals("INTERNAL_ERROR", recorded.getHeader("Approov-Status"));
     }
 
     @Test
@@ -104,8 +104,8 @@ public class StatusHeader400Test {
         ApproovService.setTokenHeader("Authorization", "Bearer ");
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "NO_NETWORK");
         RecordedRequest recorded = sendProtected();
-        // OkHttp trims a header value, so the prefix with an empty token reaches the server without its space
-        assertEquals("Bearer", recorded.getHeader("Authorization"));
+        // a request without a token has no token header, also with a prefix
+        assertNull(recorded.getHeader("Authorization"));
         assertEquals("NO_NETWORK", recorded.getHeader("Approov-Status"));
     }
 
@@ -124,9 +124,9 @@ public class StatusHeader400Test {
         start();
         ApproovService.setStatusHeader(null);
         assertNull(ApproovService.getStatusHeader());
-        TwoProtectedOrigins.nextStatus("fetchApproovToken", "REJECTED");
+        TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
         RecordedRequest recorded = sendProtected();
-        assertEquals("the empty token header, but no reason", "", recorded.getHeader("Approov-Token"));
+        assertNull("no token header and no reason", recorded.getHeader("Approov-Token"));
         assertNull(recorded.getHeader("Approov-Status"));
     }
 
@@ -178,6 +178,6 @@ public class StatusHeader400Test {
         assertEquals("SUCCESS", first.getHeader("Approov-Status"));
         assertEquals("Basic retried", retry.getHeader("Authorization"));
         assertEquals("NO_NETWORK", retry.getHeader("Approov-Status"));
-        assertEquals("", retry.getHeader("Approov-Token"));
+        assertNull(retry.getHeader("Approov-Token"));
     }
 }

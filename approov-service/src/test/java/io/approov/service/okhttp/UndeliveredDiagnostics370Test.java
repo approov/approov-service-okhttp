@@ -124,14 +124,14 @@ public class UndeliveredDiagnostics370Test {
     @Test
     public void aTokenFailureIsLoggedAtDebugWithItsArcAndReasons() throws Exception {
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        send("fetchApproovToken", "REJECTED");
+        send("fetchApproovToken", "INTERNAL_ERROR");
         List<ShadowLog.LogItem> lines = diagnostics();
         // the request proceeding on the failure
-        assertDebugLine(lines, "Approov token fetch for localhost: REJECTED", ARC, REASONS,
-                "proceeding with an empty token header");
+        assertDebugLine(lines, "Approov token fetch for localhost: INTERNAL_ERROR", ARC, REASONS,
+                "proceeding without a token header");
         // the secure strings the failure channel does not deliver, by name
-        assertDebugLine(lines, "header Api-Key", "token fetch status REJECTED", ARC, REASONS);
-        assertDebugLine(lines, "query parameter key", "token fetch status REJECTED", ARC, REASONS);
+        assertDebugLine(lines, "header Api-Key", "token fetch status INTERNAL_ERROR", ARC, REASONS);
+        assertDebugLine(lines, "query parameter key", "token fetch status INTERNAL_ERROR", ARC, REASONS);
         for (ShadowLog.LogItem item : lines)
             assertEquals(item.msg, android.util.Log.DEBUG, item.type);
     }
