@@ -117,6 +117,25 @@ public class MessageSigning400Test {
     }
 
     @Test
+    public void signatureHeadersThatTheAppSetAreReplacedOnASignedRequest() throws Exception {
+        start();
+        Request request = post().newBuilder()
+                .addHeader("Signature", "app=:YXBw:")
+                .addHeader("Signature", "app2=:YXBw:")
+                .header("Signature-Input", "app=(\"@method\")")
+                .header("Content-Digest", "sha-256=:YXBw:")
+                .build();
+        RecordedRequest recorded = send(request);
+        assertBothMembers(recorded);
+        for (String name : new String[] {"Signature", "Signature-Input", "Content-Digest"}) {
+            assertEquals(name + " arrives once", 1, recorded.getHeaders().values(name).size());
+            assertFalse(name + " has the value of the package", recorded.getHeader(name).contains("YXBw")
+                    || recorded.getHeader(name).startsWith("app="));
+        }
+        assertTrue(recorded.getHeader("Content-Digest"), recorded.getHeader("Content-Digest").startsWith("sha-256=:"));
+    }
+
+    @Test
     public void signingIsOnByDefaultWithBothMembers() throws Exception {
         start();
         assertTrue(ApproovService.isMessageSigningEnabled());
