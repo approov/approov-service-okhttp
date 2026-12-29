@@ -183,6 +183,18 @@ public class FirstPlaceholder400Test {
     }
 
     @Test
+    public void aSubstitutionHeaderNamedAsAPackageHeaderCarriesTheSecureString() throws Exception {
+        // the secure string is set after the token, trace and status headers, so it replaces the value of the
+        // package, the only value of that header
+        for (String name : new String[] {"Approov-Token", "Approov-Status", "Approov-TraceID"}) {
+            ApproovService.addSubstitutionHeader(name, null);
+            RecordedRequest recorded = send(new Request.Builder().url(url("/p")).header(name, "PH1").build());
+            assertEquals(name, Arrays.asList("v1"), recorded.getHeaders().values(name));
+            ApproovService.removeSubstitutionHeader(name);
+        }
+    }
+
+    @Test
     public void theRequestDecisionGetsOneEntryForARepeatedName() throws Exception {
         java.util.concurrent.atomic.AtomicReference<ApproovRequestOutcome> seen =
                 new java.util.concurrent.atomic.AtomicReference<>();

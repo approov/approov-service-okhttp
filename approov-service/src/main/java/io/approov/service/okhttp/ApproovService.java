@@ -1959,10 +1959,6 @@ class ApproovInterceptor implements Interceptor {
         // gather the changes applied to the request and apply them
         ApproovRequestMutations changes = new ApproovRequestMutations();
         Request.Builder builder = request.newBuilder();
-        // a secure string replaces only the first value of its header, and every other header keeps its values and
-        // its order; this is done first, as it sets all the headers of the request
-        if (!setSubstitutionHeaders.isEmpty())
-            builder.headers(substituteFirstValues(request.headers(), setSubstitutionHeaders));
         if (setTokenHeaderKey != null) {
             // the prefix is checked when it is set, while a token a header cannot carry is an SDK problem
             if (!ApproovService.isSafeHeaderValue(tokenResults.getToken()))
@@ -1981,6 +1977,11 @@ class ApproovInterceptor implements Interceptor {
             setHeader(builder, setStatusHeaderKey, ApproovService.statusName(tokenResults));
             changes.setStatusHeaderKey(setStatusHeaderKey);
         }
+        // a secure string replaces only the first value of its header, and every other header keeps its values and
+        // its order; this is done after the token, trace and status headers, so that a substitution header of the
+        // same name as one of them has its value, the only one, replaced by the secure string
+        if (!setSubstitutionHeaders.isEmpty())
+            builder.headers(substituteFirstValues(builder.build().headers(), setSubstitutionHeaders));
         // the mutations list only the headers and query parameters given a secure string
         if (!secureStringHeaders.isEmpty())
             changes.setSubstitutionHeaderKeys(secureStringHeaders);
