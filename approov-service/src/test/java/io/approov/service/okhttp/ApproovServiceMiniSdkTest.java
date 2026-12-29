@@ -34,7 +34,7 @@ import io.approov.sdk.Approov;
 import static org.junit.Assert.*;
 
 /**
- * Integration tests for the ApproovService OkHttp service layer, run against the
+ * Integration tests for the ApproovService OkHttp package, run against the
  * mini-SDK. Tests are grouped by area: initialization, request processing and
  * token behaviors, the request decision, pinning, message signing, and secure strings.
  */
@@ -50,7 +50,7 @@ public class ApproovServiceMiniSdkTest {
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         // reset also clears what initialize keeps (the logging level, the pinning
-        // interceptor), so each test starts from a clean layer state
+        // interceptor), so each test starts from a clean package state
         ApproovService.reset();
         ApproovService.initialize(context, validInitialConfig);
     }
@@ -70,13 +70,13 @@ public class ApproovServiceMiniSdkTest {
      *
      * Re-initialize with the same config string should not fail (platform SDK returns false).
      * Re-initialize with a different config string should fail: the platform SDK throws
-     * IllegalStateException which is re-thrown by the service layer.
-     * A failure preserves the prior operating state: the service layer remains
+     * IllegalStateException which is re-thrown by the package.
+     * A failure preserves the prior operating state: the package remains
      * initialized and Approov-enabled.
      */
     @Test
     public void testInitializeIgnoresSameConfigAndRejectsDifferentConfig() {
-        // Re-init with same config: SDK returns false, service layer logs and continues
+        // Re-init with same config: SDK returns false, package logs and continues
         ApproovService.initialize(context, validInitialConfig);
 
         // Re-init with different config: platform SDK throws IllegalStateException
@@ -95,7 +95,7 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Empty Configuration (Valid Comment) / Empty Configuration (Empty Comment)
      *
-     * Initializing with an empty config should keep the service layer initialized
+     * Initializing with an empty config should keep the package initialized
      * while making the returned client behave like a plain OkHttp client with no
      * Approov mutations.
      */
@@ -179,7 +179,7 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Protected Request Processing / Token Binding Hash
      *
-     * A protected request is processed and modified by the service layer.
+     * A protected request is processed and modified by the package.
      * The token's `pay` claim should contain the SHA256 hash of the binding header value.
      * Also tests header and query parameter substitution.
      */
@@ -604,7 +604,7 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * getLastARC reports the ARC of the most recent fetch this layer made and
+     * getLastARC reports the ARC of the most recent fetch this package made and
      * performs no fetch of its own. After a failed interceptor request it returns
      * that failure's ARC; a following successful request replaces it.
      */
@@ -630,7 +630,7 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Common service layer interface names: setTokenHeader / setTraceIDHeader
+     * Common package interface names: setTokenHeader / setTraceIDHeader
      * and their getters.
      */
     @Test
@@ -657,7 +657,7 @@ public class ApproovServiceMiniSdkTest {
      * Exclusion URL Matching
      *
      * An excluded URL (using regular expression checks) should not be processed
-     * by the service layer.
+     * by the package.
      */
     @Test
     public void testUpdateRequestCanIgnoreExcludedURL() throws Exception {
@@ -1629,7 +1629,7 @@ public class ApproovServiceMiniSdkTest {
             assertTrue("Expected null-related message: " + e.getMessage(),
                 e.getMessage().toLowerCase().contains("null"));
         } catch (IllegalArgumentException e) {
-            // SDK may throw directly before service layer catches it
+            // SDK may throw directly before the package catches it
             assertTrue("Expected null-related message: " + e.getMessage(),
                 e.getMessage().toLowerCase().contains("null"));
         }
@@ -2018,7 +2018,7 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * A secure string with surrounding whitespace is stored
-     * trimmed by OkHttp; stripping must still recognise the header as one this layer
+     * trimmed by OkHttp; stripping must still recognise the header as one this package
      * installed and restore the placeholder before a redirect to a host not added to Approov.
      */
     @Test
@@ -2300,7 +2300,7 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * No failure cache. A request after a failed fetch is
-     * given a token as soon as the SDK provides one again; nothing in the layer
+     * given a token as soon as the SDK provides one again; nothing in the package
      * replays the failure.
      */
     @Test

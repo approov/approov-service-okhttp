@@ -111,7 +111,7 @@ final class TwoOriginFixture {
                 .sslSocketFactory(clientHandshake.sslSocketFactory(), clientHandshake.trustManager());
     }
 
-    /** Initializes the layer with Approov protection enabled. */
+    /** Initializes the package with Approov protection enabled. */
     void initialize() {
         ApproovService.initialize(context, CONFIG);
     }

@@ -48,7 +48,7 @@ import okhttp3.mockwebserver.MockResponse;
  * ApproovService.setLoggingLevel, matching the other Approov packages: ERROR writes
  * errors, WARNING adds warnings, INFO (the default) adds information and DEBUG
  * adds debug lines, the loggable token of each request among them. OFF writes
- * nothing from the layer, errors included. The level is configuration, so
+ * nothing from the package, errors included. The level is configuration, so
  * initialize never resets it. Debug logging enabled for the
  * ApproovService tag (adb shell setprop log.tag.ApproovService DEBUG, which
  * ShadowLog.setLoggable stands in for) raises any level but OFF to DEBUG, so
@@ -172,7 +172,7 @@ public class LoggingLevel370Test {
     public void offLogsNothingFromTheLayer() {
         ApproovService.setLoggingLevel(ApproovLogLevel.OFF);
         logOneLineAtEachLevel();
-        assertEquals("layer lines at OFF: " + layerLogs().size(), 0, layerLogs().size());
+        assertEquals("package lines at OFF: " + layerLogs().size(), 0, layerLogs().size());
     }
 
     @Test
@@ -211,7 +211,7 @@ public class LoggingLevel370Test {
     public void debugLoggingForTheTagDoesNotOverrideOff() throws Exception {
         ApproovService.setLoggingLevel(ApproovLogLevel.OFF);
         assertEquals(new ArrayList<String>(), tokenLinesForAProtectedRequest(true));
-        assertEquals("layer lines at OFF", 0, layerLogs().size());
+        assertEquals("package lines at OFF", 0, layerLogs().size());
     }
 
     @Test
@@ -221,7 +221,7 @@ public class LoggingLevel370Test {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setTokenHeader("Probe-Token", "");
         ApproovService.getOkHttpClient();
-        assertEquals("layer lines at OFF across initialize", 0, layerLogs().size());
+        assertEquals("package lines at OFF across initialize", 0, layerLogs().size());
 
         // DEBUG before initialize: debug lines still logged after it
         ApproovService.reset();

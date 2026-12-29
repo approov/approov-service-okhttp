@@ -54,7 +54,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * ApproovService provides a mediation layer to the Approov SDK, enabling secure token-based
+ * ApproovService connects an app to the Approov SDK, enabling secure token-based
  * authentication and dynamic pinning for network requests. It offers methods to initialize
  * the SDK, configure token headers, handle secure strings, and manage OkHttp clients.
  */
@@ -385,7 +385,7 @@ public class ApproovService {
             }
         }
 
-        // the pins are rebuilt when this layer first enables protection (a pinner built before holds no
+        // the pins are rebuilt when this package first enables protection (a pinner built before holds no
         // pins) and whenever the SDK reports a new initialization, which may carry new options
         return newlyInitialized || !protectionWasEnabled;
     }
@@ -427,18 +427,18 @@ public class ApproovService {
     }
 
     /**
-     * Indicates whether the service layer has been initialized, bypass mode included. This is the same as
+     * Indicates whether the package has been initialized, bypass mode included. This is the same as
      * isApproovServiceEnabled().
      *
-     * @return true if the service layer has been initialized, false otherwise
+     * @return true if the package has been initialized, false otherwise
      */
     public static synchronized boolean isInitialized() {
         return approovServiceEnabled;
     }
 
     /**
-     * Indicates whether Approov protection is enabled for this service layer instance. If initialization
-     * used an empty Approov config string then the layer is initialized but Approov protection is bypassed. This is
+     * Indicates whether Approov protection is enabled for this package. If initialization
+     * used an empty Approov config string then the package is initialized but Approov protection is bypassed. This is
      * the same as isApproovProtectionEnabled().
      *
      * @return true if Approov protection is enabled, false otherwise
@@ -472,7 +472,7 @@ public class ApproovService {
     }
 
     /**
-     * Sets the logging level of the service layer. ERROR writes errors only, WARNING adds warnings, INFO
+     * Sets the logging level of the package. ERROR writes errors only, WARNING adds warnings, INFO
      * (the default) adds information and DEBUG adds the debug lines, including the loggable token of each
      * request whose claims include the device ID. OFF writes nothing. The level may be set at any time and
      * is not reset by initialize. Debug logging enabled for the ApproovService tag, with
@@ -601,9 +601,9 @@ public class ApproovService {
 
     /**
      * Sets the header that carries the Approov token fetch status, such as "SUCCESS", "NO_NETWORK" or
-     * "INTERNAL_ERROR". By default the status is provided on "Approov-Status". The layer sets it on every request that
-     * it protects for an Approov API domain, a successful one included, so that your backend API can see why a request
-     * carries no token. It is not sent for UNKNOWN_URL or UNPROTECTED_URL, for a failure on a host that is not an
+     * "INTERNAL_ERROR". By default the status is provided on "Approov-Status". The package sets it on every request
+     * that it protects for an Approov API domain, a successful one included, so that your backend API can see why a
+     * request carries no token. It is not sent for UNKNOWN_URL or UNPROTECTED_URL, for a failure on a host that is not an
      * Approov API domain, for an excluded request, or for a request that is not https. The status is information and
      * not proof: anyone can send or change it, so a backend must not trust a request more because of its status.
      *
@@ -732,7 +732,7 @@ public class ApproovService {
     /**
      * Determines if a token fetch status is a network status, meaning that the attestation could not be performed
      * because of the network rather than because of the app or device: NO_NETWORK, POOR_NETWORK, UNTRUSTED_NETWORK
-     * and CAPTIVE_PORTAL. A status that the layer does not know is not a network status.
+     * and CAPTIVE_PORTAL. A status that the package does not know is not a network status.
      *
      * @param status is the token fetch status to classify
      * @return true if the status is a network status, false otherwise
@@ -917,7 +917,7 @@ public class ApproovService {
      * Turns message signing on or off. It is on by default. While it is on, every request that carries the
      * Approov token header gets the install message signature, and the account message signature if the account has
      * a message signing secret, as members of one Signature and one Signature-Input header. A request without a
-     * token is not signed. While it is off, the layer adds no Signature, Signature-Input or Content-Digest header.
+     * token is not signed. While it is off, the package adds no Signature, Signature-Input or Content-Digest header.
      *
      * @param enabled is true to sign requests, false to send them unsigned
      */
@@ -1082,7 +1082,7 @@ public class ApproovService {
 
     /**
      * Adds an exclusion URL regular expression. A request whose URL contains a match for it is sent untouched: the
-     * layer fetches no token, adds no header, substitutes no secure string, adds no signature and does not check
+     * package fetches no token, adds no header, substitutes no secure string, adds no signature and does not check
      * the connection against the Approov pins, so it uses OS trust only. The pins are only updated by a token
      * fetch, which an excluded request does not make, so an excluded request that was pinned could become unable
      * to connect after a pin change. Excluding a URL on an Approov API domain therefore also removes its pinning.
@@ -1343,7 +1343,7 @@ public class ApproovService {
 
     /**
      * Gets the Attestation Response Code (ARC) from the most recent token, secure string or custom JWT
-     * fetch made by this layer, either by the interceptor or by a direct method. It performs no fetch of its
+     * fetch made by this package, either by the interceptor or by a direct method. It performs no fetch of its
      * own, so it can be read after a rejected request to correlate with your backend API. An empty string
      * is returned if no fetch has been made, if the last fetch carried no ARC or failed without a result,
      * or if ARC is not enabled for the account. Note that it is preferable to obtain the ARC on the server
@@ -1446,7 +1446,7 @@ public class ApproovService {
      * order is always ApproovService then ApproovPins.
      *
      * @return true if the pins in use changed, false if the SDK gave the same pins
-     * @throws ApproovException if the SDK fails to provide pins that the layer can use, in which case the pins
+     * @throws ApproovException if the SDK fails to provide pins that the package can use, in which case the pins
      * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
      * read; it is not logged here, so the caller logs it
      */
@@ -1672,7 +1672,7 @@ class ApproovInterceptor implements Interceptor {
      * send its headers, with the token, before the stream is reset.
      *
      * @param call is the call of the attempt, or null if there is none
-     * @param during is what the layer was doing, for the log
+     * @param during is what the package was doing, for the log
      * @param url is the URL of the attempt
      * @throws IOException if the call is canceled
      */
@@ -2315,7 +2315,7 @@ class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Sets a header that this layer adds or substitutes. A value a header cannot carry, or a header name
+     * Sets a header that this package adds or substitutes. A value a header cannot carry, or a header name
      * OkHttp rejects, fails the request with an ApproovException naming the header, never quoting the
      * value, since the OkHttp exception message quotes it.
      *
@@ -2378,7 +2378,7 @@ class ApproovPins {
      * need to update the pinning information, and the next connection check uses the new pins.
      *
      * @return true if the pins in use changed, false if the SDK gave the same pins as those in use
-     * @throws ApproovException if the SDK fails to provide pins that the layer can use, in which case the pins
+     * @throws ApproovException if the SDK fails to provide pins that the package can use, in which case the pins
      * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
      * read; it is not logged here, so the caller logs it
      */
@@ -2396,7 +2396,7 @@ class ApproovPins {
      *
      * @param protectionEnabled is true if Approov protection is enabled
      * @return true if the pins in use changed, false otherwise
-     * @throws ApproovException if the SDK fails to provide pins that the layer can use
+     * @throws ApproovException if the SDK fails to provide pins that the package can use
      */
     private boolean buildPinsLocked(boolean protectionEnabled) throws ApproovException {
         CertificatePinner.Builder pinBuilder = new CertificatePinner.Builder();

@@ -39,7 +39,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 /**
- * The direct methods report a failure by throwing the layer's Approov exception
+ * The direct methods report a failure by throwing the package's Approov exception
  * with the SDK status available on it, whatever the request decision: every
  * status other than SUCCESS throws an ApproovFetchStatusException whose
  * getTokenFetchStatus() is that status. The network statuses throw

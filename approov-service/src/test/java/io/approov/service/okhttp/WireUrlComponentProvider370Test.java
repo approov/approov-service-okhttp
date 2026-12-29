@@ -84,7 +84,7 @@ public class WireUrlComponentProvider370Test {
             URI.create(HttpUrl.get(url).toString());
             fail("java.net.URI is expected to reject this URL, which OkHttp sends as is");
         } catch (IllegalArgumentException expected) {
-            // the reason the layer must never parse the request URL with java.net.URI
+            // the reason the package must never parse the request URL with java.net.URI
         }
         ApproovMessageSigning.OkHttpComponentProvider p = provider(url);
         assertEquals(url, p.getTargetUri());

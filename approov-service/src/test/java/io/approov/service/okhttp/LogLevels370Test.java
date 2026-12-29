@@ -157,7 +157,7 @@ public class LogLevels370Test {
                 throw new IllegalStateException("pins unreadable in test");
             }
         });
-        // a failure status makes the layer check if the host is an Approov API domain, which reads the pins
+        // a failure status makes the package check if the host is an Approov API domain, which reads the pins
         io.approov.mocksdk.testing.AttesterProxyController.setNextAttestationDirectiveJson(
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         ShadowLog.reset();

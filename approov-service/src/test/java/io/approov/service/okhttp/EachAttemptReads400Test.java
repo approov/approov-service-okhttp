@@ -66,7 +66,7 @@ public class EachAttemptReads400Test {
     private TwoOriginFixture fixture;
     private ChangingSdk sdk;
 
-    // starts the layer without a request decision; if held, an app network interceptor holds the first attempt and
+    // starts the package without a request decision; if held, an app network interceptor holds the first attempt and
     // runs the given action before the Approov interceptor reads the decision
     private void start(boolean held, Runnable duringHold) throws Exception {
         fixture = new TwoOriginFixture(true);

@@ -44,7 +44,7 @@ import okhttp3.mockwebserver.RecordedRequest;
  * gets both the install and the account signature, as two members of one Signature and one Signature-Input header,
  * over @method, @target-uri, the token, trace and status headers, Authorization, Content-Length and Content-Type
  * when present, and Content-Digest when a digest can be computed, with created and an expires 15 seconds later. With
- * the switch off the layer adds no Signature, Signature-Input or Content-Digest.
+ * the switch off the package adds no Signature, Signature-Input or Content-Digest.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)

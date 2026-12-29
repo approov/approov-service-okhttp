@@ -218,7 +218,7 @@ public class ServerAdjustedTime370Test {
     @Test
     public void theSdkReportsItsServerAdjustedTime() throws Exception {
         // the mini SDK has no servers, so without the hook its server adjusted time is the device clock, and
-        // the layer reaches it through the same lookup an SDK without the method would fall back from
+        // the package reaches it through the same lookup an SDK without the method would fall back from
         RecordingSdk.uninstall();
         long before = System.currentTimeMillis();
         long value = ApproovService.getServerAdjustedCurrentTimeMS();

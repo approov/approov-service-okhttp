@@ -57,7 +57,7 @@ import okhttp3.tls.HeldCertificate;
  * genuine pinned certificate to a chain issued by another CA the device trusts
  * (an interception proxy whose root is installed) must fail the pin check. This
  * holds because OkHttp 4.x stores the cleaned chain in the connection's
- * handshake, which is what the layer checks; it pins that assumption, and so the
+ * handshake, which is what the package checks; it pins that assumption, and so the
  * minimum supported OkHttp version.
  */
 @RunWith(RobolectricTestRunner.class)

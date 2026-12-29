@@ -44,7 +44,7 @@ import okhttp3.mockwebserver.MockResponse;
 
 /**
  * Bypass mode is honoured strictly: while Approov protection is not enabled,
- * before initialize or in bypass mode, the layer applies no Approov pinning at
+ * before initialize or in bypass mode, the package applies no Approov pinning at
  * all and never asks the SDK for pins, even when another caller has initialized
  * the SDK and it returns pins for the host; only OS trust applies. Once
  * protection is enabled the pins are enforced.

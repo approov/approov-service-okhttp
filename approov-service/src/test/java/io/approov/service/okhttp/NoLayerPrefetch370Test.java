@@ -39,9 +39,9 @@ import org.robolectric.annotation.Config;
 import java.util.Collections;
 
 /**
- * The layer starts no prefetch of its own: prefetch() is removed and initialize
+ * The package starts no prefetch of its own: prefetch() is removed and initialize
  * starts no fetch, the platform SDK manages prefetching. getLastARC reports the
- * last fetch the layer made and performs none.
+ * last fetch the package made and performs none.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)

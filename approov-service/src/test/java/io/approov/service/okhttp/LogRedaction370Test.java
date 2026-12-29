@@ -73,7 +73,7 @@ public class LogRedaction370Test {
         return fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
     }
 
-    // asserts that the layer logged something and that no log line holds the secret
+    // asserts that the package logged something and that no log line holds the secret
     private void assertLoggedWithoutTheSecret() {
         boolean logged = false;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {

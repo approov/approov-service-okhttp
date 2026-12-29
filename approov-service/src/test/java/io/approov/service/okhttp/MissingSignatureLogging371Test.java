@@ -89,7 +89,7 @@ public class MissingSignatureLogging371Test {
         return sign(new Request.Builder().url("https://localhost/data").header("Approov-Token", "t").build());
     }
 
-    // signs a request as the layer does after it adds the token header, returning the signed request
+    // signs a request as the package does after it adds the token header, returning the signed request
     private static Request sign(Request request) {
         ApproovRequestMutations changes = new ApproovRequestMutations();
         changes.setTokenHeaderKey("Approov-Token");

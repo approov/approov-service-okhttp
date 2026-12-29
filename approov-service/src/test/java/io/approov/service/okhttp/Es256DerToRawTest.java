@@ -24,7 +24,7 @@ import java.util.Random;
  * Pins the conversion of the SDK's ASN.1 DER ES256 install signature into the
  * raw 64 byte r||s form RFC 9421 requires. A differential harness, shared with
  * the other Approov Android packages: golden
- * vectors produced by the previous BouncyCastle path (this layer's own
+ * vectors produced by the previous BouncyCastle path (this package's own
  * ASN1Integer path gave the same output for all of them), a seeded run of real
  * JDK P-256 signatures checked against the JDK's P1363 verifier, and the
  * malformed DER vectors.

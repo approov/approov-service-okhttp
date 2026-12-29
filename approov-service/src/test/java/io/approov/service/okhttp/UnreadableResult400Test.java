@@ -34,7 +34,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * A token fetch result that the layer cannot read, here one with no status, fails the request with
+ * A token fetch result that the package cannot read, here one with no status, fails the request with
  * ApproovException, an IOException, with the runtime exception as its cause. No runtime exception leaves the
  * interceptor, and nothing is sent.
  */

@@ -36,7 +36,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The layer substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of
+ * The package substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of
  * the call, before any substitution. It never looks up a value in any other URL: a redirect target, a follow-up to a
  * redirect target, a request that an app interceptor sends again with another URL, or an attempt whose URL an app
  * network interceptor changes. A 401 retry of the first URL, and a redirect to exactly that URL, are substituted.
@@ -232,7 +232,7 @@ public class QueryOwnership400Test {
 
     @Test
     public void aRedirectTargetWhosePathAnAppNetworkInterceptorRewritesKeepsTheServersQuery() throws Exception {
-        // the app's network interceptor puts a prefix before each path, so the attempt that the layer sees differs
+        // the app's network interceptor puts a prefix before each path, so the attempt that the package sees differs
         // in its path from the Location that OkHttp resolves
         Interceptor prefix = chain -> chain.proceed(chain.request().newBuilder().url(chain.request().url()
                 .newBuilder().encodedPath("/v2" + chain.request().url().encodedPath()).build()).build());

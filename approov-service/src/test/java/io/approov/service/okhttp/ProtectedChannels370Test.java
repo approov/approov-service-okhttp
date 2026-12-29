@@ -463,7 +463,7 @@ public class ProtectedChannels370Test {
     @Test
     public void unprotectedUrlOverCleartextKeepsThePlaceholders() throws Exception {
         // the SDK answers BAD_URL for every http URL, so this SDK hook answers
-        // UNPROTECTED_URL for one itself, to show that the layer's own https check
+        // UNPROTECTED_URL for one itself, to show that the package's own https check
         // keeps a secret out of cleartext on the secrets-only channel too
         fixture = new TwoOriginFixture(false, PLACEHOLDER, SECRET);
         ApproovService.reset();

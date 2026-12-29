@@ -28,7 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The layer depends on the Approov SDK 4.0, which is imported from io.approov.sdk. No source file names the
+ * The package depends on the Approov SDK 4.0, which is imported from io.approov.sdk. No source file names the
  * package of the SDK 3.x or the network status that the SDK 4.0 removed. The names are built from parts, so that
  * this file does not name them either.
  */

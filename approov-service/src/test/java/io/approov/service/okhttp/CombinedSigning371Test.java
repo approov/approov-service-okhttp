@@ -129,7 +129,7 @@ public class CombinedSigning371Test {
     @Test
     public void aSameOriginRedirectIsSignedAgain() throws Exception {
         List<RecordedRequest> recorded = sendRedirected();
-        assertEquals("each request is signed by the layer", 2, sdk.count("getInstallMessageSignature"));
+        assertEquals("each request is signed by the package", 2, sdk.count("getInstallMessageSignature"));
         assertEquals(2, sdk.count("getAccountMessageSignature"));
         assertSignedWithBoth("the first request", recorded.get(0));
         assertSignedWithBoth("the redirect", recorded.get(1));

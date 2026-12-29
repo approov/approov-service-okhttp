@@ -63,7 +63,7 @@ import okhttp3.tls.HeldCertificate;
 
 /**
  * Message signing covers the same fixed components on every host and every path: @method, @target-uri and the
- * token, trace and status headers that the layer added. Both signatures are checked against a signature base
+ * token, trace and status headers that the package added. Both signatures are checked against a signature base
  * rebuilt from the request the server received, with the mini-SDK install public key and test account key. A
  * signature that the SDK fails to produce leaves the request unsigned, and it is still sent.
  */
@@ -147,7 +147,7 @@ public class FactoryDelegation370Test {
         return server.takeRequest(5, TimeUnit.SECONDS);
     }
 
-    // the components that the layer covers on a request with no body
+    // the components that the package covers on a request with no body
     private static final List<String> FIXED_COMPONENTS =
             Arrays.asList("@method", "@target-uri", "approov-token", "approov-traceid", "approov-status");
 

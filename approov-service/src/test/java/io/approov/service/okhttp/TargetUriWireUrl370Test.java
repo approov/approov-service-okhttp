@@ -81,7 +81,7 @@ import okhttp3.mockwebserver.RecordedRequest;
  * a non-ASCII character, or characters {@code java.net.URI} rejects reaches the
  * wire, and both signatures verify against a signature base rebuilt only from
  * what the server received, with {@code @target-uri} reconstructed from the
- * request line. The verifier here is independent of the layer's signing code: it
+ * request line. The verifier here is independent of the package's signing code: it
  * parses the headers itself and checks the hmac with the mini-SDK's test account
  * key and the ecdsa with the mini-SDK's install public key.
  *
@@ -273,7 +273,7 @@ public class TargetUriWireUrl370Test {
     @Test
     public void contentTypeAndLengthFromTheBodyAreCoveredAsSent() throws Exception {
         // the app sets neither header: OkHttp's BridgeInterceptor adds both from the
-        // body after the application interceptors, before this layer signs
+        // body after the application interceptors, before this package signs
         Received received = execute(new Request.Builder().url(url("/body"))
                 .post(RequestBody.create("{\"a\":1}", MediaType.get("application/json; charset=utf-8")))
                 .build());
@@ -302,7 +302,7 @@ public class TargetUriWireUrl370Test {
 
     @Test
     public void theSignatureCoversTheContentTypeOnTheWire() throws Exception {
-        // an app network interceptor replaces the Content-Type after OkHttp sets it: the layer signs last, so the
+        // an app network interceptor replaces the Content-Type after OkHttp sets it: the package signs last, so the
         // covered value is the one the server receives
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
                 .protocols(Collections.singletonList(Protocol.HTTP_1_1))
@@ -349,7 +349,7 @@ public class TargetUriWireUrl370Test {
 
     @Test
     public void aTokenHeaderThatIsAlsoAnOptionalHeaderIsCoveredOnce() throws Exception {
-        // the token on Authorization, which the layer also covers when present
+        // the token on Authorization, which the package also covers when present
         ApproovService.setTokenHeader("Authorization", "Bearer ");
         Received received = execute(new Request.Builder().url(url("/p")).get().build());
         assertTrue(received.header("Authorization"), received.header("Authorization").startsWith("Bearer ey"));
@@ -464,12 +464,12 @@ public class TargetUriWireUrl370Test {
             String base = signatureBase(received, components, input.getValue(), received.wireUrl);
             boolean ok = verify(member, input.getValue(), base, signature);
             if (!ok) {
-                // say what the layer did sign, to make a failure readable
+                // say what the package did sign, to make a failure readable
                 String reEncoded = HttpUrl.get(received.wireUrl).uri().toString();
                 String hint = verify(member, input.getValue(),
                         signatureBase(received, components, input.getValue(), reEncoded), signature)
-                        ? "the layer signed the java.net.URI form " + reEncoded
-                        : "the layer signed neither the wire URL nor its java.net.URI form";
+                        ? "the package signed the java.net.URI form " + reEncoded
+                        : "the package signed neither the wire URL nor its java.net.URI form";
                 fail(member + " signature does not verify over @target-uri " + received.wireUrl + ": " + hint);
             }
             bases.put(member, base);

@@ -41,7 +41,7 @@ import okhttp3.Response;
 import okhttp3.mockwebserver.MockResponse;
 
 /**
- * When the layer does not deliver a secure string (any secure
+ * When the package does not deliver a secure string (any secure
  * string status other than SUCCESS, or a channel that allows no secrets) or lets a
  * request proceed on a token fetch failure, it logs at DEBUG only: the header or
  * query parameter name (never a value, placeholder or secret), the fetch status,

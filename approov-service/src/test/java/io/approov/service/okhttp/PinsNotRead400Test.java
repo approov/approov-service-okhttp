@@ -46,7 +46,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A connection whose pins cannot be read uses OS trust. The layer drops the pins it read earlier, logs one error
+ * A connection whose pins cannot be read uses OS trust. The package drops the pins it read earlier, logs one error
  * line for each request that goes out this way, and reads the pins again before the next connection that it
  * checks. The server here is trusted by the OS, and the Approov pins for its host do not match it.
  */

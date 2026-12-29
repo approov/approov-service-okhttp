@@ -37,7 +37,7 @@ import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The status header replaces setUseApproovStatusIfNoToken. Every request that the layer processes for an Approov API
+ * The status header replaces setUseApproovStatusIfNoToken. Every request that the package processes for an Approov API
  * domain carries the token fetch status name on Approov-Status, a successful one included. It is not sent for
  * UNKNOWN_URL, UNPROTECTED_URL, a failure for a host that is not listed, or an excluded request. setStatusHeader
  * renames it, and null disables it. Each attempt carries the status of its own token fetch.

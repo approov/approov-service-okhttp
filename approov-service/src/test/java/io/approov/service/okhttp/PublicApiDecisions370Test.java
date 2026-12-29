@@ -54,7 +54,7 @@ public class PublicApiDecisions370Test {
         ShadowLog.reset();
     }
 
-    // true if the layer logged an error naming the regular expression
+    // true if the package logged an error naming the regular expression
     private static boolean loggedErrorFor(String regex) {
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
             if ((item.type == Log.ERROR) && item.msg.contains("addExclusionURLRegex " + regex))

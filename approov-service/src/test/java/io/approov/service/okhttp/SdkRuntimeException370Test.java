@@ -403,7 +403,7 @@ public class SdkRuntimeException370Test {
     }
 
     private void assertSigningFailOpen(String method, List<String> expectedMembers) throws Exception {
-        // the layer signs with both signatures, so that the failure of one leaves the other
+        // the package signs with both signatures, so that the failure of one leaves the other
         TestSigning.install();
         for (Supplier<RuntimeException> failure : FAILURES) {
             for (boolean enqueued : new boolean[] {true, false}) {
@@ -437,7 +437,7 @@ public class SdkRuntimeException370Test {
 
     @Test
     public void signatureFailureWithOnlyThatSignatureProceedsUnsigned() throws Exception {
-        // the SDK gives no account signature, so the install signature is the only one the layer can add
+        // the SDK gives no account signature, so the install signature is the only one the package can add
         TestSigning.install();
         sdk.noAccountSignature = true;
         for (Supplier<RuntimeException> failure : FAILURES) {

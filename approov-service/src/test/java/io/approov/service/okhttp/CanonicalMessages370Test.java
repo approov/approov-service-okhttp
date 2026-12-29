@@ -270,7 +270,7 @@ public class CanonicalMessages370Test {
 
     @Test
     public void theApproovConfigStringIsNeverLogged() {
-        // the layer names the Approov config string in its messages, and never quotes its value
+        // the package names the Approov config string in its messages, and never quotes its value
         ApproovService.reset();
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ShadowLog.reset();

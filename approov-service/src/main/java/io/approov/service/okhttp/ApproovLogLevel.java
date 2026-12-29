@@ -17,10 +17,10 @@
 
 package io.approov.service.okhttp;
 
-// ApproovLogLevel is the logging level of the service layer set with ApproovService.setLoggingLevel, where each
+// ApproovLogLevel is the logging level of the package, set with ApproovService.setLoggingLevel, where each
 // level includes the levels before it
 public enum ApproovLogLevel {
-    OFF,        // nothing is logged by the service layer
+    OFF,        // nothing is logged by the package
     ERROR,      // errors only
     WARNING,    // errors and warnings
     INFO,       // errors, warnings and information, the default

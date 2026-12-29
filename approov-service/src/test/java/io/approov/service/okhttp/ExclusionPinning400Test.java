@@ -37,7 +37,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Exclusions are the only way to make the layer skip a request, and an excluded request is not pinned. The layer
+ * Exclusions are the only way to make the package skip a request, and an excluded request is not pinned. The package
  * reads new pins only after a token fetch, and an excluded request makes no token fetch, so pinning it could make
  * its host unreachable after a pin change. The server here is trusted by the OS but
  * does not match the Approov pins for its host.

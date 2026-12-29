@@ -41,15 +41,15 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The layer protects only the API the app
- * defines. A redirect to another origin is stripped of everything the layer added
+ * The package protects only the API the app
+ * defines. A redirect to another origin is stripped of everything the package added
  * (token, trace, signatures, substituted header values back to the app's
  * placeholders; OkHttp drops Authorization) and then evaluated from the start as a
  * new request for the target URL: a token fetched for the target URL, never the
  * first host's, secure strings only for a protected https target, signatures for
  * the new request; an unprotected target gets nothing. The target URL itself is
  * left exactly as the server sent it, including a secret the server echoed into it:
- * an echo is the server's responsibility and the layer does not restore it. Its
+ * an echo is the server's responsibility and the package does not restore it. Its
  * query values are never looked up, even under a substitution query parameter, so
  * only the app's own placeholders are substituted for a protected target. The one
  * exception is a redirect to exactly the URL of the first attempt, which is the

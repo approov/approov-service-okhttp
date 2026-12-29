@@ -50,13 +50,13 @@ import okio.Okio;
 
 /**
  * ApproovMessageSigning adds the HTTP message signatures (RFC 9421) to a request that the Approov interceptor
- * protects, as the last change the interceptor makes to the attempt. It is internal to the layer: the app only turns
+ * protects, as the last change the interceptor makes to the attempt. It is internal to the package: the app only turns
  * signing on or off with ApproovService.setMessageSigningEnabled.
  * <p>
  * A request that carries the Approov token header gets two signatures, as the members of one Signature and one
  * Signature-Input header: "install" (ecdsa-p256-sha256 with the per installation key held in the device secure
  * hardware) and "account" (hmac-sha256 with the account key). Both cover the same components: @method, @target-uri,
- * the token, trace and status headers that the layer added, Authorization, Content-Length and Content-Type when the
+ * the token, trace and status headers that the package added, Authorization, Content-Length and Content-Type when the
  * request carries them, and Content-Digest when a digest of the body can be computed. Each signature has created and
  * an expires 15 seconds later. A signature that cannot be produced is left out and the request goes ahead with the
  * other one, or unsigned, since your backend API is the enforcement point. Signing never fails a request. The SDK

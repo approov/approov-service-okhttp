@@ -37,7 +37,7 @@ import okhttp3.Response;
 import okhttp3.mockwebserver.MockResponse;
 
 /**
- * A configuration change that the SDK reports on any fetch makes the layer fetch the new configuration and read
+ * A configuration change that the SDK reports on any fetch makes the package fetch the new configuration and read
  * the pins again: a direct token, secure string or custom JWT fetch, and a secure string fetch on the request
  * path, as well as the token fetch of the request. The pins are read after every token fetch, also without a
  * change, while a secure string or custom JWT fetch without a change reads them not.

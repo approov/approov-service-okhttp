@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 
 /**
- * The initialize contract. The layer stores and compares no account ID: it
+ * The initialize contract. The package stores and compares no account ID: it
  * forwards every non-empty initialize to the SDK with the comment verbatim and
  * lets the SDK judge repeats, and rethrows any SDK exception unchanged with its
  * own state untouched. initialize never resets the configuration: settings made
@@ -227,7 +227,7 @@ public class InitializeContract370Test {
         IllegalStateException thrown = assertThrows(IllegalStateException.class,
                 () -> ApproovService.initialize(context, OTHER_CONFIG, null));
 
-        assertEquals("the SDK's own exception, not one of the layer's", SDK_REJECTION, thrown.getMessage());
+        assertEquals("the SDK's own exception, not one of the package's", SDK_REJECTION, thrown.getMessage());
         assertEquals(OTHER_CONFIG, sdk.lastInitializeConfig);
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertTrue(ApproovService.isApproovProtectionEnabled());
@@ -416,6 +416,6 @@ public class InitializeContract370Test {
     private void assertNoFetch() {
         List<String> calls = sdk.snapshot();
         for (String call : calls)
-            assertFalse("the layer starts no fetch: " + calls, call.startsWith("fetch"));
+            assertFalse("the package starts no fetch: " + calls, call.startsWith("fetch"));
     }
 }

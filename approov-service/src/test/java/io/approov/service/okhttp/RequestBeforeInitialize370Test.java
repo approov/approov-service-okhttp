@@ -43,7 +43,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * A request made before any initialize, or in bypass mode, goes out without
  * Approov processing: no token, trace, status or signature headers, no
- * substitutions and no Approov pins. The layer neither throws nor holds it, and
+ * substitutions and no Approov pins. The package neither throws nor holds it, and
  * makes no SDK call, even though the SDK was initialized elsewhere in the process
  * and protects the host. A client obtained before initialize is protected once
  * initialize enables protection, although initialize drops it from the cache.

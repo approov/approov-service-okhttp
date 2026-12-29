@@ -37,9 +37,9 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The changes the layer applies to an attempt are recorded for message signing, and signing reads them only: a
+ * The changes the package applies to an attempt are recorded for message signing, and signing reads them only: a
  * request is signed only if the recorded changes name the token header, and the signature covers that header. Each
- * attempt reaches the layer without the changes it made to an earlier attempt, so a redirect to an origin Approov
+ * attempt reaches the package without the changes it made to an earlier attempt, so a redirect to an origin Approov
  * does not protect carries none of them.
  */
 @RunWith(RobolectricTestRunner.class)

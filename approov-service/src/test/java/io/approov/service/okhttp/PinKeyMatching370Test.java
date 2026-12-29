@@ -55,7 +55,7 @@ import okhttp3.tls.HeldCertificate;
  * domain, so the SDK can deliver a pin key such as "API.Example.COM" for requests
  * to api.example.com, which must be pinned by it. The pin keys reach OkHttp's
  * CertificatePinner, which compares the host
- * strings as given, so the layer normalizes both sides.
+ * strings as given, so the package normalizes both sides.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)

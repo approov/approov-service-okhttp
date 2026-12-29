@@ -24,7 +24,7 @@ android {
 
     buildFeatures {
         // AGP 8 disables BuildConfig generation by default; we need it to expose
-        // the service-layer version to runtime code (see APPROOV_SERVICE_VERSION below).
+        // the version of the package to runtime code (see APPROOV_SERVICE_VERSION below).
         buildConfig true
     }
 
@@ -33,7 +33,7 @@ android {
         targetSdkVersion 34
         consumerProguardFiles 'consumer-rules.pro'
 
-        // The published service-layer version, fed by CI from the release git tag
+        // The published version of the package, fed by CI from the release git tag
         // (-PapproovServiceVersion=X.Y.Z). Local/test builds get "dev". This is the
         // single source of truth for the version baked into the compiled AAR.
         def serviceVersion = (project.findProperty('approovServiceVersion') ?: 'dev')
@@ -79,9 +79,9 @@ configurations {
     }
 
     // Tink converts the SDK's DER install signature to raw r||s. It is bundled
-    // inside the AAR, relocated with its runtime dependencies under this layer's
-    // own prefix io.approov.util.okhttp, so apps that ship their own Tink,
-    // protobuf or Gson, or another Approov layer with its own relocated copy,
+    // inside the AAR, relocated with its runtime dependencies under the Java
+    // package prefix io.approov.util.okhttp of this package, so apps that ship their own Tink,
+    // protobuf or Gson, or another Approov package with its own relocated copy,
     // never see duplicate classes. The published POM therefore carries no Tink
     // dependency. The version is pinned to the other Approov Android packages' because
     // EllipticCurves sits in Tink's subtle package, which has no API stability
@@ -153,7 +153,7 @@ dependencies {
 def releaseAar = layout.buildDirectory.file('outputs/aar/approov-service-release.aar')
 tasks.register('verifyReleaseAar') {
     group = 'verification'
-    description = 'Inspects the release AAR for required content and for bundled libraries that are not relocated under this layer.'
+    description = 'Inspects the release AAR for required content and for bundled libraries that are not relocated under the Java packages of this package.'
     dependsOn 'bundleReleaseAar'
     inputs.file(releaseAar)
     doLast {
@@ -180,8 +180,8 @@ tasks.register('verifyReleaseAar') {
                     'io/approov/util/okhttp/http/sfv/Parser.class',
                     'io/approov/util/okhttp/sig/SignatureBaseBuilder.class'
             ] as Set
-            // anything bundled must be relocated under this layer's own prefix so that
-            // it cannot collide with an app's own copy or with another Approov layer
+            // anything bundled must be relocated under the Java package prefix of this package, so that
+            // it cannot collide with an app's own copy or with another Approov package
             def forbidden = [
                     'org/bouncycastle/': 'BouncyCastle',
                     'io/approov/internal/': 'the former BouncyCastle relocation',
@@ -189,7 +189,7 @@ tasks.register('verifyReleaseAar') {
                     'javax/annotation/': 'unrelocated JSR-305',
                     'okhttp3/': 'OkHttp (a dependency, never bundled)',
                     'io/approov/sdk/': 'the Approov SDK (a dependency, never bundled)',
-                    // the pre-relocation names that other Approov Android layers ship
+                    // the pre-relocation names that other Approov Android packages ship
                     'io/approov/util/http/': 'colliding Structured Fields',
                     'io/approov/util/sig/': 'colliding message-signature',
                     'io/approov/util/universal/': 'another Approov Android package\'s relocated classes'
@@ -206,7 +206,7 @@ tasks.register('verifyReleaseAar') {
                         }
                         if (entry.name.endsWith('.class')) {
                             assert entry.name.startsWith('io/approov/service/okhttp/') || entry.name.startsWith('io/approov/util/okhttp/'):
-                                    "AAR ${jar.name} bundles class ${entry.name} outside this layer's packages"
+                                    "AAR ${jar.name} bundles class ${entry.name} outside the Java packages of this package"
                         }
                     }
                 } finally {
@@ -245,7 +245,7 @@ tasks.register('verifyPublishedPom') {
     }
 }
 
-// the Approov SDK version this layer depends on, read from its declared dependency
+// the Approov SDK version this package depends on, read from its declared dependency
 def approovSdkDependencyVersion = configurations.implementation.dependencies
         .find { (it.group == 'io.approov') && (it.name == 'approov-android-sdk') }?.version
 

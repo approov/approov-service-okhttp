@@ -38,9 +38,9 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * An app interceptor that sends a request again with response.request(), as an
- * auth-refresh interceptor does on a 401, hands the layer a request it already
+ * auth-refresh interceptor does on a 401, hands the package a request it already
  * protected: its substitution header and query parameter hold the secure string,
- * not the placeholder. The layer protects it again from the placeholders and sends
+ * not the placeholder. The package protects it again from the placeholders and sends
  * one token, one status header and one signature of each kind. A request sent again
  * with a changed URL is not the URL of the first attempt, so its query is sent as it
  * is and never looked up.

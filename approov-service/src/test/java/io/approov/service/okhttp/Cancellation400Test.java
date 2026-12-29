@@ -44,7 +44,7 @@ import okhttp3.Response;
 import okhttp3.mockwebserver.MockResponse;
 
 /**
- * A call that the app cancels while the layer works on it is not sent. The layer checks for cancellation after
+ * A call that the app cancels while the package works on it is not sent. The package checks for cancellation after
  * the token fetch, after each secure string fetch and just before the attempt goes on the wire. Each test cancels at
  * one point and asserts that the check for that point fails the call with "Canceled": the debug line of each check
  * names where it was, so a test fails if the check that it covers is removed, even when a later check still stops

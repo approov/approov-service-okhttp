@@ -141,7 +141,7 @@ public class BodyDigestStreaming370Test {
         }
     }
 
-    // a body that the layer must not write for a digest: it fails if it is written more than once
+    // a body that the package must not write for a digest: it fails if it is written more than once
     private static final class WrittenOnceBody extends RequestBody {
         private final boolean oneShot;
         private final long length;

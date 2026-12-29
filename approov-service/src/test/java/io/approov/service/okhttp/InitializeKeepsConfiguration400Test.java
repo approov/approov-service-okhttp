@@ -42,7 +42,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * initialize never resets configuration. Configuration set before the first initialize, or after it, survives a
- * second initialize, an initialize that upgrades from bypass mode to protection, an initialize that the layer ignores
+ * second initialize, an initialize that upgrades from bypass mode to protection, an initialize that the package ignores
  * and an initialize that the SDK rejects. The getters return the current values before initialize. An upgrade from
  * bypass mode to protection rebuilds the cached clients.
  */
