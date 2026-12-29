@@ -109,6 +109,22 @@ def relocatedTinkJar = tasks.register('relocatedTinkJar', com.github.jengelman.g
     exclude '**/module-info.class'
 }
 
+// With the Gradle property buildWithTestSdk set, the package is built against the test SDK project :approov-sdk in
+// place of the published Approov SDK, for a release line whose SDK is not on Maven Central yet. A release is never
+// built this way: verifyReleaseSdkVersion fails while the property is set.
+def buildWithTestSdk = project.hasProperty('buildWithTestSdk')
+if (buildWithTestSdk) {
+    if (findProject(':approov-sdk') == null)
+        throw new GradleException("buildWithTestSdk is set, but the test SDK project :approov-sdk is not there. " +
+                "Put the test SDK in the folder that settings.gradle names, or remove the property to build " +
+                "against the published Approov SDK.")
+    configurations.configureEach {
+        resolutionStrategy.dependencySubstitution {
+            substitute module('io.approov:approov-android-sdk') using project(':approov-sdk')
+        }
+    }
+}
+
 dependencies {
     implementation "com.squareup.okhttp3:okhttp:${okhttpVersion}"
     implementation 'io.approov:approov-android-sdk:4.0.0'
@@ -242,6 +258,9 @@ tasks.register('verifyReleaseSdkVersion') {
     def gradleSdkVersion = approovSdkDependencyVersion
     inputs.file(pomFile)
     doLast {
+        if (buildWithTestSdk)
+            throw new GradleException("verifyReleaseSdkVersion: buildWithTestSdk is set, so the package is built " +
+                    "against the test SDK and cannot be released. Remove the property.")
         if (!(releaseVersion ==~ /\d+\.\d+\.\d+/))
             throw new GradleException("verifyReleaseSdkVersion: release version must be x.y.z " +
                     "(-PapproovServiceVersion), got ${releaseVersion}")
