@@ -154,6 +154,8 @@ tasks.register('verifyReleaseAar') {
             // Tink must stay shrinkable: no rule may keep its classes wholesale
             assert !(rules =~ /-keep[a-z]*\s+class\s+io\.approov\.util\.okhttp\.tink/):
                     'consumer rules keep relocated Tink classes'
+            // the Approov SDK AAR has its own consumer rules, so the package does not repeat them
+            assert !rules.contains('io.approov.sdk'): 'consumer rules name the Approov SDK'
 
             def required = [
                     'io/approov/service/okhttp/ApproovService.class',

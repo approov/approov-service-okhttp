@@ -1,22 +1,4 @@
-# Approov SDK Consumer Rules
-
-# Retain public interfaces for the app and service layer
--keep class io.approov.sdk.Approov {
-    public *;
-}
--keep class io.approov.sdk.Approov$* {
-    public *;
-}
-
-# Retain all native methods to ensure JNI binds correctly
--keepclasseswithmembernames class io.approov.sdk.** {
-    native <methods>;
-}
-
-# Keep classes containing native methods from being renamed, as JNI often relies on class names
--keepnames class io.approov.sdk.** {
-    native <methods>;
-}
+# Consumer rules of the Approov package for OkHttp
 
 # Tink is bundled relocated under io.approov.util.okhttp and is otherwise left
 # for R8 to shrink: no rule keeps its classes. This is Tink's own

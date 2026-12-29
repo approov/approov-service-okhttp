@@ -54,6 +54,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - A request body that the package can read twice gets a `Content-Digest`, also when its length is unknown. A duplex body gets none.
 - The package reads the pins after every token fetch, and after a secure string or custom JWT fetch that reports a configuration change.
 - `getOkHttpClient` builds its client from a copy of your builder, and does not change your builder.
+- The package no longer has R8 rules for the Approov SDK, because the SDK AAR has its own.
 
 ## [3.7.2] - 2026-12-07
 
