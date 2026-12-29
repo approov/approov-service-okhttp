@@ -650,10 +650,10 @@ public class SingleNetworkInterceptorTest {
         assertTrue("it is the last network interceptor", network.get(network.size() - 1) instanceof ApproovInterceptor);
     }
 
-    // ---- the WebSocket guard ----
+    // ---- an ordinary request that carries an Upgrade header ----
 
     @Test
-    public void aPlainRequestWithAnUpgradeHeaderCarriesNoTokenButIsPinned() throws Exception {
+    public void aPlainRequestWithAnUpgradeHeaderIsPinned() throws Exception {
         startLocal(true, b -> b);
         local.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
         Request request = new Request.Builder().url(local.server.url("/upgrade"))
@@ -665,11 +665,10 @@ public class SingleNetworkInterceptorTest {
             // as expected
         }
         assertEquals("nothing is sent", 0, local.server.getRequestCount());
-        assertEquals("no token fetch: " + sdk.snapshot(), 0, sdk.count(FETCH));
     }
 
     @Test
-    public void aPlainRequestWithAnUpgradeHeaderIsSentWithoutApproovHeaders() throws Exception {
+    public void aPlainRequestWithAnUpgradeHeaderGetsTheToken() throws Exception {
         startLocal(false, b -> b);
         local.server.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder().url(local.server.url("/upgrade"))
@@ -678,7 +677,12 @@ public class SingleNetworkInterceptorTest {
         try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
-        LocalHttpsFixture.assertNoApproovHeaders(local.server.takeRequest(5, TimeUnit.SECONDS));
-        assertEquals("no token fetch: " + sdk.snapshot(), 0, sdk.count(FETCH));
+        RecordedRequest recorded = local.server.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(recorded);
+        assertEquals("websocket", recorded.getHeader("Upgrade"));
+        assertNotNull("the request is protected like any other", recorded.getHeader("Approov-Token"));
+        assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));
+        assertNotNull("the request is signed", recorded.getHeader("Signature"));
+        assertEquals("one token fetch: " + sdk.snapshot(), 1, sdk.count(FETCH));
     }
 }

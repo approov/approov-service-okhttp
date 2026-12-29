@@ -1744,19 +1744,14 @@ class ApproovInterceptor implements Interceptor {
             return chain.proceed(request);
         }
 
-        // OkHttp does not pass a WebSocket upgrade through the network interceptors, so a request that carries
-        // the upgrade header is not a WebSocket call; it is forwarded without Approov changes, as before, but
-        // it is pinned
-        Request attempt = request;
-        if ("websocket".equalsIgnoreCase(request.header("Upgrade")))
-            ApproovLog.d(TAG, "Upgrade request to " + url.host() + " forwarded without Approov processing");
-        else {
-            try {
-                attempt = applyProtection(request, appQuery, call);
-            } catch (RuntimeException e) {
-                // only an IOException leaves the request path, also for a result of the SDK that cannot be read
-                throw ApproovService.sdkFailure("Approov processing for " + url.host(), e);
-            }
+        // OkHttp never passes a WebSocket call through its network interceptors, so a request that carries an
+        // Upgrade header is an ordinary request and is protected like any other
+        Request attempt;
+        try {
+            attempt = applyProtection(request, appQuery, call);
+        } catch (RuntimeException e) {
+            // only an IOException leaves the request path, also for a result of the SDK that cannot be read
+            throw ApproovService.sdkFailure("Approov processing for " + url.host(), e);
         }
 
         // the pins are checked after the token fetch of this attempt, so that the pins it brings are used
