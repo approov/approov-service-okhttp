@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config;
 
 /**
  * The direct methods report a failure by throwing the layer's Approov exception
- * with the SDK status available on it, whatever the request policy: every
+ * with the SDK status available on it, whatever the request decision: every
  * status other than SUCCESS throws an ApproovFetchStatusException whose
  * getTokenFetchStatus() is that status. The network statuses throw
  * ApproovNetworkException, REJECTED throws ApproovRejectionException with the
@@ -108,47 +108,36 @@ public class ErrorStatus370Test {
             assertThrowsWithStatus(operation, method, call, status, ApproovFetchStatusException.class);
     }
 
-    // runs the checks under each request policy, which the direct methods do not consult
-    private void assertStatusesUnderEveryPolicy(String operation, String method, DirectCall call) {
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            assertStatuses(operation, method, call);
-        }
-    }
-
     @Test
     public void fetchTokenCarriesTheStatus() {
-        assertStatusesUnderEveryPolicy("fetchApproovToken", "fetchToken", () -> ApproovService.fetchToken(URL));
+        assertStatuses("fetchApproovToken", "fetchToken", () -> ApproovService.fetchToken(URL));
     }
 
     @Test
     public void fetchSecureStringCarriesTheStatus() {
-        assertStatusesUnderEveryPolicy("fetchSecureString", "fetchSecureString lookup for the-key",
+        assertStatuses("fetchSecureString", "fetchSecureString lookup for the-key",
                 () -> ApproovService.fetchSecureString("the-key", null));
     }
 
     @Test
     public void fetchSecureStringDefinitionCarriesTheStatus() {
-        assertStatusesUnderEveryPolicy("fetchSecureString", "fetchSecureString definition for the-key",
+        assertStatuses("fetchSecureString", "fetchSecureString definition for the-key",
                 () -> ApproovService.fetchSecureString("the-key", "new-secret"));
     }
 
     @Test
     public void fetchSecureStringReturnsNullOnAnUnknownKey() throws Exception {
         // no secure string is defined for the key, which is not a failure, for a lookup and for a definition
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            for (String newDef : new String[] {null, "new-secret"}) {
-                AttesterProxyController.setNextAttestationDirectiveJson(
-                        "{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"UNKNOWN_KEY\"}}");
-                assertNull(policy + " " + newDef, ApproovService.fetchSecureString("the-key", newDef));
-            }
+        for (String newDef : new String[] {null, "new-secret"}) {
+            AttesterProxyController.setNextAttestationDirectiveJson(
+                    "{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"UNKNOWN_KEY\"}}");
+            assertNull(String.valueOf(newDef), ApproovService.fetchSecureString("the-key", newDef));
         }
     }
 
     @Test
     public void fetchCustomJWTCarriesTheStatus() {
-        assertStatusesUnderEveryPolicy("fetchCustomJWT", "fetchCustomJWT",
+        assertStatuses("fetchCustomJWT", "fetchCustomJWT",
                 () -> ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"));
     }
 }

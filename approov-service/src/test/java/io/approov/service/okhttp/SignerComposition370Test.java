@@ -39,7 +39,7 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Message signing under the ALWAYS_PROCEED request policy: a request is signed on SUCCESS, a failure that
+ * Message signing without a request decision: a request is signed on SUCCESS, a failure that
  * proceeds to an Approov API domain has no token header and is not signed, and a same-origin redirect is signed
  * again.
  */
@@ -53,7 +53,7 @@ public class SignerComposition370Test {
         ApproovService.reset();
         RecordingSdk.install();
         fixture.initialize();
-        TestSigning.installAlwaysProceed();
+        TestSigning.install();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
     }
 
@@ -121,7 +121,7 @@ public class SignerComposition370Test {
         start();
         nextTokenFetch("NO_NETWORK");
         RecordedRequest recorded = sendAndTake(request("/data"));
-        assertNotNull("ALWAYS_PROCEED lets NO_NETWORK proceed", recorded);
+        assertNotNull("NO_NETWORK goes ahead", recorded);
         assertNull("no token header", recorded.getHeader("Approov-Token"));
         assertEquals("the trace ID of the failure", "trace-NO_NETWORK", recorded.getHeader("Approov-TraceID"));
         assertEquals("the status of the failure", "NO_NETWORK", recorded.getHeader("Approov-Status"));

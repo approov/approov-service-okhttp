@@ -7,7 +7,7 @@ A standard integration of the Approov Package for OkHttp needs nothing from this
 | What you need | Read |
 | :--- | :--- |
 | Understand what reaches your backend | [What each request carries](#what-each-request-carries) |
-| Fail requests in the app when the token fetch fails | [Request policy](#request-policy) |
+| Stop requests in the app for a fetch status | [Stopping a request](#stopping-a-request) |
 | Check the signatures, or turn them off | [Message signing](#message-signing) |
 | Replace an embedded API secret | [Secure strings](#secure-strings) |
 | Catch an initialization error, or start without Approov | [Initialization](#initialization) |
@@ -25,7 +25,7 @@ What the package adds to a request depends on two things:
 | a token-protected domain: an API domain you added to Approov | `SUCCESS` | the token header, the status header, and the trace header when the SDK gives a trace ID. Your [secure strings](#secure-strings). The [signatures](#message-signing). A checked connection. |
 | a secrets-only domain: an API domain you added with `approov api -add <domain> -noApproovToken` | `UNPROTECTED_URL` | your secure strings. A checked connection. No token, status or trace header, and no signatures. |
 | a host not protected by Approov | `UNKNOWN_URL` | nothing. The connection relies on the device's trust store. |
-| an API domain you added to Approov | a failure status | if the [request policy](#request-policy) lets it go ahead: the status header, and the trace header when the SDK gives a trace ID. No token header, no signatures and no secure strings. A checked connection. |
+| an API domain you added to Approov | a failure status | unless your app [stops the request](#stopping-a-request): the status header, and the trace header when the SDK gives a trace ID. No token header, no signatures and no secure strings. A checked connection. |
 | a host not protected by Approov | a failure status | nothing. |
 
 A failure status means the app could not complete the attestation, for example because there was no network. A token fetch never returns `REJECTED`. If the app fails attestation, the fetch returns `SUCCESS` with a token that your backend rejects.
@@ -41,44 +41,90 @@ The package sets these headers itself. Where the table gives a request one of th
 
 The package does not process a request before `initialize`, in [bypass mode](#initialization), a WebSocket upgrade, or a request to an [excluded URL](#excluding-urls). OkHttp also skips the network interceptors for a response that it serves fully from its cache.
 
-## Request policy
+## Stopping a request
 
-The request policy decides what happens to a request to one of your API domains when its token fetch returns a failure status. There are two policies:
+By default, no fetch status fails a request. After a failed token fetch, a request to one of your API domains goes ahead with the status header, and your backend decides.
 
-* `ApproovRequestPolicy.ALWAYS_PROCEED`, the default. No token fetch status fails a request. The request goes ahead without a token header, with the status header, and your backend decides.
-* `ApproovRequestPolicy.CLOSE_FAILURE`. A failure status fails the request in the app, and the request is not sent. `NO_APPROOV_SERVICE` is the exception: the app could not reach the Approov service or its failover, so the request goes ahead as under `ALWAYS_PROCEED`.
+To stop a request in the app, set a request decision. This is a function that gets the outcome of the fetches for one network attempt. It returns `ApproovDecision.PROCEED` or `ApproovDecision.FAIL`. The outcome has the host, the token fetch status and the ARC. It also has the name and the status of each secure string that the package looked up. It never has the request, the URL, the token, a placeholder value or a secure string.
 
-`CLOSE_FAILURE` does not stop an app that fails attestation, and no package setting does. Such an app gets a token that your backend rejects. An app that must stop in the app calls `fetchSecureString` itself and handles `ApproovRejectionException`.
+Stop a request on `POOR_NETWORK`:
 
-```kotlin
-ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE)
+```java
+ApproovService.setRequestDecision(outcome -> {
+    if (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.POOR_NETWORK)
+        return ApproovDecision.FAIL;
+    return ApproovDecision.PROCEED;
+});
 ```
 
-Under `CLOSE_FAILURE`, your app receives one of these exceptions from `execute()` or `Callback.onFailure`. Each one is an `ApproovFetchStatusException`, and `getTokenFetchStatus()` gives the status.
+Stop a request on `POOR_NETWORK` or `UNTRUSTED_NETWORK`:
 
-| Status | Exception |
-| :--- | :--- |
-| `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK`, `CAPTIVE_PORTAL` | `ApproovNetworkException`. Your app can let the user retry. |
-| any other failure status | `ApproovFetchStatusException` |
-
-The package never protects a request over plain `http`. Under `CLOSE_FAILURE`, such a request to one of your API domains fails with `ApproovFetchStatusException` and `BAD_URL`, whatever the token fetch status. `NO_APPROOV_SERVICE` is the exception, as above.
-
-You can set a policy for one host. It wins over the policy for all hosts. The host matches a request host exactly, without regard to case, and one trailing dot is ignored. The host is never a pattern. `null` removes the policy of the host.
-
-```kotlin
-ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED)
-ApproovService.setRequestPolicy("payments.example.com", ApproovRequestPolicy.CLOSE_FAILURE)
+```java
+ApproovService.setRequestDecision(outcome -> {
+    switch (outcome.getTokenFetchStatus()) {
+        case POOR_NETWORK:
+        case UNTRUSTED_NETWORK:
+            return ApproovDecision.FAIL;
+        default:
+            return ApproovDecision.PROCEED;
+    }
+});
 ```
 
-Under both policies:
+Stop a request to one host only:
 
-* A failure for a host that is not one of your API domains never fails the request. Your API domains are the hosts that the SDK has pins for. The request goes out untouched.
-* A secure string that cannot be fetched never fails the request.
-* A request that is not `https` gets nothing added when it goes ahead.
+```java
+ApproovService.setRequestDecision(outcome -> {
+    if (!outcome.getHost().equals("payments.example.com"))
+        return ApproovDecision.PROCEED;
+    switch (outcome.getTokenFetchStatus()) {
+        case POOR_NETWORK:
+        case UNTRUSTED_NETWORK:
+            return ApproovDecision.FAIL;
+        default:
+            return ApproovDecision.PROCEED;
+    }
+});
+```
 
-Each network attempt reads the request policy, the host policies and the exclusions. A change applies from the next attempt, also when that attempt is a retry, a redirect or an authenticator retry of a call in flight. A change during an attempt can apply to that attempt or to the next one.
+In Kotlin:
 
-The direct methods, such as `fetchToken`, do not use the request policy. They throw for every status other than `SUCCESS`, except that `fetchSecureString` returns `null` for `UNKNOWN_KEY`.
+```kotlin
+ApproovService.setRequestDecision { outcome ->
+    when (outcome.tokenFetchStatus) {
+        TokenFetchStatus.POOR_NETWORK, TokenFetchStatus.UNTRUSTED_NETWORK -> ApproovDecision.FAIL
+        else -> ApproovDecision.PROCEED
+    }
+}
+```
+
+The package does not send a request that the function stops. Your app receives `ApproovNetworkException` for a network status, and `ApproovFetchStatusException` for every other status. Both carry the token fetch status in `getTokenFetchStatus()`, also when that status is `SUCCESS`:
+
+```java
+try (Response response = client.newCall(request).execute()) {
+    // ...
+} catch (ApproovNetworkException e) {
+    // e.getTokenFetchStatus() is POOR_NETWORK or UNTRUSTED_NETWORK: offer the user a retry
+}
+```
+
+The package calls the function once for each network attempt, after the token fetch and the secure string fetches, and before the signatures. A redirect and a retry get their own call. It calls the function only for an `https` request whose token fetch returned `SUCCESS` or `UNPROTECTED_URL`, or a failure status for one of your API domains. It never calls it:
+
+* for `NO_APPROOV_SERVICE`. That request always goes ahead, so that an outage of the Approov service cannot stop your app.
+* for `BAD_URL`, `UNKNOWN_URL`, or a failure status for a host that is not one of your API domains. Your API domains are the hosts that the SDK has pins for.
+* for a request that is not `https`. Such a request goes out as your app wrote it, for every status.
+* for an excluded request, before `initialize`, or in bypass mode.
+
+Write the function with care:
+
+* It must be fast and safe for threads. It runs on the thread of the attempt, and can run on several threads at the same time. It must not send a request or call a method that fetches.
+* If it throws or returns `null`, the package does not send the attempt and throws `ApproovException`. One error line gives the class name of the exception.
+* `UNKNOWN_KEY` is common, because substitution headers often carry ordinary values. A function that stops a request for every secure string status other than `SUCCESS` also stops ordinary requests.
+* A failed attestation gives the token fetch status `SUCCESS`. The function can see the failure only as `REJECTED` for a secure string, or in the ARC if ARC is enabled on your account. Your backend must always check the token.
+
+Each network attempt reads the request decision and the exclusions that are set at that time. A change applies from the next attempt, also when that attempt is a retry, a redirect or an authenticator retry of a call in flight. `setRequestDecision(null)` removes the function.
+
+The direct methods, such as `fetchToken`, do not use the request decision. They throw for every status other than `SUCCESS`, except that `fetchSecureString` returns `null` for `UNKNOWN_KEY`.
 
 ## Message signing
 
@@ -140,7 +186,7 @@ if (ApproovService.isApproovServiceEnabled() && ApproovService.isApproovProtecti
 
 In bypass mode, and before any `initialize`, requests through the client go out with no Approov processing. There is no token, signature, secure string or Approov connection check, only OS trust. The methods that call the SDK throw `ApproovException` without calling it. You can also use bypass mode as a feature flag, or while your app fetches the Approov config string remotely. A later `initialize` with the Approov config string turns Approov on, and clients you already got protect their requests from then on. Once protection is on, the package ignores an `initialize` with an empty string.
 
-`initialize` never resets your configuration. This covers the header names and the prefix, the binding header, the substitutions and the exclusions. It also covers the request policy and its host policies, the signing switch, the logging level and the client builders. Configure immediately next to `initialize`. You can also configure before it. A setting applies to requests sent after you make it.
+`initialize` never resets your configuration. This covers the header names and the prefix, the binding header, the substitutions and the exclusions. It also covers the request decision, the signing switch, the logging level and the client builders. Configure immediately next to `initialize`. You can also configure before it. A setting applies to requests sent after you make it.
 
 When the SDK initializes, `initialize` logs `initialize: Approov protection enabled` at `INFO`. In bypass mode it logs `initialize: bypass mode, Approov protection not active` at `INFO`.
 

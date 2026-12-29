@@ -83,10 +83,10 @@ public class CanonicalMessages370Test {
     }
 
     @Test
-    public void aCloseFailureNamesTheHostWithoutQueryOrCredentials() throws Exception {
+    public void aStoppedRequestNamesTheHostWithoutQueryOrCredentials() throws Exception {
         // the path, query and user info can hold personal data or a substituted secret, so the message names the
         // host only
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                 + " \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"ARC0\","
                 + " \"rejectionReasons\": \"root\"}}");
@@ -94,10 +94,11 @@ public class CanonicalMessages370Test {
                 .url(fixture.protectedServer.url("/users/someone?email=someone@example.com").newBuilder()
                         .username("user").password("pass").fragment("part").build()).build();
         try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
-            fail("CLOSE_FAILURE must fail the request on INTERNAL_ERROR, got " + response.code());
+            fail("the request decision must stop the request, got " + response.code());
         } catch (ApproovFetchStatusException e) {
             assertSame(Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
-            assertEquals("Approov token fetch for localhost: INTERNAL_ERROR", e.getMessage());
+            assertEquals("Approov request decision of the app stopped the request to localhost: INTERNAL_ERROR",
+                    e.getMessage());
             assertFalse(e.getMessage(), e.getMessage().contains("someone"));
             assertFalse(e.getMessage(), e.getMessage().contains("pass"));
         }

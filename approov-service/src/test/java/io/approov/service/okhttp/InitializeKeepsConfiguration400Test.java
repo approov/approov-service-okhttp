@@ -49,6 +49,8 @@ import okhttp3.mockwebserver.RecordedRequest;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
 public class InitializeKeepsConfiguration400Test {
+    // a request decision of the app, kept by every initialize
+    private static final ApproovRequestDecision DECISION = outcome -> ApproovDecision.PROCEED;
     private static final String OTHER_CONFIG = "#other-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
     private static final String PLACEHOLDER = "api-key-placeholder";
     private static final String SECRET = "real-api-key-value";
@@ -76,8 +78,7 @@ public class InitializeKeepsConfiguration400Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         ApproovService.addExclusionURLRegex("/excluded$");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        ApproovService.setRequestPolicy("example.com", ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setRequestDecision(DECISION);
         ApproovService.setMessageSigningEnabled(false);
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().connectTimeout(7, TimeUnit.SECONDS));
@@ -93,8 +94,7 @@ public class InitializeKeepsConfiguration400Test {
         assertTrue(when, ApproovService.getSubstitutionHeaders().containsKey("Api-Key"));
         assertTrue(when, ApproovService.getSubstitutionQueryParams().containsKey("key"));
         assertTrue(when, ApproovService.getExclusionURLRegexs().containsKey("/excluded$"));
-        assertSame(when, ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
-        assertSame(when, ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy("example.com"));
+        assertSame(when, DECISION, ApproovService.getRequestDecision());
         assertFalse(when, ApproovService.isMessageSigningEnabled());
         assertSame(when, ApproovLogLevel.DEBUG, ApproovLog.getLevel());
         assertEquals(when, 7000, ApproovService.getOkHttpClient().connectTimeoutMillis());
@@ -124,7 +124,7 @@ public class InitializeKeepsConfiguration400Test {
         assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
         assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
         assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());
-        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+        assertNull(ApproovService.getRequestDecision());
         assertTrue(ApproovService.isMessageSigningEnabled());
         configure();
         assertConfigured("before initialize");

@@ -83,25 +83,6 @@ public class ConfigurationArguments400Test {
     }
 
     @Test
-    public void aNullHostPolicyChangesNothing() {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        ShadowLog.reset();
-        ApproovService.setRequestPolicy(null, ApproovRequestPolicy.ALWAYS_PROCEED);
-        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
-        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy("example.com"));
-        assertOneError("setRequestPolicy");
-    }
-
-    @Test
-    public void getRequestPolicyForANullHostIsThePolicyForAllHosts() {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        ApproovService.setRequestPolicy("example.com", ApproovRequestPolicy.ALWAYS_PROCEED);
-        ShadowLog.reset();
-        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy(null));
-        assertTrue("nothing logged: " + ShadowLog.getLogs(), ShadowLog.getLogs().isEmpty());
-    }
-
-    @Test
     public void aNullSubstitutionHeaderChangesNothing() {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ShadowLog.reset();

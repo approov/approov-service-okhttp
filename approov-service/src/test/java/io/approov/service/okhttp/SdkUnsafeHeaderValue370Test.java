@@ -48,9 +48,6 @@ import okhttp3.mockwebserver.MockResponse;
 @Config(manifest = Config.NONE)
 public class SdkUnsafeHeaderValue370Test {
     private static final String APP_CONFIG_MESSAGE = "invalid character in value";
-    private static final ApproovRequestPolicy[] POLICIES = {
-        ApproovRequestPolicy.CLOSE_FAILURE, ApproovRequestPolicy.ALWAYS_PROCEED
-    };
 
     private LocalHttpsFixture fixture;
     private RequestPathProbe probe;
@@ -88,20 +85,17 @@ public class SdkUnsafeHeaderValue370Test {
     }
 
     private void assertSdkProblem(String directive, String what, String header, String marker) throws Exception {
-        for (ApproovRequestPolicy policy : POLICIES) {
-            ApproovService.setRequestPolicy(policy);
-            for (boolean enqueued : new boolean[] {true, false}) {
-                String label = policy + (enqueued ? " enqueue" : " execute");
-                AttesterProxyController.setNextAttestationDirectiveJson(directive);
-                ShadowLog.reset();
-                ApproovException e = RequestPathProbe.assertFailure(label, probe.run(request(), enqueued),
-                        ApproovException.class);
-                assertTrue(label + ": an SDK problem naming the header: " + e.getMessage(),
-                        e.getMessage().contains("Approov header " + header + ": invalid character in SDK " + what));
-                assertFalse(label + ": reported as the app's configuration: " + e.getMessage(),
-                        e.getMessage().contains(APP_CONFIG_MESSAGE));
-                assertNotQuoted(label, e, marker);
-            }
+        for (boolean enqueued : new boolean[] {true, false}) {
+            String label = enqueued ? "enqueue" : "execute";
+            AttesterProxyController.setNextAttestationDirectiveJson(directive);
+            ShadowLog.reset();
+            ApproovException e = RequestPathProbe.assertFailure(label, probe.run(request(), enqueued),
+                    ApproovException.class);
+            assertTrue(label + ": an SDK problem naming the header: " + e.getMessage(),
+                    e.getMessage().contains("Approov header " + header + ": invalid character in SDK " + what));
+            assertFalse(label + ": reported as the app's configuration: " + e.getMessage(),
+                    e.getMessage().contains(APP_CONFIG_MESSAGE));
+            assertNotQuoted(label, e, marker);
         }
         assertEquals("nothing sent", 0, fixture.server.getRequestCount());
     }

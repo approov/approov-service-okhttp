@@ -18,6 +18,7 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -39,8 +40,8 @@ import java.util.Collections;
 /**
  * Public API decisions, the same on every Approov package:
  * addExclusionURLRegex logs an error for an invalid regular expression and adds
- * nothing, without throwing (as in 3.5.8), and the request policy for every host
- * is ALWAYS_PROCEED until the app sets another.
+ * nothing, without throwing (as in 3.5.8), and there is no request decision
+ * until the app sets one.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -92,26 +93,23 @@ public class PublicApiDecisions370Test {
     }
 
     @Test
-    public void theDefaultRequestPolicyIsAlwaysProceed() throws Exception {
-        assertEquals("two policies", java.util.Arrays.asList(ApproovRequestPolicy.ALWAYS_PROCEED,
-                ApproovRequestPolicy.CLOSE_FAILURE), java.util.Arrays.asList(ApproovRequestPolicy.values()));
-        assertSame("the out-of-the-box policy", ApproovRequestPolicy.ALWAYS_PROCEED,
-                ApproovService.getRequestPolicy());
-        assertSame("a host without a policy of its own", ApproovRequestPolicy.ALWAYS_PROCEED,
-                ApproovService.getRequestPolicy("api.example.com"));
+    public void thereIsNoRequestDecisionByDefault() throws Exception {
+        assertNull("the out-of-the-box decision", ApproovService.getRequestDecision());
+        assertEquals("two answers", java.util.Arrays.asList(ApproovDecision.PROCEED, ApproovDecision.FAIL),
+                java.util.Arrays.asList(ApproovDecision.values()));
 
-        // null restores the default
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        ApproovService.setRequestPolicy((ApproovRequestPolicy) null);
-        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
-
-        // initialize keeps the configuration, the request policy included
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        // initialize keeps the configuration, the request decision included
+        ApproovRequestDecision decision = outcome -> ApproovDecision.PROCEED;
+        ApproovService.setRequestDecision(decision);
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
-        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
+        assertSame(decision, ApproovService.getRequestDecision());
+
+        // null removes it
+        ApproovService.setRequestDecision(null);
+        assertNull(ApproovService.getRequestDecision());
 
         // the setter declares no checked exception
-        Method method = ApproovService.class.getMethod("setRequestPolicy", ApproovRequestPolicy.class);
+        Method method = ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecision.class);
         assertEquals(0, method.getExceptionTypes().length);
     }
 }

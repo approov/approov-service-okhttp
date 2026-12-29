@@ -68,8 +68,8 @@ public class InitializeContract370Test {
 
     private Context context;
     private RecordingSdk sdk;
-    // the host that configureEverything gives a request policy of its own
-    private static final String POLICY_HOST = "policy.example.com";
+    // a request decision of the app, kept by every initialize
+    private static final ApproovRequestDecision DECISION = outcome -> ApproovDecision.PROCEED;
     private final OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(4321, TimeUnit.MILLISECONDS);
 
     @Before
@@ -358,8 +358,7 @@ public class InitializeContract370Test {
         ApproovService.addSubstitutionHeader("Api-Key", "Key ");
         ApproovService.addSubstitutionQueryParam("api_key");
         ApproovService.addExclusionURLRegex("^https://excluded\\.example\\.com/");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        ApproovService.setRequestPolicy(POLICY_HOST, ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setRequestDecision(DECISION);
         ApproovService.setMessageSigningEnabled(false);
         ApproovService.setOkHttpClientBuilder(builder);
         ApproovService.recordLastARC(resultWithArc("CONFIGUREDARC"));
@@ -374,9 +373,7 @@ public class InitializeContract370Test {
         assertNull(ApproovService.getTraceIDHeader());
         assertEquals("X-Approov-Status", ApproovService.getStatusHeader());
         assertEquals("Authorization", ApproovService.getBindingHeader());
-        assertSame("the request policy is kept", ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
-        assertSame("the policy of the host is kept", ApproovRequestPolicy.ALWAYS_PROCEED,
-                ApproovService.getRequestPolicy(POLICY_HOST));
+        assertSame("the request decision is kept", DECISION, ApproovService.getRequestDecision());
         assertFalse("message signing stays off", ApproovService.isMessageSigningEnabled());
         assertSame("the cached client is kept", configuredClient, ApproovService.getOkHttpClient());
         assertEquals("the builder set before is the one used", 4321, ApproovService.getOkHttpClient().callTimeoutMillis());

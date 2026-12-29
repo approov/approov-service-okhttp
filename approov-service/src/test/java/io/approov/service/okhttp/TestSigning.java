@@ -17,7 +17,7 @@
 package io.approov.service.okhttp;
 
 // TestSigning sets up message signing the way an app does with the 4.0 API. Signing is on by default and has one
-// switch, and ALWAYS_PROCEED is the default request policy, so these only state the defaults explicitly.
+// switch, so this only states the default explicitly.
 final class TestSigning {
     private TestSigning() {
     }
@@ -25,12 +25,5 @@ final class TestSigning {
     // turns message signing on, as it is by default
     static void install() {
         ApproovService.setMessageSigningEnabled(true);
-    }
-
-    // turns message signing on and sets the ALWAYS_PROCEED request policy, so that a request proceeds after any
-    // token fetch failure
-    static void installAlwaysProceed() {
-        install();
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
     }
 }

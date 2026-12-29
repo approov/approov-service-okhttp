@@ -49,8 +49,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  * afresh by its own token fetch, made at send time: a fetch reporting
  * UNPROTECTED_URL carries no token, trace headers or signatures and has the
  * secure strings substituted from the placeholders; one reporting UNKNOWN_URL
- * carries nothing and leaves the placeholders; one reporting a failure the request
- * policy lets proceed carries the status header with the status and the trace ID,
+ * carries nothing and leaves the placeholders; one reporting a failure that goes
+ * ahead carries the status header with the status and the trace ID,
  * with no token header and no message signature. A redirect to another
  * origin is classified for its target: a secrets-only target gets its
  * secure strings and nothing else, a target not added to Approov gets nothing.
@@ -155,21 +155,18 @@ public class ChannelReapply370Test {
     @Test
     public void aHeldRequestReportingAProceedingFailureCarriesNoTokenHeader() throws Exception {
         start(null);
-        // NO_APPROOV_SERVICE proceeds under both request policies, without a token header and without a signature
+        // NO_APPROOV_SERVICE proceeds, without a token header and without a signature
         // control: a successful fetch first, after which the SDK holds the account signing key
         assertEquals("SUCCESS", sendHeld("SUCCESS").getHeader("Approov-Status"));
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            RecordedRequest recorded = sendHeld("NO_APPROOV_SERVICE");
-            assertNull(policy + ": no token header", recorded.getHeader("Approov-Token"));
-            assertEquals(policy + ": the status header holds the status", "NO_APPROOV_SERVICE",
-                    recorded.getHeader("Approov-Status"));
-            assertNotNull(policy + ": trace header", recorded.getHeader("Approov-TraceID"));
-            assertNull(policy + ": not signed", recorded.getHeader("Signature-Input"));
-            assertNull(policy + ": not signed", recorded.getHeader("Signature"));
-            assertEquals(PLACEHOLDER, recorded.getHeader("Api-Key"));
-            assertEquals(PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
-        }
+        RecordedRequest recorded = sendHeld("NO_APPROOV_SERVICE");
+        assertNull("no token header", recorded.getHeader("Approov-Token"));
+        assertEquals("the status header holds the status", "NO_APPROOV_SERVICE",
+                recorded.getHeader("Approov-Status"));
+        assertNotNull("trace header", recorded.getHeader("Approov-TraceID"));
+        assertNull("not signed", recorded.getHeader("Signature-Input"));
+        assertNull("not signed", recorded.getHeader("Signature"));
+        assertEquals(PLACEHOLDER, recorded.getHeader("Api-Key"));
+        assertEquals(PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
     }
 
     @Test

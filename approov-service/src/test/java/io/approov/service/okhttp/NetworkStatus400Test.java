@@ -44,9 +44,9 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * The Approov SDK 4.0 network statuses are NO_NETWORK, POOR_NETWORK, UNTRUSTED_NETWORK and CAPTIVE_PORTAL. Each one
- * is a network failure that an app can retry: the direct methods throw ApproovNetworkException, and under
- * CLOSE_FAILURE a request to an Approov API domain fails with ApproovNetworkException, sending nothing. Under
- * ALWAYS_PROCEED the request goes ahead with the status in the status header. NO_NETWORK_PERMISSION and
+ * is a network failure that an app can retry: the direct methods throw ApproovNetworkException, and a request that
+ * the request decision of the app stops fails with ApproovNetworkException, sending nothing. Without a request
+ * decision the request goes ahead with the status in the status header. NO_NETWORK_PERMISSION and
  * MISSING_LIB_DEPENDENCY are failure statuses, but not network statuses.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -113,8 +113,8 @@ public class NetworkStatus400Test {
     }
 
     @Test
-    public void closeFailureFailsARequestToAnApproovApiDomainWithTheNetworkException() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+    public void aStoppedRequestFailsWithTheNetworkException() throws Exception {
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
         for (String status : NETWORK_STATUSES)
             assertRequestFails(status, true);
         for (String status : NOT_NETWORK_STATUSES)
@@ -136,8 +136,7 @@ public class NetworkStatus400Test {
     }
 
     @Test
-    public void alwaysProceedSendsEachNetworkStatusInTheStatusHeader() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+    public void aRequestWithoutADecisionSendsEachNetworkStatusInTheStatusHeader() throws Exception {
         for (String status : NETWORK_STATUSES) {
             report("fetchApproovToken", status);
             fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));

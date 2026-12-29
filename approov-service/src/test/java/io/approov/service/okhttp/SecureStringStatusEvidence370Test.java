@@ -47,7 +47,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * On a request that may carry secure strings (token status SUCCESS or UNPROTECTED_URL, https, not BAD_URL) only a
  * secure string fetch that returns SUCCESS changes a placeholder. With any other status the placeholder stays as
- * the app wrote it, with any required header prefix. This is the same under both request policies, and a secure
+ * the app wrote it, with any required header prefix. A secure
  * string outcome never fails a request. The token and status headers report the token fetch only. A redirect to
  * another origin keeps the app's placeholder, and a request held before it is sent fetches the secure strings at
  * send time, from the placeholders.
@@ -145,25 +145,19 @@ public class SecureStringStatusEvidence370Test {
     }
 
     @Test
-    public void bothPoliciesLeaveThePlaceholder() throws Exception {
+    public void everyFailureStatusLeavesThePlaceholder() throws Exception {
         start(null);
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            for (String status : LEFT)
-                assertCarries(String.valueOf(policy), status, PLACEHOLDER);
-        }
+        for (String status : LEFT)
+            assertCarries("request", status, PLACEHOLDER);
     }
 
     @Test
     public void everyStatusOtherThanSuccessLeavesThePlaceholder() throws Exception {
         start(null);
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            for (Approov.TokenFetchStatus status : Approov.TokenFetchStatus.values()) {
-                if (status == Approov.TokenFetchStatus.SUCCESS)
-                    continue;
-                assertCarries(String.valueOf(policy), status.name(), PLACEHOLDER);
-            }
+        for (Approov.TokenFetchStatus status : Approov.TokenFetchStatus.values()) {
+            if (status == Approov.TokenFetchStatus.SUCCESS)
+                continue;
+            assertCarries("request", status.name(), PLACEHOLDER);
         }
     }
 
@@ -226,14 +220,11 @@ public class SecureStringStatusEvidence370Test {
     @Test
     public void aSecretsOnlyRequestKeepsThePlaceholder() throws Exception {
         start("\"fetchApproovToken\": [{\"urlRegex\": \"https://localhost:.*\", \"status\": \"UNPROTECTED_URL\"}]");
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            sdk.status = Approov.TokenFetchStatus.REJECTED;
-            RecordedRequest recorded = send(request());
-            LocalHttpsFixture.assertNoApproovHeaders(recorded);
-            assertEquals(policy + ": header", PLACEHOLDER, recorded.getHeader("Api-Key"));
-            assertEquals(policy + ": query", PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
-        }
+        sdk.status = Approov.TokenFetchStatus.REJECTED;
+        RecordedRequest recorded = send(request());
+        LocalHttpsFixture.assertNoApproovHeaders(recorded);
+        assertEquals("header", PLACEHOLDER, recorded.getHeader("Api-Key"));
+        assertEquals("query", PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
     }
 
     @Test

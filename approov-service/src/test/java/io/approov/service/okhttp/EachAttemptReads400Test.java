@@ -40,13 +40,13 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Each network attempt reads the request policy and the exclusions as they are at that attempt. A change applies from
- * the next attempt, also when that is a redirect of a call in flight. A request held before its first attempt reads
- * them when it is sent.
+ * Each network attempt reads the request decision of the app and the exclusions as they are at that attempt. A change
+ * applies from the next attempt, also when that is a redirect of a call in flight. A request held before its first
+ * attempt reads them when it is sent.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
-public class OneRequestOnePolicy400Test {
+public class EachAttemptReads400Test {
     // an SDK hook that runs an action just after the next token fetch
     private static final class ChangingSdk extends RecordingSdk {
         // runs after the next token fetch is answered
@@ -66,14 +66,13 @@ public class OneRequestOnePolicy400Test {
     private TwoOriginFixture fixture;
     private ChangingSdk sdk;
 
-    // starts the layer under ALWAYS_PROCEED; if held, an app network interceptor holds the first attempt and
-    // runs the given action before the Approov interceptor reads the policy
+    // starts the layer without a request decision; if held, an app network interceptor holds the first attempt and
+    // runs the given action before the Approov interceptor reads the decision
     private void start(boolean held, Runnable duringHold) throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
         sdk = RecordingSdk.install(new ChangingSdk());
         fixture.initialize();
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         AtomicInteger attempts = new AtomicInteger();
         Interceptor holder = chain -> {
             if ((attempts.getAndIncrement() == 0) && held) {
@@ -94,16 +93,20 @@ public class OneRequestOnePolicy400Test {
         RecordingSdk.uninstall();
     }
 
-    private static void changeToCloseFailureWithAFailure() {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+    // sets a request decision that stops a request whose token fetch fails with INTERNAL_ERROR, and makes the next
+    // token fetch fail so
+    private static void changeToStopAFailure() {
+        ApproovService.setRequestDecision(outcome ->
+                (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.INTERNAL_ERROR)
+                        ? ApproovDecision.FAIL : ApproovDecision.PROCEED);
         TwoProtectedOrigins.nextStatus("fetchApproovToken", "INTERNAL_ERROR");
     }
 
     @Test
-    public void aRedirectAfterAChangeToCloseFailureFailsAndIsNotSent() throws Exception {
+    public void aRedirectAfterADecisionIsSetFailsAndIsNotSent() throws Exception {
         start(false, null);
         // the change is made once the first attempt has its token, so the redirect is the first attempt after it
-        sdk.afterFetch = OneRequestOnePolicy400Test::changeToCloseFailureWithAFailure;
+        sdk.afterFetch = EachAttemptReads400Test::changeToStopAFailure;
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
         ApproovFetchStatusException e = assertThrows(ApproovFetchStatusException.class,
@@ -135,9 +138,9 @@ public class OneRequestOnePolicy400Test {
     }
 
     @Test
-    public void aHeldRequestIsDecidedByThePolicyAtSendTime() throws Exception {
-        // the change is made while the request is held, before its first attempt reads the policy
-        start(true, OneRequestOnePolicy400Test::changeToCloseFailureWithAFailure);
+    public void aHeldRequestIsDecidedByTheDecisionAtSendTime() throws Exception {
+        // the change is made while the request is held, before its first attempt reads the decision
+        start(true, EachAttemptReads400Test::changeToStopAFailure);
         ApproovFetchStatusException e = assertThrows(ApproovFetchStatusException.class,
                 () -> ApproovService.getOkHttpClient().newCall(
                         new Request.Builder().url(fixture.protectedServer.url("/held")).build()).execute().close());
@@ -147,10 +150,10 @@ public class OneRequestOnePolicy400Test {
     }
 
     @Test
-    public void aPolicySetBeforeTheRequestGovernsIt() throws Exception {
+    public void aDecisionSetBeforeTheRequestGovernsIt() throws Exception {
         // control: a change made before the request is processed applies to it
         start(false, null);
-        changeToCloseFailureWithAFailure();
+        changeToStopAFailure();
         assertThrows(ApproovFetchStatusException.class, () -> ApproovService.getOkHttpClient().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/later")).build()).execute().close());
         assertEquals("nothing sent", 0, fixture.protectedServer.getRequestCount());

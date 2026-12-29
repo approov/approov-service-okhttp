@@ -46,9 +46,9 @@ import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A cleartext (http) request to an Approov API domain that the request policy lets proceed after a failed token
- * fetch goes out exactly as the app wrote it: no token, trace or status header, no secure string and no
- * signature. Under CLOSE_FAILURE the same request fails with the status of the fetch and nothing is sent. The
+ * A cleartext (http) request to an Approov API domain goes out exactly as the app wrote it after a failed token
+ * fetch: no token, trace or status header, no secure string and no signature. The request decision of the app is
+ * never called for it, so it never fails. The
  * SDK answers BAD_URL for every http URL. The request on the wire is compared with the same request sent by a
  * plain OkHttp client. The SDK hook fetches the token for the https form of the URL, so that the next-fetch
  * directive can give the failure a trace ID.
@@ -151,31 +151,22 @@ public class CleartextBadUrl371Test {
     }
 
     @Test
-    public void alwaysProceedSendsABadUrlRequestAsWritten() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
-        assertSentAsWritten("ALWAYS_PROCEED", "BAD_URL");
+    public void aBadUrlRequestIsSentAsWritten() throws Exception {
+        assertSentAsWritten("BAD_URL", "BAD_URL");
         assertPlaceholderWarnings();
     }
 
     @Test
-    public void alwaysProceedIsTheDefaultForABadUrlRequest() throws Exception {
-        assertEquals(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
-        assertSentAsWritten("default policy", "BAD_URL");
-    }
-
-    @Test
     public void messageSigningDoesNotSignABadUrlRequest() throws Exception {
-        TestSigning.installAlwaysProceed();
+        TestSigning.install();
         assertTrue(ApproovService.isMessageSigningEnabled());
         assertSentAsWritten("signing", "BAD_URL");
     }
 
     @Test
     public void aCleartextRequestIsSentAsWrittenOnAnyFailureStatus() throws Exception {
-        // CLOSE_FAILURE lets NO_APPROOV_SERVICE proceed, and the URL then decides that it goes untouched
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        assertSentAsWritten("CLOSE_FAILURE", "NO_APPROOV_SERVICE");
-        TestSigning.installAlwaysProceed();
+        assertSentAsWritten("NO_APPROOV_SERVICE", "NO_APPROOV_SERVICE");
+        TestSigning.install();
         assertSentAsWritten("signing", "INTERNAL_ERROR");
     }
 
@@ -201,15 +192,13 @@ public class CleartextBadUrl371Test {
     }
 
     @Test
-    public void control_closeFailureStillFailsABadUrlRequest() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        nextTokenFetch("BAD_URL");
-        try (Response response = ApproovService.getOkHttpClient().newCall(appRequest()).execute()) {
-            throw new AssertionError("CLOSE_FAILURE must fail a BAD_URL request, got " + response.code());
-        } catch (ApproovFetchStatusException e) {
-            assertEquals(Approov.TokenFetchStatus.BAD_URL, e.getTokenFetchStatus());
-        }
-        assertEquals("nothing sent", 0, cleartext.getRequestCount());
-        assertEquals("a secure string was fetched", 0, sdk.count("fetchSecureStringAndWait"));
+    public void aBadUrlRequestIsNeverDecided() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger decisions = new java.util.concurrent.atomic.AtomicInteger();
+        ApproovService.setRequestDecision(outcome -> {
+            decisions.incrementAndGet();
+            return ApproovDecision.FAIL;
+        });
+        assertSentAsWritten("decision FAIL", "BAD_URL");
+        assertEquals("the request decision is never called", 0, decisions.get());
     }
 }

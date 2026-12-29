@@ -29,7 +29,8 @@ import java.util.Set;
 
 /**
  * The 4.0.0 public API has no service mutator, no precheck, no setUseApproovStatusIfNoToken and no message signing
- * types or methods other than the one switch, and it has the request policy, the status header and the switch.
+ * types or methods other than the one switch, and no request policy. It has the request decision, the status header
+ * and the switch.
  */
 public class RemovedApi400Test {
     private static final String PACKAGE = "io.approov.service.okhttp.";
@@ -53,7 +54,8 @@ public class RemovedApi400Test {
     public void theMutatorAndTheSigningTypesAreGone() {
         for (String type : new String[] {"ApproovServiceMutator", "ApproovDefaultMessageSigning",
                 "ApproovDefaultMessageSigning$SignatureParametersFactory",
-                "ApproovDefaultMessageSigning$RequiredBodyDigestException", "ApproovRequestMutations"})
+                "ApproovDefaultMessageSigning$RequiredBodyDigestException", "ApproovRequestMutations",
+                "ApproovRequestPolicy"})
             assertFalse(type + " must not be public API", isPublicType(type));
     }
 
@@ -64,23 +66,20 @@ public class RemovedApi400Test {
                 "setUseApproovStatusIfNoToken", "getUseApproovStatusIfNoToken", "getAccountMessageSignature",
                 "getInstallMessageSignature", "setUseInstallMessageSigning", "setUseAccountMessageSigning",
                 "setUseInstallAndAccountMessageSigning", "setDefaultFactory", "putHostFactory",
-                "buildSignatureParameters", "combined"})
+                "buildSignatureParameters", "combined", "setRequestPolicy", "getRequestPolicy"})
             assertFalse(removed + " must be removed", names.contains(removed));
     }
 
     @Test
     public void theReplacementsArePresent() throws Exception {
         Set<String> names = publicMethods(ApproovService.class);
-        for (String present : new String[] {"setRequestPolicy", "getRequestPolicy", "setStatusHeader",
+        for (String present : new String[] {"setRequestDecision", "setStatusHeader",
                 "getStatusHeader", "setMessageSigningEnabled", "isMessageSigningEnabled", "networkInterceptor"})
             assertTrue(present + " must be present", names.contains(present));
-        ApproovService.class.getMethod("setRequestPolicy", ApproovRequestPolicy.class);
-        ApproovService.class.getMethod("setRequestPolicy", String.class, ApproovRequestPolicy.class);
-        ApproovService.class.getMethod("getRequestPolicy");
-        ApproovService.class.getMethod("getRequestPolicy", String.class);
-        assertTrue(isPublicType("ApproovRequestPolicy"));
-        if (ApproovRequestPolicy.values().length != 2)
-            fail("two policy values");
+        ApproovService.class.getMethod("setRequestDecision", ApproovRequestDecision.class);
+        for (String type : new String[] {"ApproovRequestDecision", "ApproovDecision", "ApproovRequestOutcome",
+                "ApproovPlaceholderOutcome"})
+            assertTrue(type + " must be public", isPublicType(type));
         // ApproovNetworkException is the documented type for a network status, no longer deprecated
         assertFalse(ApproovNetworkException.class.isAnnotationPresent(Deprecated.class));
     }

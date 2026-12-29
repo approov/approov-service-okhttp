@@ -45,12 +45,11 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A request whose token fetch returned BAD_URL never receives a secure string under a request policy that lets
- * it proceed, the default ALWAYS_PROCEED and a host override included, even when its URL is https. The SDK
+ * A request whose token fetch returned BAD_URL never receives a secure string, even when its URL is https. The SDK
  * reports BAD_URL for a URL it cannot parse, so such a request is not known to go to a protected domain. No
  * secure string is fetched, the placeholder goes out in the header and the query, the request carries no
- * Approov header, and a warning names the header or parameter, never the value. CLOSE_FAILURE fails the
- * request on BAD_URL.
+ * Approov header, and a warning names the header or parameter, never the value. The request decision of the app
+ * is never called for it, so it always goes ahead.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -121,7 +120,6 @@ public class BadUrlSubstitution370Test {
 
     @Test
     public void control_aSuccessfulFetchIsSubstituted() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         RecordedRequest recorded = sendAndTake(request());
         assertEquals("a token: " + recorded.getHeader("Approov-Token"), 3,
@@ -134,45 +132,25 @@ public class BadUrlSubstitution370Test {
     }
 
     @Test
-    public void alwaysProceedNeverSubstitutesIntoABadUrlRequest() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+    public void aBadUrlRequestNeverReceivesASecureString() throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
         nextTokenFetchIsBadUrl();
-        assertNoSecureString("ALWAYS_PROCEED", sendAndTake(request()));
+        assertNoSecureString("BAD_URL", sendAndTake(request()));
     }
 
     @Test
-    public void aHostPolicyThatProceedsNeverSubstitutesIntoABadUrlRequest() throws Exception {
-        // the default policy fails the request, but the host override lets it proceed
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        ApproovService.setRequestPolicy("LOCALHOST.", ApproovRequestPolicy.ALWAYS_PROCEED);
+    public void aBadUrlRequestIsNeverDecided() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger decisions = new java.util.concurrent.atomic.AtomicInteger();
+        ApproovService.setRequestDecision(outcome -> {
+            decisions.incrementAndGet();
+            return ApproovDecision.FAIL;
+        });
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
         nextTokenFetchIsBadUrl();
-        assertNoSecureString("host policy", sendAndTake(request()));
-    }
-
-    @Test
-    public void theDefaultPolicyNeverSubstitutesIntoABadUrlRequest() throws Exception {
-        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        ShadowLog.reset();
-        nextTokenFetchIsBadUrl();
-        assertNoSecureString("default policy", sendAndTake(request()));
-    }
-
-    @Test
-    public void control_closeFailureStillAbortsOnBadUrl() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        nextTokenFetchIsBadUrl();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
-            fail("CLOSE_FAILURE must abort on BAD_URL, got " + response.code());
-        } catch (ApproovFetchStatusException e) {
-            assertSame(Approov.TokenFetchStatus.BAD_URL, e.getTokenFetchStatus());
-        } catch (IOException e) {
-            throw new AssertionError("expected ApproovFetchStatusException", e);
-        }
-        assertEquals("nothing sent", 0, fixture.protectedServer.getRequestCount());
+        assertNoSecureString("decision FAIL", sendAndTake(request()));
+        assertEquals("the request decision is never called", 0, decisions.get());
         assertEquals("a secure string was fetched", 0, sdk.count("fetchSecureStringAndWait"));
     }
 }

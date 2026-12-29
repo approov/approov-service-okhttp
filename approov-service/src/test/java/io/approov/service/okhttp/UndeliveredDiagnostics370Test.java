@@ -66,7 +66,6 @@ public class UndeliveredDiagnostics370Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
     }
 
     @After
@@ -176,9 +175,9 @@ public class UndeliveredDiagnostics370Test {
     }
 
     @Test
-    public void closeFailureForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
-        // CLOSE_FAILURE does not apply to a failure for a host that is not an Approov API domain
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+    public void aFailureForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
+        // a request decision is not called for a failure for a host that is not an Approov API domain
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                 + " \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
@@ -222,7 +221,6 @@ public class UndeliveredDiagnostics370Test {
             ApproovService.reset();
             cleartext.initialize();
             ApproovService.addSubstitutionHeader("Api-Key", null);
-            ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
             cleartext.otherServer.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
             try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()

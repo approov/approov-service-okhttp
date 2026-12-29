@@ -9,22 +9,36 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 4.0.0 is a major release. Read the migration list below before you upgrade.
 
 ### Migration
-- `setServiceMutator` becomes `setRequestPolicy`. `ApproovServiceMutator.CLOSE_FAILURE` becomes `ApproovRequestPolicy.CLOSE_FAILURE`, and `ApproovServiceMutator.ALWAYS_PROCEED` becomes `ApproovRequestPolicy.ALWAYS_PROCEED`. A mutator of your own has no replacement: to skip a request, add an exclusion.
-- The default is now `ALWAYS_PROCEED`. To keep the 3.7.x default, call `setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE)`.
+- `setServiceMutator`, `ApproovServiceMutator.CLOSE_FAILURE` and `ApproovServiceMutator.ALWAYS_PROCEED` are removed. A mutator of your own has no replacement: to skip a request, add an exclusion. To stop a request in the app, set a request decision with `setRequestDecision`.
+- The package no longer fails a request for a fetch status by default. To stop a request for each status that the 3.7.x default stopped, set this request decision:
+
+  ```java
+  ApproovService.setRequestDecision(outcome -> {
+      switch (outcome.getTokenFetchStatus()) {
+          case SUCCESS:
+          case UNPROTECTED_URL:
+              return ApproovDecision.PROCEED;
+          default:
+              return ApproovDecision.FAIL;
+      }
+  });
+  ```
+
+- `NO_APPROOV_SERVICE` always goes ahead, also if the 3.7.x mutator of your app stopped it. The request decision is never called for it, or for `BAD_URL` and a request that is not `https`, which always go ahead too.
 - Signing is on by default. `setMessageSigningEnabled(false)` turns it off. Remove `ApproovDefaultMessageSigning` from your app.
 - `initialize` no longer resets configuration. You can configure before or after it.
 - `setUseApproovStatusIfNoToken` is removed. Every protected request carries the `Approov-Status` header. `setStatusHeader` renames or disables it.
 - `precheck` is removed. Use `fetchToken` or `fetchSecureString`, which throw with the status.
 - `getAccountMessageSignature` and `getInstallMessageSignature` are removed. The package signs requests itself.
 - `ApproovDefaultMessageSigning`, its `SignatureParametersFactory` and `RequiredBodyDigestException` are removed. Use `setMessageSigningEnabled`.
-- `ApproovServiceMutator` and `ApproovRequestMutations` are removed. Use `setRequestPolicy` and `addExclusionURLRegex`.
+- `ApproovServiceMutator` and `ApproovRequestMutations` are removed. Use `setRequestDecision` and `addExclusionURLRegex`.
 - The package depends on the Approov SDK 4.0.x, imported from `io.approov.sdk`. Code of your own that calls the SDK changes its imports from `com.criticalblue.approovsdk`.
 - The network statuses are `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK` and `CAPTIVE_PORTAL`. The SDK 4.0 has no `MITM_DETECTED`.
 - `setStaleProtectionRefreshPeriod` is removed. Remove the call.
 - `getMessageSignature`, `setApproovHeader`, `getApproovTokenHeader`, `getApproovTokenPrefix`, `setApproovTraceIDHeader` and `getApproovTraceIDHeader` are removed. Use `setTokenHeader`, `getTokenHeader`, `getTokenPrefix`, `setTraceIDHeader` and `getTraceIDHeader`.
 
 ### Added
-- `ApproovRequestPolicy`, with `ApproovService.setRequestPolicy` and `getRequestPolicy`, for all hosts and for one host.
+- `ApproovService.setRequestDecision`, with `ApproovRequestDecision`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. The function of your app decides if a network attempt goes ahead.
 - `ApproovService.setStatusHeader` and `getStatusHeader`. The `Approov-Status` header carries the token fetch status of each protected request.
 - `ApproovService.setMessageSigningEnabled` and `isMessageSigningEnabled`.
 - `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`.
@@ -41,14 +55,15 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - Each response carries the request as the package received it. `Response.request()` and `Response.networkResponse().request()` show the request without the Approov changes, and an OkHttp `Cache` never stores the token, a secure string or a signature.
 - Each network attempt gets its own token fetch, status header and signatures, also a redirect, a retry or an `Authenticator` retry.
 - The package substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of the call. It never looks up a value in another URL, such as the URL of a redirect target.
-- Each network attempt reads the request policies and the exclusions. A change applies from the next attempt, also of a call in flight.
+- Each network attempt reads the request decision and the exclusions. A change applies from the next attempt, also of a call in flight.
 - If the app cancels a call during a token or secure string fetch, the package does not send the request. The call fails with `IOException("Canceled")`.
 - For any URL other than the URL of the first attempt, the debug log line gives the host only.
 - The interceptor logs under the `ApproovInterceptor` tag. The pin check logs under the `ApproovPins` tag, in place of `ApproovPinningInterceptor`.
-- A configuration method never throws for a bad argument. It changes nothing and logs an error that names the method. `getRequestPolicy(null)` returns the policy for all hosts.
+- A configuration method never throws for a bad argument. It changes nothing and logs an error that names the method.
 - A connection uses OS trust when the SDK cannot give the pins.
 - A value that cannot be a secure string key is not looked up.
-- The error message of a request that `CLOSE_FAILURE` fails names the host only.
+- The error message of a request that the request decision stops names the host only.
+- A request that is not `https` goes out as your app wrote it, for every status.
 - An empty trace ID is not sent. The `Approov-TraceID` header is absent.
 - The signed target URI leaves out the user info (`user:password@`).
 - A request body that the package can read twice gets a `Content-Digest`, also when its length is unknown. A duplex body gets none.

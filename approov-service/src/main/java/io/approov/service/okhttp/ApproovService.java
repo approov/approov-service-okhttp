@@ -110,11 +110,9 @@ public class ApproovService {
     // any header to be used for binding in Approov tokens or null if not set
     private static String bindingHeader = null;
 
-    // the request policy for every host without a policy of its own
-    private static ApproovRequestPolicy requestPolicy = ApproovRequestPolicy.ALWAYS_PROCEED;
 
-    // the request policies for individual hosts, keyed by the normalized host
-    private static Map<String, ApproovRequestPolicy> hostRequestPolicies = new HashMap<>();
+    // the request decision of the app, or null if every request goes ahead
+    private static ApproovRequestDecision requestDecision = null;
 
     // true if message signing is enabled
     private static boolean messageSigningEnabled = true;
@@ -306,7 +304,7 @@ public class ApproovService {
      * string and comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
      * state untouched. An empty Approov config string enables the service in bypass mode, without Approov
      * protection, and is ignored once protection is enabled. initialize never resets the configuration: the
-     * headers, substitutions, exclusions, the request policy, message signing, the logging level and the OkHttp
+     * headers, substitutions, exclusions, message signing, the logging level and the OkHttp
      * client builders set before or after it are kept. When protection is first enabled, the pins and the cached
      * clients are rebuilt.
      *
@@ -466,8 +464,7 @@ public class ApproovService {
         approovStatusHeader = APPROOV_STATUS_HEADER;
         approovTokenPrefix = APPROOV_TOKEN_PREFIX;
         bindingHeader = null;
-        requestPolicy = ApproovRequestPolicy.ALWAYS_PROCEED;
-        hostRequestPolicies = new HashMap<>();
+        requestDecision = null;
         messageSigningEnabled = true;
         substitutionHeaders = new HashMap<>();
         substitutionQueryParams = new HashMap<>();
@@ -533,8 +530,8 @@ public class ApproovService {
      * Sets the header that the Approov token is added on, as well as an optional prefix String (such as
      * "Bearer "). By default the token is provided on "Approov-Token" with no prefix. The header is only
      * added if the token fetch succeeded, and then it replaces any value the app put on it. If no token could be
-     * obtained and the request policy lets the request proceed, the package adds no token header and no message
-     * signature, a value that the app set stays as it is, and the status header carries the reason.
+     * obtained, the request goes ahead: the package adds no token header and no message signature, a value that the
+     * app set stays as it is, and the status header carries the reason.
      *
      * @param header is the header to place the Approov token on; null or a name that OkHttp cannot send changes
      * nothing and is logged as an error
@@ -681,7 +678,7 @@ public class ApproovService {
      * host. A pin set that cannot be read in this way also makes the pin check drop the pins it read earlier and
      * read them again. This only decides
      * what happens to a request whose token fetch failed, as one to a host that is not listed is sent
-     * untouched whatever the request policy.
+     * untouched.
      *
      * @param host is the request host
      * @return true if the host is a key of the pin set, false otherwise
@@ -892,60 +889,29 @@ public class ApproovService {
     }
 
     /**
-     * Sets the request policy for every host without a policy of its own. ALWAYS_PROCEED, the default, never fails
-     * a request because of a token fetch status. CLOSE_FAILURE fails a request to an Approov API domain whose token
-     * fetch returns a failure status other than NO_APPROOV_SERVICE. Each network attempt reads the policy, so a
-     * change applies from the next attempt, also when that is a retry or a redirect of a call in flight.
+     * Sets the request decision of the app, a function that decides if a network attempt that the package protects
+     * goes ahead. Without one, no fetch status fails a request. The package calls it once for each network attempt
+     * to an Approov API domain over https, after the token fetch and the secure string fetches, and before the
+     * message signatures. It is never called for NO_APPROOV_SERVICE, which always goes ahead, so that an outage of
+     * the Approov service cannot stop the app. FAIL stops the attempt with ApproovNetworkException for a network
+     * status and ApproovFetchStatusException for every other status, both with the token fetch status. A function
+     * that throws or returns null stops the attempt with ApproovException. Each attempt reads the function that is
+     * set at that time.
      *
-     * @param policy is the request policy, or null for ALWAYS_PROCEED
+     * @param decision is the request decision, or null to remove it
      */
-    public static synchronized void setRequestPolicy(ApproovRequestPolicy policy) {
-        requestPolicy = (policy != null) ? policy : ApproovRequestPolicy.ALWAYS_PROCEED;
-        ApproovLog.d(TAG, "setRequestPolicy " + requestPolicy);
+    public static synchronized void setRequestDecision(ApproovRequestDecision decision) {
+        ApproovLog.d(TAG, "setRequestDecision " + ((decision != null) ? "set" : "removed"));
+        requestDecision = decision;
     }
 
     /**
-     * Sets the request policy for one host, which wins over the policy for every host. The host matches a request
-     * host exactly, without regard to case and ignoring one trailing dot, as the pins are looked up. It is never a
-     * pattern.
+     * Gets the request decision of the app.
      *
-     * @param host is the host the policy applies to; null changes nothing and is logged as an error
-     * @param policy is the request policy for the host, or null to remove the policy of the host
+     * @return the request decision, or null if there is none
      */
-    public static synchronized void setRequestPolicy(String host, ApproovRequestPolicy policy) {
-        if (host == null) {
-            ApproovLog.e(TAG, "setRequestPolicy: null host ignored, the request policies are unchanged");
-            return;
-        }
-        String key = ApproovPins.normalizeHost(host);
-        if (policy == null)
-            hostRequestPolicies.remove(key);
-        else
-            hostRequestPolicies.put(key, policy);
-        ApproovLog.d(TAG, "setRequestPolicy " + key + ", " + ((policy != null) ? policy : "override removed"));
-    }
-
-    /**
-     * Gets the request policy for every host without a policy of its own.
-     *
-     * @return the request policy, never null
-     */
-    public static synchronized ApproovRequestPolicy getRequestPolicy() {
-        return requestPolicy;
-    }
-
-    /**
-     * Gets the request policy that applies to a request to a host: the policy of the host if it has one, or
-     * otherwise the policy for every host.
-     *
-     * @param host is the request host, or null for the policy for every host
-     * @return the request policy, never null
-     */
-    public static synchronized ApproovRequestPolicy getRequestPolicy(String host) {
-        if (host == null)
-            return requestPolicy;
-        ApproovRequestPolicy policy = hostRequestPolicies.get(ApproovPins.normalizeHost(host));
-        return (policy != null) ? policy : requestPolicy;
+    static synchronized ApproovRequestDecision getRequestDecision() {
+        return requestDecision;
     }
 
     /**
@@ -1254,8 +1220,8 @@ public class ApproovService {
     /**
      * Performs an Approov token fetch for the given URL. This should be used in situations where it
      * is not possible to use the networking interception to add the token. This will
-     * likely require network access so may take some time to complete. The request policy does not apply:
-     * every status other than SUCCESS throws an ApproovFetchStatusException with the status, as
+     * likely require network access so may take some time to complete.
+     * Every status other than SUCCESS throws an ApproovFetchStatusException with the status, as
      * ApproovNetworkException for a network status, where a user initiated retry of the operation should be
      * allowed. A token fetch never returns REJECTED: if the app fails attestation, the fetch returns SUCCESS with a
      * token that the backend rejects. Note that the returned token should NEVER be cached by your app, you should
@@ -1322,7 +1288,7 @@ public class ApproovService {
      * secure string for the particular app instance may be defined. In this case the
      * new value is returned as the secure string. Use of an empty string for newDef removes
      * the string entry. Note that this call may require network transaction and thus may block
-     * for some time, so should not be called from the UI thread. The request policy does not apply: UNKNOWN_KEY
+     * for some time, so should not be called from the UI thread. UNKNOWN_KEY
      * returns null, and every other status than SUCCESS throws an ApproovFetchStatusException with the status, as
      * ApproovNetworkException for a network status, where a user initiated retry of the operation should be
      * allowed, or as ApproovRejectionException for REJECTED. Note that the returned string should NEVER be cached
@@ -1355,7 +1321,7 @@ public class ApproovService {
     /**
      * Fetches a custom JWT with the given payload. Note that this call will require network
      * transaction and thus will block for some time, so should not be called from the UI thread.
-     * The request policy does not apply: every status other than SUCCESS throws an ApproovFetchStatusException with
+     * Every status other than SUCCESS throws an ApproovFetchStatusException with
      * the status, as ApproovNetworkException for a network status, where a user initiated retry of the operation
      * should be allowed, or as ApproovRejectionException for REJECTED.
      *
@@ -1769,7 +1735,7 @@ class ApproovInterceptor implements Interceptor {
      * Applies Approov protection to a network attempt. A token is fetched for the attempt URL and the protection
      * its status allows is applied: on a token-protected API (SUCCESS) the token, trace and status headers, the
      * secure strings and the message signatures; on a secrets-only API (UNPROTECTED_URL) the secure strings only;
-     * and on a failure status for an Approov API domain that the request policy lets proceed the trace and status
+     * and on a failure status for an Approov API domain the trace and status
      * headers only, with no token header, no message signature and no secure string. A request
      * that is not https, or whose token fetch returned UNKNOWN_URL or BAD_URL, or a failure for a host that is not
      * an Approov API domain, is returned unchanged. A placeholder whose secure string fetch does not return SUCCESS
@@ -1781,7 +1747,7 @@ class ApproovInterceptor implements Interceptor {
      * otherwise, in which case its query is not substituted and the URL is logged by its host only
      * @param call is the call of the attempt, checked for cancellation after each fetch, or null
      * @return the protected request
-     * @throws IOException if the request policy fails the request, or the call was canceled during a fetch
+     * @throws IOException if the call was canceled during a fetch, or the SDK fails
      */
     static Request applyProtection(Request request, boolean appQuery, Call call) throws IOException {
         HttpUrl url = request.url();
@@ -1813,19 +1779,9 @@ class ApproovInterceptor implements Interceptor {
         boolean secretsOnly = (tokenStatus == Approov.TokenFetchStatus.UNPROTECTED_URL);
         boolean failure = !tokenProtected && !secretsOnly && (tokenStatus != Approov.TokenFetchStatus.UNKNOWN_URL);
         String undelivered = undeliveredReason(url, approovResults);
-        if (!url.isHttps() && (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
-                && (ApproovService.getRequestPolicy(url.host()) == ApproovRequestPolicy.CLOSE_FAILURE)
-                && ApproovService.isApproovApiHost(url.host())) {
-            // a cleartext request is never protected, so the request policy fails one to an Approov API domain
-            // with BAD_URL, whatever other status the SDK returns, as NO_APPROOV_SERVICE never fails a request
-            ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
-                    + ApproovService.describeStatus(approovResults) + ", cleartext request failed by CLOSE_FAILURE");
-            throw new ApproovFetchStatusException(Approov.TokenFetchStatus.BAD_URL,
-                    "Approov token fetch for " + url.host() + ": " + Approov.TokenFetchStatus.BAD_URL);
-        }
         if (failure && !ApproovService.isApproovApiHost(url.host())) {
             // a failure status says nothing about the host, so a host that is not an Approov API domain is
-            // treated like UNKNOWN_URL and the request is sent untouched, whatever the request policy
+            // treated like UNKNOWN_URL and the request is sent untouched
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
                     + ApproovService.describeStatus(approovResults) + ", not an Approov API domain, proceeding untouched");
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
@@ -1835,13 +1791,6 @@ class ApproovInterceptor implements Interceptor {
             // a host not added to Approov has nothing added or substituted
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
             return request;
-        }
-        if (failure && (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
-                && (ApproovService.getRequestPolicy(url.host()) == ApproovRequestPolicy.CLOSE_FAILURE)) {
-            // the request policy fails the request, which is never sent
-            ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
-                    + ApproovService.describeStatus(approovResults) + ", request failed by CLOSE_FAILURE");
-            throw ApproovService.statusFailure("Approov token fetch for " + url.host(), approovResults);
         }
         if ((tokenStatus == Approov.TokenFetchStatus.BAD_URL) || !url.isHttps()) {
             // a request that is not https, or whose URL the SDK reports as BAD_URL, is sent exactly as the app
@@ -1894,6 +1843,8 @@ class ApproovInterceptor implements Interceptor {
         boolean noSecureStringsWarns = isConfigurationReason(url, tokenStatus);
         Map<String, String> substitutionHeaders = ApproovService.getSubstitutionHeaders();
         Map<String, String> setSubstitutionHeaders = new LinkedHashMap<>(substitutionHeaders.size());
+        // the outcome of each secure string looked up, for the request decision of the app
+        List<ApproovPlaceholderOutcome> placeholderOutcomes = new ArrayList<>();
         List<String> secureStringHeaders = new ArrayList<>(substitutionHeaders.size());
         for (Map.Entry<String, String> entry : substitutionHeaders.entrySet()) {
             String header = entry.getKey();
@@ -1916,6 +1867,8 @@ class ApproovInterceptor implements Interceptor {
                 }
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(key, null));
+                placeholderOutcomes.add(new ApproovPlaceholderOutcome(ApproovPlaceholderOutcome.Kind.HEADER, header,
+                        approovResults.getStatus()));
                 ApproovService.updatePinsIfConfigChanged(approovResults);
                 checkCanceled(call, "during a secure string fetch", url);
                 String secureString = approovResults.getSecureString();
@@ -1977,6 +1930,8 @@ class ApproovInterceptor implements Interceptor {
                 }
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(queryValue, null));
+                placeholderOutcomes.add(new ApproovPlaceholderOutcome(ApproovPlaceholderOutcome.Kind.QUERY_PARAMETER,
+                        queryKey, approovResults.getStatus()));
                 ApproovService.updatePinsIfConfigChanged(approovResults);
                 checkCanceled(call, "during a secure string fetch", url);
                 String secureString = approovResults.getSecureString();
@@ -2003,6 +1958,11 @@ class ApproovInterceptor implements Interceptor {
                 occurrence++;
             }
         }
+
+        // the request decision of the app may stop the attempt, but never one with NO_APPROOV_SERVICE, so that an
+        // outage of the Approov service cannot stop the app
+        if (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
+            applyRequestDecision(url, tokenResults, placeholderOutcomes, call);
 
         // gather the changes applied to the request and apply them
         ApproovRequestMutations changes = new ApproovRequestMutations();
@@ -2049,6 +2009,45 @@ class ApproovInterceptor implements Interceptor {
         if (ApproovService.isMessageSigningEnabled())
             request = ApproovMessageSigning.sign(request, changes);
         return request;
+    }
+
+    /**
+     * Calls the request decision of the app, if there is one, and stops the attempt if it does not return PROCEED.
+     *
+     * @param url is the URL of the attempt
+     * @param tokenResults is the result of the token fetch of the attempt
+     * @param placeholders is the outcome of each secure string looked up for the attempt
+     * @param call is the call of the attempt, checked for cancellation after the decision, or null
+     * @throws IOException if the decision stops the attempt, or the call was canceled during it
+     */
+    private static void applyRequestDecision(HttpUrl url, Approov.TokenFetchResult tokenResults,
+            List<ApproovPlaceholderOutcome> placeholders, Call call) throws IOException {
+        ApproovRequestDecision decision = ApproovService.getRequestDecision();
+        if (decision == null)
+            return;
+        Approov.TokenFetchStatus status = tokenResults.getStatus();
+        ApproovRequestOutcome outcome = new ApproovRequestOutcome(ApproovPins.normalizeHost(url.host()), status,
+                tokenResults.getARC(), placeholders);
+        ApproovDecision result;
+        try {
+            result = decision.decide(outcome);
+        } catch (RuntimeException e) {
+            // the message of the exception may hold anything the app put in it, so only its class is logged
+            ApproovLog.e(TAG, "Request decision of the app failed for " + url.host() + ": " + e.getClass().getName());
+            throw new ApproovException("Approov request decision of the app failed for " + url.host(), e);
+        }
+        if (result == null) {
+            ApproovLog.e(TAG, "Request decision of the app returned null for " + url.host());
+            throw new ApproovException("Approov request decision of the app returned null for " + url.host());
+        }
+        checkCanceled(call, "during the request decision", url);
+        if (result == ApproovDecision.PROCEED)
+            return;
+        ApproovLog.d(TAG, "Request decision of the app stopped the request to " + url.host() + ": " + status);
+        String message = "Approov request decision of the app stopped the request to " + url.host() + ": " + status;
+        if (ApproovService.isNetworkStatus(status))
+            throw new ApproovNetworkException(status, message);
+        throw new ApproovFetchStatusException(status, message);
     }
 
     /**
@@ -2497,8 +2496,7 @@ class ApproovPins {
      */
     void check(Interceptor.Chain chain, Request request) throws IOException {
         // there is no TLS handshake on a cleartext connection, so there is nothing to pin: the request is
-        // handed over unchanged, as the request policy of the Approov interceptor decides whether a cleartext
-        // request to an Approov API domain fails
+        // handed over unchanged, as the Approov interceptor never protects a cleartext request
         Connection connection = chain.connection();
         Handshake handshake = (connection != null) ? connection.handshake() : null;
         if (handshake == null)

@@ -34,14 +34,14 @@ import org.robolectric.annotation.Config;
 import okhttp3.Request;
 
 /**
- * The exceptions with which CLOSE_FAILURE fails a request keep their Approov form through OkHttp, whether the call
- * is executed or enqueued: ApproovNetworkException for a network status and ApproovFetchStatusException for every
- * other status, each carrying the status. A token fetch never returns REJECTED. A secure string fetch failure never
- * fails a request, under either request policy.
+ * The exceptions with which the request decision of the app stops a request keep their Approov form through OkHttp,
+ * whether the call is executed or enqueued: ApproovNetworkException for a network status and
+ * ApproovFetchStatusException for every other status, SUCCESS included, each carrying the token fetch status. Without
+ * a request decision, a secure string fetch failure never fails a request.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
-public class CloseFailureExceptionType400Test {
+public class DecisionExceptionType400Test {
     private LocalHttpsFixture fixture;
     private RequestPathProbe probe;
 
@@ -76,41 +76,39 @@ public class CloseFailureExceptionType400Test {
     private void assertFailure(String what, Class<? extends ApproovFetchStatusException> type,
             Approov.TokenFetchStatus status) throws Exception {
         for (boolean enqueued : new boolean[] {true, false}) {
-            AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
-                    + " \"response\": {\"status\": \"" + status.name() + "\"}}");
+            if (status != Approov.TokenFetchStatus.SUCCESS)
+                AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
+                        + " \"response\": {\"status\": \"" + status.name() + "\"}}");
             String how = what + (enqueued ? " enqueue" : " execute");
             RequestPathProbe.Outcome outcome = probe.run(everySubstitution(), enqueued);
             ApproovFetchStatusException e = RequestPathProbe.assertFailure(how, outcome, type);
             assertSame(how + ": " + e, type, e.getClass());
             assertSame(how, status, e.getTokenFetchStatus());
-            assertTrue(how + ": " + e.getMessage(),
-                    e.getMessage().startsWith("Approov token fetch for localhost: " + status.name()));
+            assertEquals(how, "Approov request decision of the app stopped the request to localhost: "
+                    + status.name(), e.getMessage());
         }
     }
 
     @Test
-    public void closeFailureFailuresKeepTheirType() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+    public void decisionFailuresKeepTheirType() throws Exception {
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
         assertFailure("token NO_NETWORK", ApproovNetworkException.class, Approov.TokenFetchStatus.NO_NETWORK);
         assertFailure("token INTERNAL_ERROR", ApproovFetchStatusException.class,
                 Approov.TokenFetchStatus.INTERNAL_ERROR);
+        assertFailure("token SUCCESS", ApproovFetchStatusException.class, Approov.TokenFetchStatus.SUCCESS);
         assertEquals("nothing sent", 0, fixture.server.getRequestCount());
     }
 
     @Test
     public void aSecureStringFailureNeverFailsTheRequest() throws Exception {
         int sent = 0;
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            for (boolean enqueued : new boolean[] {true, false}) {
-                for (String status : new String[] {"INTERNAL_ERROR", "NO_NETWORK", "REJECTED"}) {
-                    AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchSecureString\","
-                            + " \"response\": {\"status\": \"" + status + "\"}}");
-                    fixture.server.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("ok"));
-                    RequestPathProbe.assertOk(policy + " secure string " + status,
-                            probe.run(everySubstitution(), enqueued));
-                    sent++;
-                }
+        for (boolean enqueued : new boolean[] {true, false}) {
+            for (String status : new String[] {"INTERNAL_ERROR", "NO_NETWORK", "REJECTED"}) {
+                AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchSecureString\","
+                        + " \"response\": {\"status\": \"" + status + "\"}}");
+                fixture.server.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("ok"));
+                RequestPathProbe.assertOk("secure string " + status, probe.run(everySubstitution(), enqueued));
+                sent++;
             }
         }
         assertEquals("every request sent", sent, fixture.server.getRequestCount());

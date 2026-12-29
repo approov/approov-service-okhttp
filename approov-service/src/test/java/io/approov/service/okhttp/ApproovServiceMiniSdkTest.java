@@ -36,7 +36,7 @@ import static org.junit.Assert.*;
 /**
  * Integration tests for the ApproovService OkHttp service layer, run against the
  * mini-SDK. Tests are grouped by area: initialization, request processing and
- * token behaviors, the request policy, pinning, message signing, and secure strings.
+ * token behaviors, the request decision, pinning, message signing, and secure strings.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -335,11 +335,11 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // ALWAYS_PROCEED and the token header on a failure
+    // A failure that goes ahead, and the token header
     // ==================================================================================
 
     /**
-     * Under ALWAYS_PROCEED every token fetch failure status proceeds without the
+     * Without a request decision every token fetch failure status proceeds without the
      * token header, with the trace ID the SDK supplies, and with
      * the status header carrying the SDK status name. The status never goes in the
      * token header. BAD_URL, UNKNOWN_URL and UNPROTECTED_URL proceed with no Approov
@@ -357,9 +357,7 @@ public class ApproovServiceMiniSdkTest {
                 "    \"status\": \"" + status + "\"" +
                 "  }" +
                 "}");
-            // under ALWAYS_PROCEED every status proceeds
-            ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
-
+    
             OkHttpClient client = ApproovService.getOkHttpClient();
             Request request = new Request.Builder().url(getTargetURL()).get().build();
             try (Response response = client.newCall(request).execute()) {
@@ -417,7 +415,6 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testStatusHeaderOnAndOff() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         assertEquals("Approov-Status", ApproovService.getStatusHeader());
         ApproovService.setTokenHeader("X-Approov", "Bearer ");
         OkHttpClient client = ApproovService.getOkHttpClient();
@@ -471,7 +468,6 @@ public class ApproovServiceMiniSdkTest {
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"header-key\": \"header-secret\"}"
         ));
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"REJECTED\"}}");
 
@@ -500,7 +496,6 @@ public class ApproovServiceMiniSdkTest {
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"query-key\": \"query-secret\"}"
         ));
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         ApproovService.addSubstitutionQueryParam("api_key");
         OkHttpClient client = ApproovService.getOkHttpClient();
 
@@ -589,7 +584,7 @@ public class ApproovServiceMiniSdkTest {
      * A request proceeding on a failed token fetch carries the trace ID and the
      * status header, but no token header, and while message signing is on it gets
      * no signature, as the backend needs the claims of a token to verify one.
-     * NO_APPROOV_SERVICE proceeds like this under CLOSE_FAILURE too.
+     * NO_APPROOV_SERVICE proceeds like this with any request decision too.
      */
     @Test
     public void testFailedTokenFetchCarriesNoTokenHeaderAndIsNotSigned() throws Exception {
@@ -597,17 +592,14 @@ public class ApproovServiceMiniSdkTest {
         TestSigning.install();
         OkHttpClient client = ApproovService.getOkHttpClient();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
-            try (Response response = client.newCall(request).execute()) {
-                assertEquals(policy.toString(), 200, response.code());
-                JSONObject reply = new JSONObject(response.body().string());
-                assertNull(policy.toString(), getHeader(reply, "Approov-Token"));
-                assertNotNull(policy.toString(), getHeader(reply, "Approov-TraceID"));
-                assertEquals(policy.toString(), "NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
-                assertUnsignedOnAFailure(reply);
-            }
+        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
+        try (Response response = client.newCall(request).execute()) {
+            assertEquals("request", 200, response.code());
+            JSONObject reply = new JSONObject(response.body().string());
+            assertNull("request", getHeader(reply, "Approov-Token"));
+            assertNotNull("request", getHeader(reply, "Approov-TraceID"));
+            assertEquals("request", "NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
+            assertUnsignedOnAFailure(reply);
         }
     }
 
@@ -619,7 +611,6 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testGetLastARCReportsMostRecentFetchWithoutFetching() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         assertEquals("", ApproovService.getLastARC());
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
         OkHttpClient client = ApproovService.getOkHttpClient();
@@ -813,13 +804,13 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * On the request path UNTRUSTED_NETWORK and CAPTIVE_PORTAL proceed like
-     * NO_NETWORK under ALWAYS_PROCEED, with no token header and the status in the
+     * NO_NETWORK without a request decision, with no token header and the status in the
      * status header, and while message signing is on the request is not signed.
      */
     @Test
     public void testTheSdk4NetworkStatusesProceedOnTheWire() throws Exception {
         reinitializeServiceWithTargetHost("");
-        TestSigning.installAlwaysProceed();
+        TestSigning.install();
         OkHttpClient client = ApproovService.getOkHttpClient();
         for (String status : new String[] {"UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"}) {
             setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
@@ -880,19 +871,26 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // SECTION 3: Request Policy
+    // SECTION 3: Request Decision
     // ==================================================================================
 
+    // a request decision that stops every failure status, as the 3.7.x CLOSE_FAILURE did; it is never asked about
+    // NO_APPROOV_SERVICE, BAD_URL or UNKNOWN_URL
+    private static final ApproovRequestDecision STOP_FAILURES = outcome ->
+        ((outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
+            || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL))
+            ? ApproovDecision.PROCEED : ApproovDecision.FAIL;
+
     /**
-     * Under CLOSE_FAILURE a failed token fetch fails the request with
+     * A request that the request decision of the app stops fails with
      * ApproovFetchStatusException, an ApproovException that carries the status,
      * and nothing reaches the server. getLastARC still reports the ARC of the
      * failure.
      */
     @Test
-    public void testCloseFailureFailureKeepsTheArcAndSendsNothing() throws Exception {
+    public void testStoppedRequestKeepsTheArcAndSendsNothing() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestDecision(STOP_FAILURES);
         AtomicInteger sent = countSentRequests();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
         OkHttpClient client = ApproovService.getOkHttpClient();
@@ -903,23 +901,22 @@ public class ApproovServiceMiniSdkTest {
             assertSame(e.toString(), ApproovFetchStatusException.class, e.getClass());
             assertEquals(Approov.TokenFetchStatus.INTERNAL_ERROR,
                 ((ApproovFetchStatusException) e).getTokenFetchStatus());
-            assertEquals("Approov token fetch for " + getTargetURLHost() + ": INTERNAL_ERROR", e.getMessage());
+            assertEquals("Approov request decision of the app stopped the request to " + getTargetURLHost()
+                + ": INTERNAL_ERROR", e.getMessage());
         }
         assertEquals("nothing reaches the server", 0, sent.get());
         assertEquals("REJECTARC1", ApproovService.getLastARC());
     }
 
     /**
-     * The default request policy, and the one setRequestPolicy(null) sets, is
-     * ALWAYS_PROCEED: a failure or a network token fetch status proceeds without a
-     * token header and with the status in the status header. A host without a
-     * policy of its own gets the policy for every host.
+     * There is no request decision by default, and setRequestDecision(null)
+     * removes one: a failure or a network token fetch status proceeds without a
+     * token header and with the status in the status header.
      */
     @Test
-    public void testDefaultRequestPolicyIsAlwaysProceed() throws Exception {
+    public void testNoRequestDecisionByDefault() throws Exception {
         reinitializeServiceWithTargetHost("");
-        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
-        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy(getTargetURLHost()));
+        assertNull(ApproovService.getRequestDecision());
         AtomicInteger sent = countSentRequests();
 
         String[] statuses = {"INTERNAL_ERROR", "NO_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE"};
@@ -930,30 +927,29 @@ public class ApproovServiceMiniSdkTest {
         }
         assertEquals(statuses.length, sent.get());
 
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy(getTargetURLHost()));
+        ApproovService.setRequestDecision(STOP_FAILURES);
         assertTokenFetchAborts("INTERNAL_ERROR", ApproovFetchStatusException.class, sent);
 
-        ApproovService.setRequestPolicy(null);
-        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy());
+        ApproovService.setRequestDecision(null);
+        assertNull(ApproovService.getRequestDecision());
         JSONObject reply = sendWithTokenStatus("INTERNAL_ERROR");
         assertNull(getHeader(reply, "Approov-Token"));
         assertEquals("INTERNAL_ERROR", getHeader(reply, "Approov-Status"));
     }
 
     /**
-     * Every CLOSE_FAILURE token fetch decision. SUCCESS adds the token,
-     * NO_APPROOV_SERVICE no token header, UNKNOWN_URL and UNPROTECTED_URL send
-     * no Approov headers. The network statuses fail the request with
-     * ApproovNetworkException and every other status with
-     * ApproovFetchStatusException, with nothing reaching the
-     * server. BAD_URL fails too, as the policy applies before a BAD_URL request is
-     * sent untouched.
+     * Every token fetch status under a request decision that stops every failure.
+     * SUCCESS adds the token, NO_APPROOV_SERVICE has no token header,
+     * UNKNOWN_URL, UNPROTECTED_URL and BAD_URL send no Approov headers. The
+     * decision is never asked about NO_APPROOV_SERVICE, UNKNOWN_URL or BAD_URL.
+     * The network statuses fail the request with ApproovNetworkException and
+     * every other status with ApproovFetchStatusException, with nothing reaching
+     * the server.
      */
     @Test
-    public void testCloseFailureRequestPolicyDecisions() throws Exception {
+    public void testStopFailuresDecisions() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestDecision(STOP_FAILURES);
         AtomicInteger sent = countSentRequests();
 
         JSONObject reply = sendWithTokenStatus(null);
@@ -962,45 +958,41 @@ public class ApproovServiceMiniSdkTest {
         reply = sendWithTokenStatus("NO_APPROOV_SERVICE");
         assertNull(getHeader(reply, "Approov-Token"));
         assertEquals("NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
-        for (String status : new String[] {"UNKNOWN_URL", "UNPROTECTED_URL"}) {
+        for (String status : new String[] {"UNKNOWN_URL", "UNPROTECTED_URL", "BAD_URL"}) {
             reply = sendWithTokenStatus(status);
             assertNull(status, getHeader(reply, "Approov-Token"));
             assertNull(status, getHeader(reply, "Approov-TraceID"));
             assertNull(status, getHeader(reply, "Approov-Status"));
         }
-        assertEquals(4, sent.get());
+        assertEquals(5, sent.get());
 
         String[] network = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
         for (String status : network)
             assertTokenFetchAborts(status, ApproovNetworkException.class, sent);
-        String[] others = {"INTERNAL_ERROR", "BAD_URL", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
+        String[] others = {"INTERNAL_ERROR", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
         for (String status : others)
             assertTokenFetchAborts(status, ApproovFetchStatusException.class, sent);
-        assertEquals(4, sent.get());
+        assertEquals(5, sent.get());
     }
 
     /**
-     * Under CLOSE_FAILURE the network statuses fail the request with
-     * ApproovNetworkException, and nothing reaches the server. A request policy for
-     * the host wins over the policy for every host: ALWAYS_PROCEED for the host,
-     * set without regard to case, lets the network statuses proceed with an empty
-     * token header and the status in the status header. Removing the host policy
-     * restores CLOSE_FAILURE for the host.
+     * A request decision can let one host proceed: the network statuses fail
+     * the request with ApproovNetworkException, unless the decision returns
+     * PROCEED for the host, which it gets in lowercase.
      */
     @Test
-    public void testCloseFailureNetworkStatusesFailUnlessTheHostPolicyProceeds() throws Exception {
+    public void testDecisionCanLetOneHostProceed() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestDecision(STOP_FAILURES);
         AtomicInteger sent = countSentRequests();
         String[] network = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
         for (String status : network)
             assertTokenFetchAborts(status, ApproovNetworkException.class, sent);
         assertEquals(0, sent.get());
 
-        String host = getTargetURLHost();
-        ApproovService.setRequestPolicy(host.toUpperCase(Locale.ROOT), ApproovRequestPolicy.ALWAYS_PROCEED);
-        assertSame(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy(host));
-        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy());
+        String host = getTargetURLHost().toLowerCase(Locale.ROOT);
+        ApproovService.setRequestDecision(outcome -> outcome.getHost().equals(host)
+            ? ApproovDecision.PROCEED : STOP_FAILURES.decide(outcome));
         for (String status : network) {
             JSONObject reply = sendWithTokenStatus(status);
             assertNull(status, getHeader(reply, "Approov-Token"));
@@ -1009,20 +1001,18 @@ public class ApproovServiceMiniSdkTest {
         }
         assertEquals(network.length, sent.get());
 
-        ApproovService.setRequestPolicy(host, null);
-        assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy(host));
+        ApproovService.setRequestDecision(STOP_FAILURES);
         assertTokenFetchAborts("NO_NETWORK", ApproovNetworkException.class, sent);
     }
 
     /**
-     * Every substitution decision, for headers and query parameters, under
-     * CLOSE_FAILURE and under the default ALWAYS_PROCEED. SUCCESS substitutes;
-     * every other secure string status leaves the placeholder and the request
-     * proceeds with the token (no request policy fails a request because of a
-     * secure string).
+     * Every substitution decision, for headers and query parameters, with a
+     * request decision that stops every token fetch failure and without one.
+     * SUCCESS substitutes; every other secure string status leaves the
+     * placeholder and the request proceeds with the token.
      */
     @Test
-    public void testCloseFailureSubstitutionDecisions() throws Exception {
+    public void testSubstitutionDecisionsWithAndWithoutARequestDecision() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("close-failure-subst"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -1035,10 +1025,8 @@ public class ApproovServiceMiniSdkTest {
         Request header = new Request.Builder().url(getTargetURL()).header("Api-Key", "the-key").build();
         Request query = new Request.Builder().url(getTargetURL() + "?api_key=the-key").build();
 
-        for (ApproovRequestPolicy policy : new ApproovRequestPolicy[] {ApproovRequestPolicy.CLOSE_FAILURE, null}) {
-            ApproovService.setRequestPolicy(policy);
-            assertSame((policy != null) ? policy : ApproovRequestPolicy.ALWAYS_PROCEED,
-                ApproovService.getRequestPolicy());
+        for (ApproovRequestDecision decision : new ApproovRequestDecision[] {STOP_FAILURES, null}) {
+            ApproovService.setRequestDecision(decision);
 
             JSONObject reply = send(client, header);
             assertEquals("the-secret", getHeader(reply, "Api-Key"));
@@ -1083,18 +1071,17 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * ALWAYS_PROCEED aborts for no status. A failed secure
+     * Without a request decision no status aborts. A failed secure
      * string substitution leaves the placeholder, the request goes out with the
      * token, and the token header reports the token fetch.
      */
     @Test
-    public void testAlwaysProceedNeverAbortsASubstitution() throws Exception {
+    public void testNoDecisionNeverAbortsASubstitution() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("always-proceed-subst"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}"
         ));
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
         OkHttpClient client = ApproovService.getOkHttpClient();
@@ -1326,27 +1313,24 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Message signing does not depend on the request policy. Under both policies a
-     * successful request is signed, and under ALWAYS_PROCEED a request that
+     * Message signing does not depend on a request decision. A
+     * successful request is signed, and a request that
      * proceeds after a failed fetch has no token header and is not signed. A header
      * that an app network interceptor adds is covered by the signature, as that
      * interceptor runs before the Approov interceptor.
      */
     @Test
-    public void testMessageSigningIsIndependentOfTheRequestPolicy() throws Exception {
+    public void testMessageSigningIsIndependentOfTheRequestDecision() throws Exception {
         reinitializeServiceWithTargetHost("");
         OkHttpClient client = ApproovService.getOkHttpClient();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            JSONObject reply = send(client, request);
-            assertSuccessToken(policy.toString(), reply);
-            assertBothSignatures(reply);
-        }
+        JSONObject signed = send(client, request);
+        assertSuccessToken("request", signed);
+        assertBothSignatures(signed);
 
-        // signing with the ALWAYS_PROCEED request policy
-        TestSigning.installAlwaysProceed();
+        // signing without a request decision
+        TestSigning.install();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         JSONObject failed = send(client, request);
         assertNull(getHeader(failed, "Approov-Token"));
@@ -1813,13 +1797,13 @@ public class ApproovServiceMiniSdkTest {
     // ==================================================================================
 
     /**
-     * Control: a held request whose fetch fails is sent under ALWAYS_PROCEED with
+     * Control: a held request whose fetch fails is sent without a request decision, with
      * no token header and no signature.
      */
     @Test
     public void testHeldRequestFetchFailureIsOnWire() throws Exception {
         reinitializeServiceWithTargetHost("");
-        TestSigning.installAlwaysProceed();
+        TestSigning.install();
         okhttp3.Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
             setDirective("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}");
@@ -1920,8 +1904,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testRetryOfOriginalRequestIsProcessedAgain() throws Exception {
         reinitializeServiceWithTargetHost("");
-        // under ALWAYS_PROCEED the failure is visible as the status in the status header
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        // without a request decision the failure is visible as the status in the status header
         AtomicInteger attempts = new AtomicInteger();
         okhttp3.Interceptor hold = chain -> {
             if (attempts.getAndIncrement() == 0) {
@@ -2323,7 +2306,6 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testNoFailureCacheBetweenRequests() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         OkHttpClient client = ApproovService.getOkHttpClient();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
@@ -2357,15 +2339,15 @@ public class ApproovServiceMiniSdkTest {
                 "setUseApproovStatusIfNoToken", "getUseApproovStatusIfNoToken",
                 "getAccountMessageSignature", "getInstallMessageSignature",
                 "createDefaultServiceMutator", "enableMessageSigning", "disableMessageSigning",
-                "putMessageSigningHostFactory"})
+                "putMessageSigningHostFactory", "setRequestPolicy", "getRequestPolicy"})
             assertFalse(removed + " must be removed", names.contains(removed));
         for (String retained : new String[] {"setTokenHeader", "setTraceIDHeader",
-                "setStatusHeader", "getStatusHeader", "setRequestPolicy", "getRequestPolicy",
+                "setStatusHeader", "getStatusHeader", "setRequestDecision",
                 "setMessageSigningEnabled", "isMessageSigningEnabled",
                 "getLastARC", "isInitialized", "isApproovEnabled", "setInstallAttrsInToken"})
             assertTrue(retained + " must be present", names.contains(retained));
         for (String removedClass : new String[] {"ApproovInterceptorExtensions", "ApproovDefaultMessageSigning",
-                "ApproovServiceMutator"}) {
+                "ApproovServiceMutator", "ApproovRequestPolicy"}) {
             try {
                 Class.forName("io.approov.service.okhttp." + removedClass);
                 fail(removedClass + " must be removed");
@@ -2373,9 +2355,9 @@ public class ApproovServiceMiniSdkTest {
                 // removed
             }
         }
-        // the request policy has exactly two values, ALWAYS_PROCEED first as the default
-        assertEquals(java.util.Arrays.asList(ApproovRequestPolicy.ALWAYS_PROCEED, ApproovRequestPolicy.CLOSE_FAILURE),
-            java.util.Arrays.asList(ApproovRequestPolicy.values()));
+        // a request decision answers PROCEED or FAIL
+        assertEquals(java.util.Arrays.asList(ApproovDecision.PROCEED, ApproovDecision.FAIL),
+            java.util.Arrays.asList(ApproovDecision.values()));
     }
 
     /**
@@ -2413,7 +2395,7 @@ public class ApproovServiceMiniSdkTest {
      * A cleartext connection (no TLS handshake) is never blocked by the pinning
      * interceptor, to a host with pins or without: there is no handshake to pin,
      * and the SDK reports a cleartext URL as BAD_URL to the Approov interceptor,
-     * whose request policy decides the request.
+     * which sends the request as written.
      */
     @Test
     public void testCleartextConnectionIsNeverBlockedByPinning() throws Exception {
@@ -2702,7 +2684,8 @@ public class ApproovServiceMiniSdkTest {
             assertEquals(status, Approov.TokenFetchStatus.valueOf(status),
                 ((ApproovFetchStatusException) e).getTokenFetchStatus());
             // the host of the request, never its path or query; REJECTED adds the ARC and the reasons
-            String message = "Approov token fetch for " + getTargetURLHost() + ": " + status;
+            String message = "Approov request decision of the app stopped the request to " + getTargetURLHost() + ": "
+                + status;
             if ("REJECTED".equals(status))
                 assertTrue(e.getMessage(), e.getMessage().startsWith(message + ": "));
             else

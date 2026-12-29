@@ -35,6 +35,7 @@ import org.robolectric.annotation.Config;
 
 import java.net.InetAddress;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.HttpUrl;
 import okhttp3.Request;
@@ -46,9 +47,9 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * A request sent over plain http goes out as the app wrote it, with its
  * placeholders and no Approov header, even when its token fetch returns SUCCESS,
- * with message signing on or off. No secure string is fetched. CLOSE_FAILURE
- * fails such a request to a listed host with BAD_URL, whatever status other than
- * NO_APPROOV_SERVICE the SDK returns, and nothing is sent. The mini SDK answers BAD_URL for every http URL, so the SDK hook
+ * with message signing on or off, whatever the status. No secure string is
+ * fetched, and the request decision of the app is never called for it. The mini
+ * SDK answers BAD_URL for every http URL, so the SDK hook
  * fetches the token for the https form of the URL, standing in for an SDK that
  * answers SUCCESS for a cleartext URL.
  */
@@ -91,57 +92,54 @@ public class CleartextSuccess370Test {
     }
 
     @Test
-    public void aCleartextSuccessKeepsItsPlaceholdersUnlessCloseFailure() throws Exception {
-        // null sets the default policy
-        ApproovRequestPolicy[] policies = {ApproovRequestPolicy.ALWAYS_PROCEED, null};
-        for (ApproovRequestPolicy policy : policies) {
-            for (boolean signing : new boolean[] {true, false}) {
-                ApproovService.setRequestPolicy(policy);
-                ApproovService.setMessageSigningEnabled(signing);
-                String what = ((policy != null) ? policy.toString() : "default policy") + ", signing " + signing;
-                cleartext.enqueue(new MockResponse().setBody("ok"));
-                HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
-                int secureStringFetches = sdk.count("fetchSecureStringAndWait");
-                int tokenFetches = sdk.count("fetchApproovTokenAndWait");
-                try (Response response = ApproovService.getOkHttpClient().newCall(
-                        new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
-                    assertEquals(what, 200, response.code());
-                }
-                RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
-                LocalHttpsFixture.assertNoApproovHeaders(recorded);
-                assertEquals(what + ": secret sent in cleartext", PLACEHOLDER, recorded.getHeader("Api-Key"));
-                assertEquals(what + ": secret sent in cleartext", PLACEHOLDER,
-                        recorded.getRequestUrl().queryParameter("key"));
-                assertFalse(what + ": secret on the wire", recorded.getRequestLine().contains(SECRET));
-                assertEquals(what + ": secure string fetched", secureStringFetches,
-                        sdk.count("fetchSecureStringAndWait"));
-                assertTrue(what + ": the token was not fetched",
-                        sdk.count("fetchApproovTokenAndWait") > tokenFetches);
+    public void aCleartextSuccessKeepsItsPlaceholders() throws Exception {
+        for (boolean signing : new boolean[] {true, false}) {
+            ApproovService.setMessageSigningEnabled(signing);
+            String what = "signing " + signing;
+            cleartext.enqueue(new MockResponse().setBody("ok"));
+            HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
+            int secureStringFetches = sdk.count("fetchSecureStringAndWait");
+            int tokenFetches = sdk.count("fetchApproovTokenAndWait");
+            try (Response response = ApproovService.getOkHttpClient().newCall(
+                    new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
+                assertEquals(what, 200, response.code());
             }
+            RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
+            LocalHttpsFixture.assertNoApproovHeaders(recorded);
+            assertEquals(what + ": secret sent in cleartext", PLACEHOLDER, recorded.getHeader("Api-Key"));
+            assertEquals(what + ": secret sent in cleartext", PLACEHOLDER,
+                    recorded.getRequestUrl().queryParameter("key"));
+            assertFalse(what + ": secret on the wire", recorded.getRequestLine().contains(SECRET));
+            assertEquals(what + ": secure string fetched", secureStringFetches,
+                    sdk.count("fetchSecureStringAndWait"));
+            assertTrue(what + ": the token was not fetched",
+                    sdk.count("fetchApproovTokenAndWait") > tokenFetches);
         }
     }
 
     @Test
-    public void closeFailureFailsACleartextRequestToAListedHostWithBadUrlWhateverTheStatus() throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+    public void aCleartextRequestToAListedHostIsSentAsWrittenAndNeverDecided() throws Exception {
+        // a request decision that stops every request it is asked about is never asked about a cleartext request
+        AtomicInteger decisions = new AtomicInteger();
+        ApproovService.setRequestDecision(outcome -> {
+            decisions.incrementAndGet();
+            return ApproovDecision.FAIL;
+        });
         for (String status : new String[] {"SUCCESS", "NO_NETWORK", "INTERNAL_ERROR"}) {
             if (!"SUCCESS".equals(status))
                 AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                         + " \"response\": {\"status\": \"" + status + "\"}}");
-            int before = cleartext.getRequestCount();
+            cleartext.enqueue(new MockResponse().setBody("ok"));
             HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
             try (Response response = ApproovService.getOkHttpClient().newCall(
                     new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
-                fail(status + ": the request must fail, got " + response.code());
-            } catch (ApproovFetchStatusException e) {
-                assertSame(status + ": " + e.getClass().getSimpleName(), ApproovFetchStatusException.class,
-                        e.getClass());
-                assertSame(status, Approov.TokenFetchStatus.BAD_URL, e.getTokenFetchStatus());
-                assertFalse(status + ": the message names the host only: " + e.getMessage(),
-                        e.getMessage().contains("/data") || e.getMessage().contains(PLACEHOLDER));
+                assertEquals(status, 200, response.code());
             }
-            assertEquals(status + ": nothing is sent", before, cleartext.getRequestCount());
-            assertEquals(status + ": no secure string is fetched", 0, sdk.count("fetchSecureStringAndWait"));
+            RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
+            LocalHttpsFixture.assertNoApproovHeaders(recorded);
+            assertEquals(status + ": the placeholder stays", PLACEHOLDER, recorded.getHeader("Api-Key"));
         }
+        assertEquals("no secure string is fetched", 0, sdk.count("fetchSecureStringAndWait"));
+        assertEquals("the request decision is never called", 0, decisions.get());
     }
 }

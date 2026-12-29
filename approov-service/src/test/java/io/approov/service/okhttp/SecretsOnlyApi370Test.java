@@ -26,6 +26,7 @@ import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 
 import io.approov.mocksdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
 
 import org.junit.After;
 import org.junit.Before;
@@ -56,7 +57,7 @@ import okhttp3.tls.HeldCertificate;
  * SDK reports as UNPROTECTED_URL ("the domain is pinned but no Approov token is
  * required"). Its requests get their secure strings substituted and its
  * connections pinned, and carry no token, trace or status header and no
- * signatures, with signing enabled, under either request policy. A wrong pin, on the host or through the
+ * signatures, with signing enabled. A wrong pin, on the host or through the
  * {@code *} entry, fails the connection before anything is sent. Control: a host
  * not added to Approov gets nothing and is not pinned.
  *
@@ -156,8 +157,10 @@ public class SecretsOnlyApi370Test {
     @Test
     public void theSecretIsSubstitutedOnAPinnedConnectionWithNoApproovHeaders() throws Exception {
         start("[\"" + serverPin + "\"]", null, true);
-        // UNPROTECTED_URL is not a failure, so CLOSE_FAILURE lets the request proceed
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        // UNPROTECTED_URL is not a failure, so a request decision that stops every failure lets it proceed
+        ApproovService.setRequestDecision(outcome -> (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
+                || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL)
+                ? ApproovDecision.PROCEED : ApproovDecision.FAIL);
         RecordedRequest recorded = sendAndTake();
         assertEquals("secret in the header", SECRET, recorded.getHeader("Api-Key"));
         assertEquals("secret in the query", SECRET, recorded.getRequestUrl().queryParameter("key"));
@@ -165,10 +168,10 @@ public class SecretsOnlyApi370Test {
     }
 
     @Test
-    public void underAlwaysProceedToo() throws Exception {
+    public void withMessageSigningOnToo() throws Exception {
         start("[\"" + serverPin + "\"]", null, true);
-        // message signing on, under the ALWAYS_PROCEED request policy
-        TestSigning.installAlwaysProceed();
+        // message signing on
+        TestSigning.install();
         RecordedRequest recorded = sendAndTake();
         assertEquals(SECRET, recorded.getHeader("Api-Key"));
         assertEquals(SECRET, recorded.getRequestUrl().queryParameter("key"));

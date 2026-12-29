@@ -52,18 +52,18 @@ import okhttp3.mockwebserver.RecordedRequest;
  * - UNPROTECTED_URL (an API added with -noApproovToken, a secrets-only API):
  *   secure strings only; no token, trace or status header and no signatures.
  * - UNKNOWN_URL (a host not added to Approov): nothing at all.
- * - any failure status: the request policy of the host fails the request or
- *   lets it proceed. CLOSE_FAILURE fails every failure status except
- *   NO_APPROOV_SERVICE. A request that proceeds carries the trace ID of the
+ * - any failure status: the request goes ahead, unless the request decision of
+ *   the app stops it. The decision is never asked about NO_APPROOV_SERVICE or
+ *   BAD_URL. A request that proceeds carries the trace ID of the
  *   failure and the status header with the status name. It has no token header,
  *   no secure string and no signature, as the backend needs the claims of a token
  *   to verify a signature. A token fetch never returns REJECTED. All this only if
  *   the host is an Approov API domain, a key of the SDK pin set; any
- *   other host gets nothing at all, whatever the policy. A BAD_URL request that
+ *   other host gets nothing at all, whatever the decision. A BAD_URL request that
  *   proceeds is sent untouched, with no header and no signature.
  *
- * A secure string fetch decides only its own substitution: under both request
- * policies SUCCESS substitutes, every other status leaves the placeholder, and
+ * A secure string fetch decides only its own substitution: SUCCESS
+ * substitutes, every other status leaves the placeholder, and
  * the request proceeds. The token and status headers always
  * describe the token fetch.
  */
@@ -84,7 +84,12 @@ public class ProtectedChannels370Test {
             "NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL", "INTERNAL_ERROR", "DISABLED", "BAD_URL",
             "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY"};
 
-    private static final ApproovRequestPolicy[] POLICIES = ApproovRequestPolicy.values();
+    // a request decision that stops every failure status, as the 3.7.x CLOSE_FAILURE did; it is never asked about
+    // NO_APPROOV_SERVICE, BAD_URL or a host that is not an Approov API domain
+    private static final ApproovRequestDecision STOP_FAILURES = outcome ->
+            ((outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
+                    || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL))
+                    ? ApproovDecision.PROCEED : ApproovDecision.FAIL;
 
     private TwoOriginFixture fixture;
     private RecordingSdk sdk;
@@ -200,16 +205,14 @@ public class ProtectedChannels370Test {
                 sdk.count("fetchSecureStringAndWait"));
     }
 
-    // the exception type that CLOSE_FAILURE gives for a status
+    // the exception type that a request decision gives for a status
     private static Class<? extends ApproovFetchStatusException> failureType(String status) {
         if (Arrays.asList(NETWORK_FAILURES).contains(status))
             return ApproovNetworkException.class;
-        if (status.equals("REJECTED"))
-            return ApproovRejectionException.class;
         return ApproovFetchStatusException.class;
     }
 
-    // a request that the request policy fails: the exception type and message of the status, nothing sent
+    // a request that the request decision stops: the exception type and message of the status, nothing sent
     private void assertTokenFailureFails(String what, String status) throws Exception {
         int before = fixture.protectedServer.getRequestCount();
         nextTokenFetch(status);
@@ -219,18 +222,7 @@ public class ProtectedChannels370Test {
             assertEquals(what + " " + status + ": " + e, failureType(status), e.getClass());
             assertSame(Approov.TokenFetchStatus.valueOf(status),
                     ((ApproovFetchStatusException) e).getTokenFetchStatus());
-            String expected = "Approov token fetch for localhost: " + status;
-            if (e instanceof ApproovRejectionException) {
-                ApproovRejectionException rejection = (ApproovRejectionException) e;
-                // the ARC and the reasons are added only when the SDK gives them
-                String separator = ": ";
-                for (String part : new String[] {rejection.getARC(), rejection.getRejectionReasons()}) {
-                    if ((part != null) && !part.isEmpty()) {
-                        expected = expected + separator + part;
-                        separator = " ";
-                    }
-                }
-            }
+            String expected = "Approov request decision of the app stopped the request to localhost: " + status;
             assertEquals(what + " " + status, expected, e.getMessage());
         }
         assertEquals(what + " " + status + ": nothing sent", before, fixture.protectedServer.getRequestCount());
@@ -264,32 +256,34 @@ public class ProtectedChannels370Test {
     }
 
     @Test
-    public void closeFailureTokenFailuresAbortOrProceedWithoutATokenHeader() throws Exception {
+    public void aDecisionStopsTokenFailuresButNeverNoApproovServiceOrBadUrl() throws Exception {
         start(null);
-        // CLOSE_FAILURE as the policy for every host, and as the policy of the host only
-        for (boolean hostPolicy : new boolean[] {false, true}) {
-            if (hostPolicy) {
-                ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
-                ApproovService.setRequestPolicy("localhost", ApproovRequestPolicy.CLOSE_FAILURE);
-            } else {
-                ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-            }
-            String what = hostPolicy ? "CLOSE_FAILURE for the host" : "CLOSE_FAILURE";
+        // a decision that stops every failure, and one that stops every failure for this host only
+        for (boolean onlyThisHost : new boolean[] {false, true}) {
+            if (onlyThisHost)
+                ApproovService.setRequestDecision(outcome -> outcome.getHost().equals("localhost")
+                        ? STOP_FAILURES.decide(outcome) : ApproovDecision.PROCEED);
+            else
+                ApproovService.setRequestDecision(STOP_FAILURES);
+            String what = onlyThisHost ? "decision for the host" : "decision";
             assertFailureProceeds(what, "NO_APPROOV_SERVICE");
             for (String status : NETWORK_FAILURES)
                 assertTokenFailureFails(what, status);
-            for (String status : OTHER_FAILURES)
-                assertTokenFailureFails(what, status);
+            for (String status : OTHER_FAILURES) {
+                if (status.equals("BAD_URL"))
+                    assertFailureUntouched(what, status);
+                else
+                    assertTokenFailureFails(what, status);
+            }
         }
     }
 
     @Test
-    public void alwaysProceedTokenFailuresProceedWithoutATokenAndWithTheStatusHeader() throws Exception {
+    public void withoutADecisionTokenFailuresProceedWithoutATokenAndWithTheStatusHeader() throws Exception {
         start(null);
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         for (boolean signing : new boolean[] {true, false}) {
             ApproovService.setMessageSigningEnabled(signing);
-            String what = "ALWAYS_PROCEED";
+            String what = "no decision";
             assertFailureProceeds(what, "NO_APPROOV_SERVICE");
             for (String status : NETWORK_FAILURES)
                 assertFailureProceeds(what, status);
@@ -303,24 +297,23 @@ public class ProtectedChannels370Test {
     }
 
     @Test
-    public void aHostPolicyProceedingOnAFailureGetsNoTokenHeader() throws Exception {
+    public void aDecisionThatLetsAHostProceedGivesNoTokenHeader() throws Exception {
         start(null);
-        // the policy of the host wins over CLOSE_FAILURE for every host, matched without regard to case or a
-        // trailing dot
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        ApproovService.setRequestPolicy("LocalHost.", ApproovRequestPolicy.ALWAYS_PROCEED);
-        assertFailureProceeds("host ALWAYS_PROCEED", "NO_APPROOV_SERVICE");
-        assertFailureProceeds("host ALWAYS_PROCEED", "NO_NETWORK");
-        assertFailureProceeds("host ALWAYS_PROCEED", "INTERNAL_ERROR");
-        assertFailureUntouched("host ALWAYS_PROCEED", "BAD_URL");
+        // the decision gets the host in lowercase and without a trailing dot
+        ApproovService.setRequestDecision(outcome -> outcome.getHost().equals("localhost")
+                ? ApproovDecision.PROCEED : STOP_FAILURES.decide(outcome));
+        assertFailureProceeds("host proceeds", "NO_APPROOV_SERVICE");
+        assertFailureProceeds("host proceeds", "NO_NETWORK");
+        assertFailureProceeds("host proceeds", "INTERNAL_ERROR");
+        assertFailureUntouched("host proceeds", "BAD_URL");
 
-        // control: with the policy of the host removed, CLOSE_FAILURE applies again
-        ApproovService.setRequestPolicy("localhost", null);
-        assertTokenFailureFails("CLOSE_FAILURE", "NO_NETWORK");
+        // control: a decision that stops every failure stops it
+        ApproovService.setRequestDecision(STOP_FAILURES);
+        assertTokenFailureFails("decision", "NO_NETWORK");
     }
 
     // ---------------------------------------------------------------------------
-    // a failure status the policy lets proceed: the status header goes only to a
+    // a failure status that goes ahead: the status header goes only to a
     // host that is an Approov API domain, recognised by being a key of the SDK pin
     // set (the "*" Managed Trust Roots key excluded, case-insensitive, one trailing
     // dot ignored); any other host, or an empty pin set, gets nothing at all
@@ -329,7 +322,7 @@ public class ProtectedChannels370Test {
     // replaces the fixture's scenario with one whose pin set is given, keeping its
     // secure strings, and reinitializes so that the SDK takes it
     private void pinSet(String pinEntries) {
-        ApproovRequestPolicy policy = ApproovService.getRequestPolicy();
+        ApproovRequestDecision decision = ApproovService.getRequestDecision();
         String name = "pins-" + java.util.UUID.randomUUID();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
@@ -338,9 +331,9 @@ public class ProtectedChannels370Test {
                 + "\"pins\": {\"public-key-sha256\": {" + pinEntries + "}},"
                 + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         ApproovService.initialize(fixture.context, TwoOriginFixture.CONFIG);
-        // the test's configuration and request policy are set again after the new scenario
+        // the test's configuration and request decision are set again after the new scenario
         configure();
-        ApproovService.setRequestPolicy(policy);
+        ApproovService.setRequestDecision(decision);
     }
 
     // a request that proceeds on a failure status with nothing at all
@@ -363,12 +356,12 @@ public class ProtectedChannels370Test {
     public void aFailureToAHostNotInThePinSetGetsNothing() throws Exception {
         start(null);
         // 127.0.0.1 is not a key of the pin set
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        assertFailureGetsNothing("CLOSE_FAILURE unlisted", "NO_APPROOV_SERVICE", fixture.otherUrl("/data"),
+        ApproovService.setRequestDecision(STOP_FAILURES);
+        assertFailureGetsNothing("decision unlisted", "NO_APPROOV_SERVICE", fixture.otherUrl("/data"),
                 fixture.otherServer);
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setRequestDecision(null);
         for (String status : new String[] {"NO_APPROOV_SERVICE", "NO_NETWORK", "INTERNAL_ERROR"})
-            assertFailureGetsNothing("ALWAYS_PROCEED unlisted", status, fixture.otherUrl("/data"),
+            assertFailureGetsNothing("no decision unlisted", status, fixture.otherUrl("/data"),
                     fixture.otherServer);
         assertEquals("a secure string was fetched", 0, sdk.count("fetchSecureStringAndWait"));
     }
@@ -376,7 +369,7 @@ public class ProtectedChannels370Test {
     @Test
     public void aFailureWithAnEmptyPinSetGetsNothing() throws Exception {
         start(null);
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setRequestDecision(null);
         pinSet("");
         assertFailureGetsNothing("empty pin set", "NO_APPROOV_SERVICE", fixture.protectedServer.url("/data"),
                 fixture.protectedServer);
@@ -384,33 +377,28 @@ public class ProtectedChannels370Test {
                 fixture.protectedServer);
     }
 
-    // the request policy applies only to a host in the pin set; a failure on any
+    // the request decision applies only to a host in the pin set; a failure on any
     // other host never fails the request and goes out untouched, like UNKNOWN_URL
 
     @Test
-    public void closeFailureNeverAbortsAFailureToAHostNotInThePinSet() throws Exception {
+    public void aDecisionNeverStopsAFailureToAHostNotInThePinSet() throws Exception {
         start(null);
-        // CLOSE_FAILURE as the policy for every host, and as the policy of the unlisted host itself
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-        for (boolean hostPolicy : new boolean[] {false, true}) {
-            if (hostPolicy)
-                ApproovService.setRequestPolicy("127.0.0.1", ApproovRequestPolicy.CLOSE_FAILURE);
-            for (String status : new String[] {"NO_NETWORK", "INTERNAL_ERROR"})
-                assertFailureGetsNothing("CLOSE_FAILURE unlisted", status, fixture.otherUrl("/data"),
-                        fixture.otherServer);
-        }
+        // a decision that stops every failure is never asked about a host that is not in the pin set
+        ApproovService.setRequestDecision(STOP_FAILURES);
+        for (String status : new String[] {"NO_NETWORK", "INTERNAL_ERROR"})
+            assertFailureGetsNothing("decision unlisted", status, fixture.otherUrl("/data"), fixture.otherServer);
         // control: the listed host still fails
-        assertTokenFailureFails("CLOSE_FAILURE listed", "NO_NETWORK");
-        assertTokenFailureFails("CLOSE_FAILURE listed", "INTERNAL_ERROR");
+        assertTokenFailureFails("decision listed", "NO_NETWORK");
+        assertTokenFailureFails("decision listed", "INTERNAL_ERROR");
     }
 
     @Test
-    public void closeFailureNeverAbortsAFailureWithAnEmptyPinSet() throws Exception {
+    public void aDecisionNeverStopsAFailureWithAnEmptyPinSet() throws Exception {
         start(null);
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestDecision(STOP_FAILURES);
         pinSet("");
         for (String status : new String[] {"NO_NETWORK", "INTERNAL_ERROR"})
-            assertFailureGetsNothing("CLOSE_FAILURE empty pin set", status, fixture.protectedServer.url("/data"),
+            assertFailureGetsNothing("decision empty pin set", status, fixture.protectedServer.url("/data"),
                     fixture.protectedServer);
     }
 
@@ -436,7 +424,7 @@ public class ProtectedChannels370Test {
     @Test
     public void theManagedTrustRootsKeyDoesNotListAHost() throws Exception {
         start(null);
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setRequestDecision(null);
         pinSet("\"*\": []");
         assertFailureGetsNothing("only the * key", "NO_APPROOV_SERVICE", fixture.protectedServer.url("/data"),
                 fixture.protectedServer);
@@ -445,7 +433,7 @@ public class ProtectedChannels370Test {
     @Test
     public void aPinKeyListsItsHostWithoutRegardToCaseOrATrailingDot() throws Exception {
         start(null);
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+        ApproovService.setRequestDecision(null);
         for (String key : new String[] {"LocalHost", "localhost."}) {
             pinSet("\"" + key + "\": []");
             assertFailureProceeds("key " + key, "NO_APPROOV_SERVICE");
@@ -453,28 +441,22 @@ public class ProtectedChannels370Test {
     }
 
     @Test
-    public void unprotectedUrlIsASecretsOnlyChannelUnderEveryRequestPolicy() throws Exception {
+    public void unprotectedUrlIsASecretsOnlyChannel() throws Exception {
         start(null);
-        for (ApproovRequestPolicy policy : POLICIES) {
-            ApproovService.setRequestPolicy(policy);
-            fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-            nextTokenFetch("UNPROTECTED_URL");
-            assertSecretsOnly(String.valueOf(policy), sendAndTake(request()));
-        }
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        nextTokenFetch("UNPROTECTED_URL");
+        assertSecretsOnly("request", sendAndTake(request()));
     }
 
     @Test
-    public void unknownUrlIsUntouchedUnderEveryRequestPolicy() throws Exception {
+    public void unknownUrlIsUntouched() throws Exception {
         start(null);
-        for (ApproovRequestPolicy policy : POLICIES) {
-            ApproovService.setRequestPolicy(policy);
-            fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-            nextTokenFetch("UNKNOWN_URL");
-            RecordedRequest recorded = sendAndTake(request());
-            LocalHttpsFixture.assertNoApproovHeaders(recorded);
-            assertEquals(policy + ": header", PLACEHOLDER, recorded.getHeader("Api-Key"));
-            assertEquals(policy + ": query", PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
-        }
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        nextTokenFetch("UNKNOWN_URL");
+        RecordedRequest recorded = sendAndTake(request());
+        LocalHttpsFixture.assertNoApproovHeaders(recorded);
+        assertEquals("header", PLACEHOLDER, recorded.getHeader("Api-Key"));
+        assertEquals("query", PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
         assertEquals("a secure string was fetched", 0, sdk.count("fetchSecureStringAndWait"));
     }
 
@@ -528,7 +510,7 @@ public class ProtectedChannels370Test {
 
     // ---------------------------------------------------------------------------
     // secure string fetch status: SUCCESS substitutes, everything else leaves the
-    // placeholder and the request proceeds under both request policies
+    // placeholder and the request proceeds
     // ---------------------------------------------------------------------------
 
     private void assertSecureStringFailureProceeds(String what, String status, boolean header,
@@ -565,14 +547,11 @@ public class ProtectedChannels370Test {
     }
 
     @Test
-    public void secureStringFailuresNeverAbortUnderEveryRequestPolicy() throws Exception {
+    public void secureStringFailuresNeverAbort() throws Exception {
         start(null);
-        for (ApproovRequestPolicy policy : POLICIES) {
-            ApproovService.setRequestPolicy(policy);
-            for (String status : SECURE_STRING_FAILURES) {
-                assertSecureStringFailureProceeds(String.valueOf(policy), status, true, "SUCCESS");
-                assertSecureStringFailureProceeds(String.valueOf(policy), status, false, "SUCCESS");
-            }
+        for (String status : SECURE_STRING_FAILURES) {
+            assertSecureStringFailureProceeds("request", status, true, "SUCCESS");
+            assertSecureStringFailureProceeds("request", status, false, "SUCCESS");
         }
     }
 
@@ -580,12 +559,9 @@ public class ProtectedChannels370Test {
     public void secureStringFailuresOnASecretsOnlyChannelNeverAbort() throws Exception {
         // localhost is a secrets-only API for every token fetch
         start("\"fetchApproovToken\": [{\"urlRegex\": \"https://localhost:.*\", \"status\": \"UNPROTECTED_URL\"}]");
-        for (ApproovRequestPolicy policy : POLICIES) {
-            ApproovService.setRequestPolicy(policy);
-            for (String status : new String[] {"NO_NETWORK", "REJECTED", "INTERNAL_ERROR"}) {
-                assertSecureStringFailureProceeds(String.valueOf(policy), status, true, null);
-                assertSecureStringFailureProceeds(String.valueOf(policy), status, false, null);
-            }
+        for (String status : new String[] {"NO_NETWORK", "REJECTED", "INTERNAL_ERROR"}) {
+            assertSecureStringFailureProceeds("request", status, true, null);
+            assertSecureStringFailureProceeds("request", status, false, null);
         }
         // control: a successful secure string fetch on that channel substitutes
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));

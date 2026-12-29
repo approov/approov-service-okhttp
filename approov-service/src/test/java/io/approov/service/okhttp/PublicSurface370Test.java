@@ -48,10 +48,11 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * The 4.0.0 public surface. The public types of the package are ApproovService, ApproovRequestPolicy,
- * ApproovException, ApproovFetchStatusException, ApproovNetworkException, ApproovRejectionException and
- * ApproovLogLevel, and none of them has a public nested type. ApproovService has a fixed set of public methods, which
- * include the request policy, the status header and the message signing switch. It has no service mutator, and the
+ * The 4.0.0 public surface. The public types of the package are ApproovService, ApproovRequestDecision,
+ * ApproovDecision, ApproovRequestOutcome, ApproovPlaceholderOutcome, ApproovException, ApproovFetchStatusException,
+ * ApproovNetworkException, ApproovRejectionException and ApproovLogLevel. Only ApproovPlaceholderOutcome has a public
+ * nested type, its Kind. ApproovService has a fixed set of public methods, which include the request decision, the
+ * status header and the message signing switch. It has no service mutator and no request policy, and the
  * message signatures of the SDK are not public. The 3.5.8 names isInitialized, isApproovEnabled and setInstallAttrsInToken
  * are kept beside the newer names and behave the same.
  */
@@ -65,26 +66,27 @@ public class PublicSurface370Test {
     // the public types of the package
     private static final String[] PUBLIC_TYPES = {
         "ApproovException", "ApproovFetchStatusException", "ApproovLogLevel", "ApproovNetworkException",
-        "ApproovRejectionException", "ApproovRequestPolicy", "ApproovService",
+        "ApproovRejectionException", "ApproovService", "ApproovRequestDecision", "ApproovDecision",
+        "ApproovRequestOutcome", "ApproovPlaceholderOutcome",
     };
 
     // the types of the package that are not public, and the removed types, which must not be public
     private static final String[] NON_PUBLIC_TYPES = {
         "ApproovLog", "ApproovMessageSigning", "ApproovRequestMutations", "ApproovInterceptor",
-        "ApproovPins", "ApproovServiceMutator", "ApproovDefaultMessageSigning",
+        "ApproovPins", "ApproovServiceMutator", "ApproovDefaultMessageSigning", "ApproovRequestPolicy",
     };
 
     // the public methods of ApproovService, by name
     private static final String[] SERVICE_METHODS = {
         "addExclusionURLRegex", "addSubstitutionHeader", "addSubstitutionQueryParam", "fetchCustomJWT",
         "fetchSecureString", "fetchToken", "getDeviceID", "getExclusionURLRegexs", "getLastARC", "getOkHttpClient",
-        "getRequestPolicy", "getServerAdjustedCurrentTimeMS", "getStatusHeader", "getSubstitutionHeaders",
+        "getServerAdjustedCurrentTimeMS", "getStatusHeader", "getSubstitutionHeaders",
         "getSubstitutionQueryParams", "getTokenHeader", "getTokenPrefix", "getTraceIDHeader", "initialize",
         "isApproovEnabled", "isApproovProtectionEnabled", "isApproovServiceEnabled", "isInitialized",
         "isMessageSigningEnabled", "networkInterceptor", "removeExclusionURLRegex", "removeSubstitutionHeader",
         "removeSubstitutionQueryParam", "setBindingHeader", "setDataHashInToken", "setDevKey",
         "setInstallAttributes", "setInstallAttrsInToken", "setLoggingLevel", "setMessageSigningEnabled",
-        "setOkHttpClientBuilder", "setRequestPolicy", "setStatusHeader", "setTokenHeader", "setTraceIDHeader",
+        "setOkHttpClientBuilder", "setRequestDecision", "setStatusHeader", "setTokenHeader", "setTraceIDHeader",
     };
 
     // public methods of earlier versions that ApproovService no longer has
@@ -92,7 +94,8 @@ public class PublicSurface370Test {
         "setServiceMutator", "getServiceMutator", "precheck", "setUseApproovStatusIfNoToken",
         "getUseApproovStatusIfNoToken", "getAccountMessageSignature", "getInstallMessageSignature",
         "setProceedOnNetworkFail", "getProceedOnNetworkFail", "setStaleProtectionRefreshPeriod",
-        "enableMessageSigning", "disableMessageSigning", "putMessageSigningHostFactory",
+        "enableMessageSigning", "disableMessageSigning", "putMessageSigningHostFactory", "setRequestPolicy",
+        "getRequestPolicy",
     };
 
     @After
@@ -140,7 +143,7 @@ public class PublicSurface370Test {
 
     @Test
     public void proceedOnNetworkFailIsRemoved() {
-        // a decision on the network statuses belongs to the request policy
+        // a decision on the network statuses belongs to the request decision of the app
         assertFalse(hasPublicMethod(ApproovService.class, "setProceedOnNetworkFail"));
         assertFalse(hasPublicMethod(ApproovService.class, "getProceedOnNetworkFail"));
     }
@@ -261,7 +264,9 @@ public class PublicSurface370Test {
                 if (Modifier.isPublic(declared.getModifiers()))
                     nested++;
             }
-            assertEquals(name + " has no public nested type", 0, nested);
+            // the kind of a placeholder is the one public nested type
+            int expected = name.equals("ApproovPlaceholderOutcome") ? 1 : 0;
+            assertEquals(name + " public nested types", expected, nested);
         }
         for (String name : NON_PUBLIC_TYPES)
             assertFalse(name + " is not public API", isPublicType(name));

@@ -33,12 +33,12 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * A request that CLOSE_FAILURE fails is not tried again: the call makes one token fetch, and the server receives
- * nothing.
+ * A request that the request decision of the app stops is not tried again: the call makes one token fetch, and the
+ * server receives nothing. This holds for SUCCESS too.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
-public class CloseFailureNoRetry400Test {
+public class DecisionNoRetry400Test {
     private LocalHttpsFixture fixture;
     private RecordingSdk sdk;
 
@@ -49,7 +49,7 @@ public class CloseFailureNoRetry400Test {
         sdk = RecordingSdk.install();
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
     }
 
     @After
@@ -61,7 +61,7 @@ public class CloseFailureNoRetry400Test {
 
     @Test
     public void aFailedRequestMakesOneTokenFetchAndSendsNothing() throws Exception {
-        for (String status : new String[] {"NO_NETWORK", "INTERNAL_ERROR", "DISABLED"}) {
+        for (String status : new String[] {"SUCCESS", "NO_NETWORK", "INTERNAL_ERROR", "DISABLED"}) {
             AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                     + " \"response\": {\"status\": \"" + status + "\"}}");
             int fetches = sdk.count("fetchApproovTokenAndWait");

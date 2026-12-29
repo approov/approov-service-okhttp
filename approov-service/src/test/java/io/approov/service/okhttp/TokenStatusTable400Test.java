@@ -43,8 +43,8 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * One table per request policy, with one row for each token fetch status, for a request to an Approov API domain
- * over https that carries a header placeholder and a query placeholder. Each row says whether the request is
+ * One table without a request decision and one with a decision that always returns FAIL, with one row for each
+ * token fetch status, for a request to an Approov API domain over https that carries a header placeholder and a query placeholder. Each row says whether the request is
  * delivered, and what it carries: the token, status, trace and signature headers, and the placeholders. A token
  * fetch never returns REJECTED, so the tables have no row for it.
  */
@@ -62,7 +62,8 @@ public class TokenStatusTable400Test {
     private static final String NETWORK = "ApproovNetworkException";
     private static final String STATUS = "ApproovFetchStatusException";
 
-    private static final String[][] ALWAYS_PROCEED = {
+    // no request decision
+    private static final String[][] NO_DECISION = {
             {"SUCCESS", TOKEN},
             {"UNPROTECTED_URL", SECRETS},
             {"UNKNOWN_URL", UNTOUCHED},
@@ -78,9 +79,10 @@ public class TokenStatusTable400Test {
             {"BAD_URL", UNTOUCHED},
     };
 
-    private static final String[][] CLOSE_FAILURE = {
-            {"SUCCESS", TOKEN},
-            {"UNPROTECTED_URL", SECRETS},
+    // a request decision that always returns FAIL, which is never called for NO_APPROOV_SERVICE, UNKNOWN_URL or BAD_URL
+    private static final String[][] FAIL_DECISION = {
+            {"SUCCESS", STATUS},
+            {"UNPROTECTED_URL", STATUS},
             {"UNKNOWN_URL", UNTOUCHED},
             {"NO_APPROOV_SERVICE", NO_TOKEN},
             {"NO_NETWORK", NETWORK},
@@ -91,7 +93,7 @@ public class TokenStatusTable400Test {
             {"DISABLED", STATUS},
             {"NO_NETWORK_PERMISSION", STATUS},
             {"MISSING_LIB_DEPENDENCY", STATUS},
-            {"BAD_URL", STATUS},
+            {"BAD_URL", UNTOUCHED},
     };
 
     private TwoOriginFixture fixture;
@@ -117,31 +119,32 @@ public class TokenStatusTable400Test {
     }
 
     @Test
-    public void alwaysProceedTable() throws Exception {
-        runTable(ApproovRequestPolicy.ALWAYS_PROCEED, ALWAYS_PROCEED);
+    public void noDecisionTable() throws Exception {
+        runTable("no decision", NO_DECISION);
     }
 
     @Test
-    public void closeFailureTable() throws Exception {
-        runTable(ApproovRequestPolicy.CLOSE_FAILURE, CLOSE_FAILURE);
+    public void failDecisionTable() throws Exception {
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        runTable("FAIL", FAIL_DECISION);
     }
 
     @Test
-    public void alwaysProceedTableWithATokenPrefix() throws Exception {
+    public void noDecisionTableWithATokenPrefix() throws Exception {
         ApproovService.setTokenHeader("Approov-Token", "Bearer ");
-        runTable(ApproovRequestPolicy.ALWAYS_PROCEED, ALWAYS_PROCEED);
+        runTable("no decision", NO_DECISION);
     }
 
     @Test
-    public void closeFailureTableWithATokenPrefix() throws Exception {
+    public void failDecisionTableWithATokenPrefix() throws Exception {
         ApproovService.setTokenHeader("Approov-Token", "Bearer ");
-        runTable(ApproovRequestPolicy.CLOSE_FAILURE, CLOSE_FAILURE);
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
+        runTable("FAIL", FAIL_DECISION);
     }
 
-    private void runTable(ApproovRequestPolicy policy, String[][] table) throws Exception {
-        ApproovService.setRequestPolicy(policy);
+    private void runTable(String name, String[][] table) throws Exception {
         for (String[] row : table)
-            assertRow(policy + " " + row[0], row[0], row[1]);
+            assertRow(name + " " + row[0], row[0], row[1]);
     }
 
     private void assertRow(String what, String status, String expected) throws Exception {

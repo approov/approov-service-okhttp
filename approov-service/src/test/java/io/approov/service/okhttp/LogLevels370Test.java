@@ -110,21 +110,7 @@ public class LogLevels370Test {
         try {
             ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
 
-            // CLOSE_FAILURE fails the request to the Approov API domain on BAD_URL, sending nothing
-            ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
-            ShadowLog.reset();
-            try (Response response = ApproovService.getOkHttpClient().newCall(
-                    new Request.Builder().url(cleartext.url("/p")).build()).execute()) {
-                fail("CLOSE_FAILURE must fail a cleartext request to an Approov API domain, got "
-                        + response.code());
-            } catch (ApproovFetchStatusException expected) {
-                assertEquals(Approov.TokenFetchStatus.BAD_URL, expected.getTokenFetchStatus());
-            }
-            assertEquals(0, cleartext.getRequestCount());
-            assertNoPinningLine();
-
-            // ALWAYS_PROCEED sends it as written, with no Approov header and no pinning failure
-            ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
+            // the request is sent as written, with no Approov header and no pinning failure
             cleartext.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
             try (Response response = ApproovService.getOkHttpClient().newCall(

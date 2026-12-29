@@ -41,8 +41,8 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * One table for each secure string status, in a plain header, a header with a prefix and a query parameter, under
- * each request policy, on a token-protected and on a secrets-only domain. Only SUCCESS changes a placeholder: every
+ * One table for each secure string status, in a plain header, a header with a prefix and a query parameter, on a
+ * token-protected and on a secrets-only domain. Only SUCCESS changes a placeholder: every
  * other status leaves it as the app wrote it. A secure string outcome never fails a request. One debug line names
  * the header or the query parameter and the status, with any ARC and rejection reasons, and never the value.
  */
@@ -107,41 +107,32 @@ public class SecureStringStatusTable400Test {
 
     private void headerTable(boolean secretsOnly) throws Exception {
         start(secretsOnly);
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            for (String status : STATUSES) {
-                RecordedRequest recorded = send(new Request.Builder().url(fixture.protectedServer.url("/p"))
-                        .header("Api-Key", PLACEHOLDER).build(), status);
-                String expected = status.equals("SUCCESS") ? SECRET : PLACEHOLDER;
-                assertEquals(policy + " " + status, expected, recorded.getHeader("Api-Key"));
-            }
+        for (String status : STATUSES) {
+            RecordedRequest recorded = send(new Request.Builder().url(fixture.protectedServer.url("/p"))
+                    .header("Api-Key", PLACEHOLDER).build(), status);
+            String expected = status.equals("SUCCESS") ? SECRET : PLACEHOLDER;
+            assertEquals(status, expected, recorded.getHeader("Api-Key"));
         }
     }
 
     private void prefixTable(boolean secretsOnly) throws Exception {
         start(secretsOnly);
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            for (String status : STATUSES) {
-                RecordedRequest recorded = send(new Request.Builder().url(fixture.protectedServer.url("/p"))
-                        .header("Authorization", "Bearer " + PLACEHOLDER).build(), status);
-                String expected = "Bearer " + (status.equals("SUCCESS") ? SECRET : PLACEHOLDER);
-                assertEquals(policy + " " + status, expected, recorded.getHeader("Authorization"));
-            }
+        for (String status : STATUSES) {
+            RecordedRequest recorded = send(new Request.Builder().url(fixture.protectedServer.url("/p"))
+                    .header("Authorization", "Bearer " + PLACEHOLDER).build(), status);
+            String expected = "Bearer " + (status.equals("SUCCESS") ? SECRET : PLACEHOLDER);
+            assertEquals(status, expected, recorded.getHeader("Authorization"));
         }
     }
 
     private void queryTable(boolean secretsOnly) throws Exception {
         start(secretsOnly);
-        for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
-            ApproovService.setRequestPolicy(policy);
-            for (String status : STATUSES) {
-                HttpUrl url = fixture.protectedServer.url("/p").newBuilder().addQueryParameter("key", PLACEHOLDER)
-                        .build();
-                RecordedRequest recorded = send(new Request.Builder().url(url).build(), status);
-                String expected = status.equals("SUCCESS") ? SECRET : PLACEHOLDER;
-                assertEquals(policy + " " + status, expected, recorded.getRequestUrl().queryParameter("key"));
-            }
+        for (String status : STATUSES) {
+            HttpUrl url = fixture.protectedServer.url("/p").newBuilder().addQueryParameter("key", PLACEHOLDER)
+                    .build();
+            RecordedRequest recorded = send(new Request.Builder().url(url).build(), status);
+            String expected = status.equals("SUCCESS") ? SECRET : PLACEHOLDER;
+            assertEquals(status, expected, recorded.getRequestUrl().queryParameter("key"));
         }
     }
 

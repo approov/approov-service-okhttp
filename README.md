@@ -133,7 +133,7 @@ val client = ApproovService.getOkHttpClient()
 
 [ADVANCED.md](ADVANCED.md) explains how the package behaves and how to customize it:
 
-* [What each request carries](ADVANCED.md#what-each-request-carries), and the [request policy](ADVANCED.md#request-policy). By default, a request goes ahead when the token fetch fails, and your backend decides. `CLOSE_FAILURE` fails such a request in the app instead.
+* [What each request carries](ADVANCED.md#what-each-request-carries), and [stopping a request](ADVANCED.md#stopping-a-request). By default, a request goes ahead when the token fetch fails, and your backend decides. A request decision of your app can stop such a request in the app instead.
 * [Message signing](ADVANCED.md#message-signing), which is on by default. Your backend can check the install signature only if the Approov token carries the install public key. Turn that on for your account with `approov policy -setInstallPubKey on` (see [installation message signing](https://docs.approov.io/operations/message-signing/installation/)).
 * [Header names](ADVANCED.md#header-names), [secure strings](ADVANCED.md#secure-strings), [token binding](ADVANCED.md#token-binding) and [excluded URLs](ADVANCED.md#excluding-urls)
 * [Diagnostics](ADVANCED.md#diagnostics), which show the result of each token fetch in the log

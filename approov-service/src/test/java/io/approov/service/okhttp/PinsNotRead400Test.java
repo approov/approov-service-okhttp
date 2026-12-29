@@ -142,8 +142,7 @@ public class PinsNotRead400Test {
         assertPinFailure("the pins read again");
     }
 
-    private void assertRejectedUntouchedUnderCloseFailure(String mode) throws Exception {
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+    private void assertAFailureGoesOutUntouched(String mode) throws Exception {
         pinsMode = mode;
         AttesterProxyController.setNextAttestationDirectiveJson(
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
@@ -152,17 +151,17 @@ public class PinsNotRead400Test {
 
     @Test
     public void closeFailureSendsARejectedRequestUntouchedWhenThePinsCannotBeRead() throws Exception {
-        assertRejectedUntouchedUnderCloseFailure("throw");
+        assertAFailureGoesOutUntouched("throw");
     }
 
     @Test
     public void closeFailureSendsARejectedRequestUntouchedWhenThePinsAreNull() throws Exception {
-        assertRejectedUntouchedUnderCloseFailure("null");
+        assertAFailureGoesOutUntouched("null");
     }
 
     @Test
     public void closeFailureSendsARejectedRequestUntouchedWhenThePinsCannotBeUsed() throws Exception {
-        assertRejectedUntouchedUnderCloseFailure("unusable");
+        assertAFailureGoesOutUntouched("unusable");
     }
 
     @Test

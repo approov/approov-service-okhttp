@@ -38,8 +38,8 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A secure string never travels in cleartext. Under ALWAYS_PROCEED, the default
- * request policy, the SDK answers BAD_URL for an http URL and the request goes out
+ * A secure string never travels in cleartext. The SDK answers BAD_URL for an
+ * http URL and the request goes out
  * untouched. On a request the app made, and on a redirect to an http URL, the
  * placeholder stays (a substitution that produces no value) and a warning names
  * the header or parameter.
@@ -60,7 +60,6 @@ public class CleartextSubstitution370Test {
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         fixture.initialize();
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.ALWAYS_PROCEED);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
@@ -103,7 +102,7 @@ public class CleartextSubstitution370Test {
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         send(request(fixture.otherUrl("/data")));
         RecordedRequest recorded = fixture.otherServer.takeRequest(5, TimeUnit.SECONDS);
-        // BAD_URL proceeds under ALWAYS_PROCEED; 127.0.0.1 is not a key of the SDK pin
+        // BAD_URL proceeds; 127.0.0.1 is not a key of the SDK pin
         // set, so the failure carries no Approov header at all
         LocalHttpsFixture.assertNoApproovHeaders(recorded);
         assertEquals("secret sent in cleartext", PLACEHOLDER, recorded.getHeader("Api-Key"));

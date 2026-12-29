@@ -477,16 +477,16 @@ public class SingleNetworkInterceptorTest {
     // ---- an abort reaches the app once ----
 
     @Test
-    public void aCloseFailureAbortReachesTheAppOnceWithoutARetry() throws Exception {
+    public void aStoppedRequestReachesTheAppOnceWithoutARetry() throws Exception {
         startTwo(false, b -> b);
-        ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
+        ApproovService.setRequestDecision(outcome -> ApproovDecision.FAIL);
         AttesterProxyController.setNextAttestationDirectiveJson(
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"UNTRUSTED_NETWORK\"}}");
         two.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
 
         try (Response response = ApproovService.getOkHttpClient().newCall(
                 apiRequest(two.protectedServer.url("/abort"))).execute()) {
-            fail("CLOSE_FAILURE must fail the request, got " + response.code());
+            fail("the request decision must stop the request, got " + response.code());
         } catch (ApproovNetworkException expected) {
             // as expected
         }
