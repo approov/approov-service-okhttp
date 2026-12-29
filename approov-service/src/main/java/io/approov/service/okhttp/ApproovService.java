@@ -822,8 +822,8 @@ public class ApproovService {
     /**
      * Sets the request policy for every host without a policy of its own. ALWAYS_PROCEED, the default, never fails
      * a request because of a token fetch status. CLOSE_FAILURE fails a request to an Approov API domain whose token
-     * fetch returns a failure status other than NO_APPROOV_SERVICE. A call reads the policy once, at its first
-     * network attempt, so a change applies only to calls that start after it.
+     * fetch returns a failure status other than NO_APPROOV_SERVICE. Each network attempt reads the policy, so a
+     * change applies from the next attempt, also when that is a retry or a redirect of a call in flight.
      *
      * @param policy is the request policy, or null for ALWAYS_PROCEED
      */
@@ -899,54 +899,22 @@ public class ApproovService {
     }
 
     /**
-     * Reads the configuration that governs every network attempt of one call: the request policy, the request
-     * policies of individual hosts and the exclusions. A call reads it once, at its first network attempt.
+     * Determines if a URL matches one of the exclusions. Each network attempt reads the exclusions as they are now.
      *
-     * @return the configuration as it is now, which later changes do not affect
+     * @param url is the URL of the attempt
+     * @return true if the request is excluded from Approov processing
      */
-    static synchronized RequestConfig snapshotRequestConfig() {
-        return new RequestConfig(requestPolicy, new HashMap<>(hostRequestPolicies),
-                new ArrayList<>(exclusionURLRegexs.values()));
-    }
-
-    // the configuration that governs every network attempt of one call, read once at its first attempt
-    static final class RequestConfig {
-        private final ApproovRequestPolicy policy;
-        private final Map<String, ApproovRequestPolicy> hostPolicies;
-        private final List<Pattern> exclusions;
-
-        RequestConfig(ApproovRequestPolicy policy, Map<String, ApproovRequestPolicy> hostPolicies,
-                List<Pattern> exclusions) {
-            this.policy = policy;
-            this.hostPolicies = hostPolicies;
-            this.exclusions = exclusions;
+    static boolean isExcludedURL(HttpUrl url) {
+        List<Pattern> exclusions;
+        synchronized (ApproovService.class) {
+            exclusions = new ArrayList<>(exclusionURLRegexs.values());
         }
-
-        /**
-         * Gets the request policy for a host, as getRequestPolicy(host) gives it at the time of the reading.
-         *
-         * @param host is the request host
-         * @return the request policy
-         */
-        ApproovRequestPolicy policyFor(String host) {
-            ApproovRequestPolicy hostPolicy = hostPolicies.get(ApproovPins.normalizeHost(host));
-            return (hostPolicy != null) ? hostPolicy : policy;
+        String text = url.toString();
+        for (Pattern pattern : exclusions) {
+            if (pattern.matcher(text).find())
+                return true;
         }
-
-        /**
-         * Determines if a URL matches one of the exclusions.
-         *
-         * @param url is the request URL
-         * @return true if the request is excluded from Approov processing
-         */
-        boolean isExcluded(HttpUrl url) {
-            String text = url.toString();
-            for (Pattern pattern : exclusions) {
-                if (pattern.matcher(text).find())
-                    return true;
-            }
-            return false;
-        }
+        return false;
     }
 
     /**
@@ -1076,7 +1044,7 @@ public class ApproovService {
      * the connection against the Approov pins, so it uses OS trust only. The pins are only updated by a token
      * fetch, which an excluded request does not make, so an excluded request that was pinned could become unable
      * to connect after a pin change. Excluding a URL on an Approov API domain therefore also removes its pinning.
-     * A call reads the exclusions once, at its first network attempt.
+     * Each network attempt reads the exclusions, so a change applies from the next attempt.
      *
      * @param urlRegex is the regular expression that will be compared against URLs to exclude them; an
      * invalid regular expression is logged as an error and nothing is added
@@ -1595,19 +1563,16 @@ class ApproovInterceptor implements Interceptor {
     private final static String TAG = "ApproovInterceptor";
 
     /**
-     * The state that the attempts of one call share: the request configuration read at the first attempt, so that a
-     * change while the call is in flight never applies to its later attempts, and the URL of the first attempt,
-     * before any substitution. The query of an attempt is the app's own only if its URL is equal to that URL. The
-     * package never looks up a value in any other URL, such as the URL of a redirect target, which the server wrote.
+     * The state that the attempts of one call share: the URL of the first attempt, before any substitution. The query
+     * of an attempt is the app's own only if its URL is equal to that URL. The package never looks up a value in any
+     * other URL, such as the URL of a redirect target, which the server wrote. The configuration is not kept here, as
+     * each attempt reads it.
      */
     private static final class CallState {
-        final ApproovService.RequestConfig config;
-
         // the URL of the first attempt of the call, before any substitution
         private final HttpUrl firstURL;
 
-        CallState(ApproovService.RequestConfig config, HttpUrl firstURL) {
-            this.config = config;
+        CallState(HttpUrl firstURL) {
             this.firstURL = firstURL;
         }
 
@@ -1634,8 +1599,7 @@ class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Gets the state of a call, creating it at the first attempt with the current request configuration and the URL
-     * of that attempt.
+     * Gets the state of a call, creating it at the first attempt with the URL of that attempt.
      *
      * @param call is the call of the attempt, or null if there is none
      * @param url is the URL of the attempt, before any substitution
@@ -1643,11 +1607,11 @@ class ApproovInterceptor implements Interceptor {
      */
     private CallState callState(Call call, HttpUrl url) {
         if (call == null)
-            return new CallState(ApproovService.snapshotRequestConfig(), url);
+            return new CallState(url);
         synchronized (callStates) {
             CallState state = callStates.get(call);
             if (state == null) {
-                state = new CallState(ApproovService.snapshotRequestConfig(), url);
+                state = new CallState(url);
                 callStates.put(call, state);
             }
             return state;
@@ -1694,7 +1658,7 @@ class ApproovInterceptor implements Interceptor {
 
         // an excluded request is sent untouched and is not pinned: the pins are only updated by a token fetch,
         // which an excluded request does not make, so pinning it could make its host unreachable after a pin change
-        if (state.config.isExcluded(url)) {
+        if (ApproovService.isExcludedURL(url)) {
             ApproovLog.d(TAG, "Request to " + url.host() + " excluded from Approov processing and pinning");
             return chain.proceed(request);
         }
@@ -1707,7 +1671,7 @@ class ApproovInterceptor implements Interceptor {
             ApproovLog.d(TAG, "Upgrade request to " + url.host() + " forwarded without Approov processing");
         else {
             try {
-                attempt = applyProtection(request, state.config, appQuery, call);
+                attempt = applyProtection(request, appQuery, call);
             } catch (RuntimeException e) {
                 // only an IOException leaves the request path, also for a result of the SDK that cannot be read
                 throw ApproovService.sdkFailure("Approov processing for " + url.host(), e);
@@ -1736,15 +1700,13 @@ class ApproovInterceptor implements Interceptor {
      * so a value in any other URL, such as that of a redirect target, is never looked up as a secure string key.
      *
      * @param request is the attempt to protect, carrying no Approov protection
-     * @param config is the request configuration of the call
      * @param appQuery is true if the URL of the request is equal to the URL of the first attempt of the call, false
      * otherwise, in which case its query is not substituted and the URL is logged by its host only
      * @param call is the call of the attempt, checked for cancellation after each fetch, or null
      * @return the protected request
      * @throws IOException if the request policy fails the request, or the call was canceled during a fetch
      */
-    static Request applyProtection(Request request, ApproovService.RequestConfig config, boolean appQuery, Call call)
-            throws IOException {
+    static Request applyProtection(Request request, boolean appQuery, Call call) throws IOException {
         HttpUrl url = request.url();
 
         // request an Approov token for the request URL, bound to the value of any token binding header
@@ -1775,7 +1737,7 @@ class ApproovInterceptor implements Interceptor {
         boolean failure = !tokenProtected && !secretsOnly && (tokenStatus != Approov.TokenFetchStatus.UNKNOWN_URL);
         String undelivered = undeliveredReason(url, approovResults);
         if (!url.isHttps() && (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
-                && (config.policyFor(url.host()) == ApproovRequestPolicy.CLOSE_FAILURE)
+                && (ApproovService.getRequestPolicy(url.host()) == ApproovRequestPolicy.CLOSE_FAILURE)
                 && ApproovService.isApproovApiHost(url.host())) {
             // a cleartext request is never protected, so the request policy fails one to an Approov API domain
             // with BAD_URL, whatever other status the SDK returns, as NO_APPROOV_SERVICE never fails a request
@@ -1798,7 +1760,7 @@ class ApproovInterceptor implements Interceptor {
             return request;
         }
         if (failure && (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
-                && (config.policyFor(url.host()) == ApproovRequestPolicy.CLOSE_FAILURE)) {
+                && (ApproovService.getRequestPolicy(url.host()) == ApproovRequestPolicy.CLOSE_FAILURE)) {
             // the request policy fails the request, which is never sent
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
                     + ApproovService.describeStatus(approovResults) + ", request failed by CLOSE_FAILURE");

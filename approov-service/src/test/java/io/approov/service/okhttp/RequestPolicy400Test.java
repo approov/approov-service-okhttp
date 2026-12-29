@@ -51,7 +51,7 @@ import okhttp3.mockwebserver.RecordedRequest;
  * request. CLOSE_FAILURE fails a request to an Approov API domain on a failure status other than NO_APPROOV_SERVICE,
  * with ApproovNetworkException for a network status and ApproovFetchStatusException with the status otherwise, and
  * the server receives nothing. A failure for a host that is not an Approov API domain never fails a request. A host
- * policy wins over the policy for all hosts, and a call reads the policy once, at its first network attempt.
+ * policy wins over the policy for all hosts, and each network attempt reads the policy.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -212,8 +212,6 @@ public class RequestPolicy400Test {
         assertSame(ApproovRequestPolicy.CLOSE_FAILURE, ApproovService.getRequestPolicy("example.com"));
         for (String subdomain : new String[] {"api.example.com", "a.b.example.com", "www.example.com."}) {
             assertSame(subdomain, ApproovRequestPolicy.ALWAYS_PROCEED, ApproovService.getRequestPolicy(subdomain));
-            assertSame(subdomain, ApproovRequestPolicy.ALWAYS_PROCEED,
-                    ApproovService.snapshotRequestConfig().policyFor(subdomain));
         }
     }
 
