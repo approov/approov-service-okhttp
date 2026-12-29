@@ -309,6 +309,7 @@ public class RequestDecision400Test {
     @Test
     public void failStopsTheAttemptWithTheTokenFetchStatus() throws Exception {
         start();
+        ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         recorder.answer = ApproovDecision.FAIL;
         String[][] rows = {{"SUCCESS", "ApproovFetchStatusException"}, {"POOR_NETWORK", "ApproovNetworkException"},
                 {"UNTRUSTED_NETWORK", "ApproovNetworkException"}, {"INTERNAL_ERROR", "ApproovFetchStatusException"}};
@@ -358,6 +359,57 @@ public class RequestDecision400Test {
         assertEquals("nothing reached the server", 0, fixture.protectedServer.getRequestCount());
     }
 
+    // throws any exception, also a checked one, without declaring it, as Kotlin or a sneaky throw in Java can
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> ApproovDecision sneakyThrow(Throwable t) throws T {
+        throw (T) t;
+    }
+
+    // sends a request with enqueue, and returns the failure that onFailure receives
+    private IOException failedEnqueued(Request request) throws Exception {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        AtomicReference<Object> result = new AtomicReference<>();
+        ApproovService.getOkHttpClient().newCall(request).enqueue(new okhttp3.Callback() {
+            @Override
+            public void onFailure(Call c, IOException e) {
+                result.set(e);
+                done.countDown();
+            }
+
+            @Override
+            public void onResponse(Call c, Response response) {
+                result.set(response.code());
+                response.close();
+                done.countDown();
+            }
+        });
+        assertTrue("the call ended through its callback", done.await(10, TimeUnit.SECONDS));
+        assertTrue("the call must fail: " + result.get(), result.get() instanceof IOException);
+        return (IOException) result.get();
+    }
+
+    @Test
+    public void aFunctionThatThrowsACheckedExceptionOrAnIOExceptionStopsTheAttempt() throws Exception {
+        start();
+        for (Exception thrown : new Exception[] {new Exception("checked"), new IOException("io")}) {
+            ApproovService.setRequestDecision(outcome -> sneakyThrow(thrown));
+            for (boolean enqueued : new boolean[] {false, true}) {
+                String what = thrown.getClass().getSimpleName() + (enqueued ? " enqueue" : " execute");
+                ShadowLog.reset();
+                IOException e = enqueued ? failedEnqueued(request()) : failed(request());
+                assertSame(what, ApproovException.class, e.getClass());
+                assertSame(what + ": the original is the cause", thrown, e.getCause());
+                int errors = 0;
+                for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+                    if ((item.type == Log.ERROR) && item.msg.contains(thrown.getClass().getName()))
+                        errors++;
+                }
+                assertEquals(what + ": one error line with the class name", 1, errors);
+            }
+        }
+        assertEquals("nothing reached the server", 0, fixture.protectedServer.getRequestCount());
+    }
+
     @Test
     public void aFunctionThatReturnsNullStopsTheAttempt() throws Exception {
         start();
@@ -396,9 +448,10 @@ public class RequestDecision400Test {
         start();
         // each call waits in the function until the other call is in it too, so they must run at the same time
         java.util.concurrent.CountDownLatch both = new java.util.concurrent.CountDownLatch(2);
-        List<String> threads = Collections.synchronizedList(new ArrayList<>());
+        // OkHttp names its threads after the URL, so the threads themselves are compared
+        List<Thread> threads = Collections.synchronizedList(new ArrayList<>());
         ApproovService.setRequestDecision(outcome -> {
-            threads.add(Thread.currentThread().getName());
+            threads.add(Thread.currentThread());
             both.countDown();
             try {
                 return both.await(10, TimeUnit.SECONDS) ? ApproovDecision.PROCEED : ApproovDecision.FAIL;

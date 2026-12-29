@@ -110,7 +110,6 @@ public class ApproovService {
     // any header to be used for binding in Approov tokens or null if not set
     private static String bindingHeader = null;
 
-
     // the request decision of the app, or null if every request goes ahead
     private static ApproovRequestDecision requestDecision = null;
 
@@ -304,7 +303,7 @@ public class ApproovService {
      * string and comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
      * state untouched. An empty Approov config string enables the service in bypass mode, without Approov
      * protection, and is ignored once protection is enabled. initialize never resets the configuration: the
-     * headers, substitutions, exclusions, message signing, the logging level and the OkHttp
+     * headers, substitutions, exclusions, the request decision, message signing, the logging level and the OkHttp
      * client builders set before or after it are kept. When protection is first enabled, the pins and the cached
      * clients are rebuilt.
      *
@@ -1747,7 +1746,8 @@ class ApproovInterceptor implements Interceptor {
      * otherwise, in which case its query is not substituted and the URL is logged by its host only
      * @param call is the call of the attempt, checked for cancellation after each fetch, or null
      * @return the protected request
-     * @throws IOException if the call was canceled during a fetch, or the SDK fails
+     * @throws IOException if the call was canceled during a fetch, the SDK fails, the request decision of the app
+     * stops the request, or the request decision throws or returns null
      */
     static Request applyProtection(Request request, boolean appQuery, Call call) throws IOException {
         HttpUrl url = request.url();
@@ -2031,8 +2031,10 @@ class ApproovInterceptor implements Interceptor {
         ApproovDecision result;
         try {
             result = decision.decide(outcome);
-        } catch (RuntimeException e) {
-            // the message of the exception may hold anything the app put in it, so only its class is logged
+        } catch (Exception e) {
+            // a checked exception can come through decide too, from Kotlin or a sneaky throw, and an IOException of
+            // the app is wrapped as well, so that it is never taken for a result of the package; the message of the
+            // exception may hold anything the app put in it, so only its class is logged
             ApproovLog.e(TAG, "Request decision of the app failed for " + url.host() + ": " + e.getClass().getName());
             throw new ApproovException("Approov request decision of the app failed for " + url.host(), e);
         }
