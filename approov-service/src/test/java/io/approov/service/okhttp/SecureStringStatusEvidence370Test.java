@@ -45,14 +45,12 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * On a request that may carry secure strings (token status SUCCESS or UNPROTECTED_URL, https, not BAD_URL) a
- * secure string fetch that fails replaces the placeholder with that status, written as the SDK status name,
- * keeping any required header prefix. This is the same under both request policies, and a secure string outcome
- * never fails a request. UNKNOWN_KEY is the exception: the value is not a secure string key, so it is left as the
- * app wrote it, as in 3.5.x. The placeholder stays only where no secure string is fetched. The token and status
- * headers still report the token fetch only. A redirect to another origin restores the app's placeholder, and a
- * request held before it is sent fetches the secure strings at send time, from the placeholders, never from the
- * status the layer wrote.
+ * On a request that may carry secure strings (token status SUCCESS or UNPROTECTED_URL, https, not BAD_URL) only a
+ * secure string fetch that returns SUCCESS changes a placeholder. With any other status the placeholder stays as
+ * the app wrote it, with any required header prefix. This is the same under both request policies, and a secure
+ * string outcome never fails a request. The token and status headers report the token fetch only. A redirect to
+ * another origin keeps the app's placeholder, and a request held before it is sent fetches the secure strings at
+ * send time, from the placeholders.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -60,15 +58,9 @@ public class SecureStringStatusEvidence370Test {
     private static final String PLACEHOLDER = "api-key-placeholder";
     private static final String SECRET = "real-api-key-value";
 
-    // the status on the wire for each secure string fetch status
-    private static final String[][] EVIDENCE = {
-            {"REJECTED", "REJECTED"},
-            {"DISABLED", "DISABLED"},
-            {"NO_NETWORK", "NO_NETWORK"},
-            {"POOR_NETWORK", "POOR_NETWORK"},
-            {"NO_APPROOV_SERVICE", "NO_APPROOV_SERVICE"},
-            {"INTERNAL_ERROR", "INTERNAL_ERROR"},
-            {"UNKNOWN_KEY", PLACEHOLDER}};
+    // secure string fetch statuses that leave the placeholder
+    private static final String[] LEFT = {"REJECTED", "DISABLED", "NO_NETWORK", "POOR_NETWORK", "NO_APPROOV_SERVICE",
+            "INTERNAL_ERROR", "UNKNOWN_KEY"};
 
     // an SDK hook answering every secure string fetch with a fixed status and no value while one is set
     private static final class StatusSdk extends RecordingSdk {
@@ -153,28 +145,24 @@ public class SecureStringStatusEvidence370Test {
     }
 
     @Test
-    public void bothPoliciesWriteTheStatusInPlaceOfThePlaceholder() throws Exception {
+    public void bothPoliciesLeaveThePlaceholder() throws Exception {
         start(null);
         for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
             ApproovService.setRequestPolicy(policy);
-            for (String[] row : EVIDENCE)
-                assertCarries(String.valueOf(policy), row[0], row[1]);
+            for (String status : LEFT)
+                assertCarries(String.valueOf(policy), status, PLACEHOLDER);
         }
     }
 
     @Test
-    public void everyFailureStatusIsWrittenAsItsStatusName() throws Exception {
+    public void everyStatusOtherThanSuccessLeavesThePlaceholder() throws Exception {
         start(null);
         for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
             ApproovService.setRequestPolicy(policy);
             for (Approov.TokenFetchStatus status : Approov.TokenFetchStatus.values()) {
                 if (status == Approov.TokenFetchStatus.SUCCESS)
                     continue;
-                String expected = status == Approov.TokenFetchStatus.UNKNOWN_KEY ? PLACEHOLDER
-                        : ApproovService.statusName(result(status));
-                assertCarries(String.valueOf(policy), status.name(), expected);
-                assertEquals(status.name(), ApproovService.statusName(
-                        result(status)));
+                assertCarries(String.valueOf(policy), status.name(), PLACEHOLDER);
             }
         }
     }
@@ -218,11 +206,11 @@ public class SecureStringStatusEvidence370Test {
         sdk.status = Approov.TokenFetchStatus.REJECTED;
         RecordedRequest recorded = send(new Request.Builder().url(fixture.protectedServer.url("/data"))
                 .header("Authorization", "Bearer " + PLACEHOLDER).build());
-        assertEquals("Bearer REJECTED", recorded.getHeader("Authorization"));
+        assertEquals("Bearer " + PLACEHOLDER, recorded.getHeader("Authorization"));
     }
 
     @Test
-    public void everyOccurrenceOfAQueryParameterCarriesTheStatus() throws Exception {
+    public void everyOccurrenceOfAQueryParameterKeepsThePlaceholder() throws Exception {
         start(null);
         sdk.status = Approov.TokenFetchStatus.NO_NETWORK;
         HttpUrl url = fixture.protectedServer.url("/data").newBuilder()
@@ -231,25 +219,25 @@ public class SecureStringStatusEvidence370Test {
                 .addQueryParameter("key", PLACEHOLDER).build();
         RecordedRequest recorded = send(new Request.Builder().url(url).build());
         List<String> values = recorded.getRequestUrl().queryParameterValues("key");
-        assertEquals(java.util.Arrays.asList("NO_NETWORK", "NO_NETWORK"), values);
+        assertEquals(java.util.Arrays.asList(PLACEHOLDER, PLACEHOLDER), values);
         assertEquals("1", recorded.getRequestUrl().queryParameter("other"));
     }
 
     @Test
-    public void aSecretsOnlyRequestCarriesTheStatus() throws Exception {
+    public void aSecretsOnlyRequestKeepsThePlaceholder() throws Exception {
         start("\"fetchApproovToken\": [{\"urlRegex\": \"https://localhost:.*\", \"status\": \"UNPROTECTED_URL\"}]");
         for (ApproovRequestPolicy policy : ApproovRequestPolicy.values()) {
             ApproovService.setRequestPolicy(policy);
             sdk.status = Approov.TokenFetchStatus.REJECTED;
             RecordedRequest recorded = send(request());
             LocalHttpsFixture.assertNoApproovHeaders(recorded);
-            assertEquals(policy + ": header", "REJECTED", recorded.getHeader("Api-Key"));
-            assertEquals(policy + ": query", "REJECTED", recorded.getRequestUrl().queryParameter("key"));
+            assertEquals(policy + ": header", PLACEHOLDER, recorded.getHeader("Api-Key"));
+            assertEquals(policy + ": query", PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
         }
     }
 
     @Test
-    public void aRedirectToAnotherOriginRestoresThePlaceholder() throws Exception {
+    public void aRedirectToAnotherOriginKeepsThePlaceholder() throws Exception {
         start(null);
         ApproovService.addSubstitutionHeader("Authorization", "Bearer ");
         sdk.status = Approov.TokenFetchStatus.REJECTED;
@@ -260,11 +248,11 @@ public class SecureStringStatusEvidence370Test {
             assertEquals(200, response.code());
         }
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
-        assertEquals("control: the first hop carries the status", "REJECTED", first.getHeader("Api-Key"));
+        assertEquals("the first hop keeps the placeholder", PLACEHOLDER, first.getHeader("Api-Key"));
         RecordedRequest second = fixture.otherServer.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull("not delivered", second);
         LocalHttpsFixture.assertNoApproovHeaders(second);
-        assertEquals("the header goes back to the app's placeholder", PLACEHOLDER, second.getHeader("Api-Key"));
+        assertEquals("the header keeps the app's placeholder", PLACEHOLDER, second.getHeader("Api-Key"));
     }
 
     // a client whose network layer holds every attempt, and then
@@ -280,7 +268,7 @@ public class SecureStringStatusEvidence370Test {
         return builder.build();
     }
 
-    // every secure string fetch was asked for the placeholder, never for a status the layer wrote
+    // every secure string fetch was asked for the placeholder
     private void assertFetchedOnlyThePlaceholder() {
         int fetches = 0;
         for (String call : sdk.snapshot()) {
@@ -303,12 +291,12 @@ public class SecureStringStatusEvidence370Test {
     }
 
     @Test
-    public void aHeldRequestWritesTheStatusOfItsOwnFetch() throws Exception {
+    public void aHeldRequestUsesTheStatusOfItsOwnFetch() throws Exception {
         start(null);
-        sdk.status = Approov.TokenFetchStatus.REJECTED;
+        sdk.status = null;
         RecordedRequest recorded = send(heldClient(Approov.TokenFetchStatus.NO_NETWORK), request());
-        assertEquals("NO_NETWORK", recorded.getHeader("Api-Key"));
-        assertEquals("NO_NETWORK", recorded.getRequestUrl().queryParameter("key"));
+        assertEquals(PLACEHOLDER, recorded.getHeader("Api-Key"));
+        assertEquals(PLACEHOLDER, recorded.getRequestUrl().queryParameter("key"));
         assertFetchedOnlyThePlaceholder();
     }
 

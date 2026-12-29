@@ -63,8 +63,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  *   proceeds is sent untouched, with no header and no signature.
  *
  * A secure string fetch decides only its own substitution: under both request
- * policies SUCCESS substitutes, every other status is written in place of the
- * placeholder, and the request proceeds. The token and status headers always
+ * policies SUCCESS substitutes, every other status leaves the placeholder, and
+ * the request proceeds. The token and status headers always
  * describe the token fetch.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -320,7 +320,7 @@ public class ProtectedChannels370Test {
     }
 
     // ---------------------------------------------------------------------------
-    // a failure status the policy lets proceed: the token header goes only to a
+    // a failure status the policy lets proceed: the status header goes only to a
     // host that is an Approov API domain, recognised by being a key of the SDK pin
     // set (the "*" Managed Trust Roots key excluded, case-insensitive, one trailing
     // dot ignored); any other host, or an empty pin set, gets nothing at all
@@ -527,15 +527,14 @@ public class ProtectedChannels370Test {
     }
 
     // ---------------------------------------------------------------------------
-    // secure string fetch status: SUCCESS substitutes, everything else is written
-    // in place of the placeholder and the request proceeds under both request
-    // policies
+    // secure string fetch status: SUCCESS substitutes, everything else leaves the
+    // placeholder and the request proceeds under both request policies
     // ---------------------------------------------------------------------------
 
     private void assertSecureStringFailureProceeds(String what, String status, boolean header,
             String tokenStatus) throws Exception {
-        // UNKNOWN_KEY leaves the value as the app wrote it
-        String expected = "UNKNOWN_KEY".equals(status) ? PLACEHOLDER : status;
+        // every status other than SUCCESS leaves the value as the app wrote it
+        String expected = PLACEHOLDER;
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         HttpUrl.Builder url = fixture.protectedServer.url("/data").newBuilder();
         Request.Builder builder = new Request.Builder();

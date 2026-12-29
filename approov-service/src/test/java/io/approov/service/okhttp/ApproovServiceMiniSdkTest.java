@@ -474,12 +474,11 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * A secure string failure after a successful token fetch
-     * proceeds instead of throwing. The header carries the secure string fetch
-     * status in place of its placeholder, the token is still
-     * sent: the token header reports the token fetch, never the secure string status.
+     * proceeds instead of throwing. The header keeps its placeholder and the
+     * token is still sent: the token header reports the token fetch.
      */
     @Test
-    public void testSecureStringHeaderRejectionProceedsWithStatus() throws Exception {
+    public void testSecureStringHeaderRejectionProceedsWithThePlaceholder() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("subst-rejected"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -498,18 +497,17 @@ public class ApproovServiceMiniSdkTest {
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
             assertFalse(token.isEmpty());
-            assertEquals("REJECTED", getHeader(reply, "Api-Key"));
+            assertEquals("header-key", getHeader(reply, "Api-Key"));
             assertSuccessToken(reply);
         }
     }
 
     /**
-     * A secure string query parameter failure proceeds with the fetch
-     * status in place of the placeholder, and an unknown key
-     * is treated the same way.
+     * A secure string query parameter failure proceeds with the placeholder,
+     * and an unknown key is treated the same way.
      */
     @Test
-    public void testSecureStringQueryFailureProceedsWithStatus() throws Exception {
+    public void testSecureStringQueryFailureProceedsWithThePlaceholder() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("query-failed"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -524,7 +522,7 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=NO_APPROOV_SERVICE"));
+            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=query-key"));
             assertSuccessToken(reply);
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
@@ -542,11 +540,11 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * A non-SUCCESS secure string result carries no secure string. The header
-     * carries the fetch status after the prefix (never the literal "null"), the
+     * keeps the placeholder after the prefix (never the literal "null"), the
      * request proceeds with the token, and the secure string is fetched once.
      */
     @Test
-    public void testHeaderSecureStringFailureCarriesStatusAfterPrefix() throws Exception {
+    public void testHeaderSecureStringFailureKeepsThePlaceholderAfterPrefix() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("subst-header-no-value"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -562,7 +560,7 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("Key REJECTED", getHeader(reply, "Api-Key"));
+            assertEquals("Key header-key", getHeader(reply, "Api-Key"));
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
             assertFalse(token.isEmpty());
@@ -571,12 +569,12 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A query parameter whose secure string fetch fails carries the fetch status
+     * A query parameter whose secure string fetch fails keeps the placeholder
      * in the URL and the request proceeds, rather than throwing a
      * NullPointerException out of the interceptor.
      */
     @Test
-    public void testQuerySecureStringFailureCarriesStatusInTheURL() throws Exception {
+    public void testQuerySecureStringFailureKeepsThePlaceholderInTheURL() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("subst-query-no-value"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -591,7 +589,7 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=REJECTED"));
+            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=query-key"));
             assertFalse(reply.getString("url").contains("api_key=null"));
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
@@ -1034,9 +1032,9 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Every substitution decision, for headers and query parameters, under
      * CLOSE_FAILURE and under the default ALWAYS_PROCEED. SUCCESS substitutes;
-     * every other secure string status except UNKNOWN_KEY is written in place of
-     * the placeholder and the request proceeds with the token (no request policy
-     * fails a request because of a secure string).
+     * every other secure string status leaves the placeholder and the request
+     * proceeds with the token (no request policy fails a request because of a
+     * secure string).
      */
     @Test
     public void testCloseFailureSubstitutionDecisions() throws Exception {
@@ -1070,10 +1068,10 @@ public class ApproovServiceMiniSdkTest {
             assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=not-a-key"));
 
             for (String status : new String[] {"UNKNOWN_KEY", "REJECTED", "NO_APPROOV_SERVICE"}) {
-                String expected = "UNKNOWN_KEY".equals(status) ? "the-key" : status;
+                String expected = "the-key";
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
                 reply = send(client, header);
-                assertEquals(status + " in place of the placeholder", expected, getHeader(reply, "Api-Key"));
+                assertEquals(status + " leaves the placeholder", expected, getHeader(reply, "Api-Key"));
                 assertFalse(status + " still carries the token", getHeader(reply, "Approov-Token").isEmpty());
                 assertSuccessToken(status, reply);
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
@@ -1086,10 +1084,10 @@ public class ApproovServiceMiniSdkTest {
             for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL",
                     "INTERNAL_ERROR", "BAD_URL", "DISABLED"}) {
                 int before = sent.get();
-                String expected = status;
+                String expected = "the-key";
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
                 reply = send(client, header);
-                assertEquals(status + " in place of the placeholder", expected, getHeader(reply, "Api-Key"));
+                assertEquals(status + " leaves the placeholder", expected, getHeader(reply, "Api-Key"));
                 assertSuccessToken(status, reply);
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
                 reply = send(client, query);
@@ -1101,8 +1099,8 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * ALWAYS_PROCEED aborts for no status. A failed secure
-     * string substitution puts its status in place of the placeholder, the request
-     * goes out with the token, and the token header reports the token fetch.
+     * string substitution leaves the placeholder, the request goes out with the
+     * token, and the token header reports the token fetch.
      */
     @Test
     public void testAlwaysProceedNeverAbortsASubstitution() throws Exception {
@@ -1118,7 +1116,7 @@ public class ApproovServiceMiniSdkTest {
         for (String status : new String[] {"REJECTED", "NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL",
                 "NO_APPROOV_SERVICE", "INTERNAL_ERROR", "UNKNOWN_KEY"}) {
             setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
-            String expected = "UNKNOWN_KEY".equals(status) ? "the-key" : status;
+            String expected = "the-key";
             JSONObject reply = send(client, new Request.Builder().url(getTargetURL()).header("Api-Key", "the-key").build());
             assertEquals(status, expected, getHeader(reply, "Api-Key"));
             assertFalse(status, getHeader(reply, "Approov-Token").isEmpty());

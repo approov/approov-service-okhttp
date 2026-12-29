@@ -595,8 +595,7 @@ public class ApproovService {
     }
 
     /**
-     * Gets the name of a token fetch status as the SDK reports it, which is also the value written in place
-     * of a secure string placeholder that could not be fetched.
+     * Gets the name of a token fetch status as the SDK reports it, for the status header.
      *
      * @param approovResults is the token fetch result
      * @return the status name
@@ -957,9 +956,9 @@ public class ApproovService {
      * easy migration to the use of secure strings. It applies to every request processed after the
      * call, through any client already obtained. A required prefix may be specified to deal with cases
      * such as the use of "Bearer " prefixed before values in an authorization header. Note that a secure
-     * string is only substituted into a request sent over TLS. If the secure string fetch fails and the
-     * request proceeds, the fetch status name (such as "REJECTED" or "UNKNOWN_KEY") is placed after
-     * the prefix instead.
+     * string is only substituted into a request sent over TLS. Only a secure string fetch that returns SUCCESS
+     * changes the value. With any other status the value stays as the app wrote it and the request goes ahead.
+     * An app that needs the reason calls fetchSecureString.
      *
      * @param header is the header to be marked for substitution
      * @param requiredPrefix is any required prefix to the value being substituted or null if not required
@@ -1030,8 +1029,9 @@ public class ApproovService {
      * instead. This allows easy migration to the use of secure strings. It applies to every request
      * processed after the call, through any client already obtained. The key is matched as a literal
      * string and every occurrence of it in the query is substituted. Note that a secure string is only
-     * substituted into a request sent over TLS. If the secure string fetch fails and the request proceeds,
-     * the fetch status name (such as "REJECTED" or "UNKNOWN_KEY") becomes the value instead.
+     * substituted into a request sent over TLS. Only a secure string fetch that returns SUCCESS changes the
+     * value. With any other status the value stays as the app wrote it and the request goes ahead. An app that
+     * needs the reason calls fetchSecureString.
      *
      * @param key is the query parameter key name to be added for substitution
      */
@@ -1808,8 +1808,8 @@ class ApproovInterceptor implements Interceptor {
      * and on a failure status for an Approov API domain that the request policy lets proceed the trace and status
      * headers only, with no token header, no message signature and no secure string. A request
      * that is not https, or whose token fetch returned UNKNOWN_URL or BAD_URL, or a failure for a host that is not
-     * an Approov API domain, is returned unchanged. A secure string that cannot be fetched has its status written in
-     * place of its placeholder. The query of a redirect target is the server's, so its values are never looked up
+     * an Approov API domain, is returned unchanged. A placeholder whose secure string fetch does not return SUCCESS
+     * stays as the app wrote it. The query of a redirect target is the server's, so its values are never looked up
      * as secure string keys, even under a substitution query parameter.
      *
      * @param request is the attempt to protect, carrying no Approov protection
@@ -1926,8 +1926,8 @@ class ApproovInterceptor implements Interceptor {
         // we now deal with any header substitutions, which may require further fetches but these should be
         // using cached results. A secure string is only substituted on a token-protected or secrets-only
         // API over TLS, so that a redirect to another URL carrying the placeholder never receives the secret.
-        // A failed fetch puts its status in place of the placeholder, as evidence for the backend, and every
-        // placeholder not given a secure string is logged by name, never by value
+        // Only SUCCESS changes a placeholder, and every placeholder not given a secure string is logged by name,
+        // never by value
         String noSecureStrings = undelivered;
         boolean noSecureStringsWarns = isConfigurationReason(url, tokenStatus);
         Map<String, String> substitutionHeaders = ApproovService.getSubstitutionHeaders();
@@ -1955,26 +1955,20 @@ class ApproovInterceptor implements Interceptor {
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(key, null));
                 ApproovService.updatePinsIfConfigChanged(approovResults);
-                ApproovLog.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
                 checkCanceled(call, "during a secure string fetch", url);
                 String secureString = approovResults.getSecureString();
-                String failureStatus = failureStatusValue(approovResults);
                 if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) && (secureString != null)) {
                     if (!ApproovService.isSafeHeaderValue(secureString)) {
                         // a value a header cannot carry leaves the placeholder and is never logged
                         ApproovLog.w(TAG, "Secure string not substituted in header " + header
                                 + ": invalid character in value, placeholder left");
                     } else {
+                        ApproovLog.d(TAG, "Secure string substituted in header " + header);
                         setSubstitutionHeaders.put(header, prefix + secureString);
                         secureStringHeaders.add(header);
                     }
-                } else if (failureStatus != null) {
-                    // the failure status replaces the placeholder, after any required prefix
-                    ApproovLog.d(TAG, "Secure string not substituted in header " + header
-                            + ": secure string fetch status " + ApproovService.describeStatus(approovResults)
-                            + ", status sent in its place");
-                    setSubstitutionHeaders.put(header, prefix + failureStatus);
                 } else {
+                    // any other status leaves the placeholder as the app wrote it
                     ApproovLog.d(TAG, "Secure string not substituted in header " + header + ": "
                             + placeholderLeftReason(approovResults) + ", placeholder left");
                 }
@@ -2022,16 +2016,15 @@ class ApproovInterceptor implements Interceptor {
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(queryValue, null));
                 ApproovService.updatePinsIfConfigChanged(approovResults);
-                ApproovLog.d(TAG, "Substituting query parameter: " + queryKey + ", " + approovResults.getStatus().toString());
                 checkCanceled(call, "during a secure string fetch", url);
                 String secureString = approovResults.getSecureString();
-                String failureStatus = failureStatusValue(approovResults);
                 if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) && (secureString != null)) {
                     // substitute this occurrence and read it back from the URL as OkHttp stores it, leaving
                     // the placeholder if OkHttp would not carry the value unchanged; the value is never logged
                     String candidateURL = new StringBuilder(replacementURL).replace(start, from,
                             secureString).toString();
                     if (ApproovService.isCarriedInQuery(candidateURL, pattern, occurrence, secureString)) {
+                        ApproovLog.d(TAG, "Secure string substituted in query parameter " + queryKey);
                         if (!queryKeys.contains(queryKey))
                             queryKeys.add(queryKey);
                         replacementURL = candidateURL;
@@ -2040,15 +2033,8 @@ class ApproovInterceptor implements Interceptor {
                         ApproovLog.w(TAG, "Secure string not substituted in query parameter " + queryKey
                                 + ": value cannot be carried in the URL, placeholder left");
                     }
-                } else if (failureStatus != null) {
-                    // the failure status replaces this occurrence of the placeholder
-                    ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey
-                            + ": secure string fetch status " + ApproovService.describeStatus(approovResults)
-                            + ", status sent in its place");
-                    replacementURL = new StringBuilder(replacementURL).replace(start, from,
-                            failureStatus).toString();
-                    from = start + failureStatus.length();
                 } else {
+                    // any other status leaves this occurrence of the placeholder as the app wrote it
                     ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey + ": "
                             + placeholderLeftReason(approovResults) + ", placeholder left");
                 }
@@ -2079,8 +2065,7 @@ class ApproovInterceptor implements Interceptor {
             setHeader(builder, setStatusHeaderKey, ApproovService.statusName(tokenResults));
             changes.setStatusHeaderKey(setStatusHeaderKey);
         }
-        // the mutations list only the headers and query parameters given a secure string, not a failure
-        // status written in place of a placeholder
+        // the mutations list only the headers and query parameters given a secure string
         for (Map.Entry<String, String> entry : setSubstitutionHeaders.entrySet()) {
             // substitute the header
             setHeader(builder, entry.getKey(), entry.getValue());
@@ -2133,32 +2118,16 @@ class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Gets the value written in place of a placeholder whose secure string fetch failed while the request
-     * continues, which is the status name, such as "REJECTED". SUCCESS has none, as it substitutes the
-     * secure string. UNKNOWN_KEY has none either: the value is not a secure string key, so it is left as
-     * the app wrote it.
-     *
-     * @param approovResults is the secure string fetch result
-     * @return the status to write in place of the placeholder, or null for SUCCESS and UNKNOWN_KEY
-     */
-    private static String failureStatusValue(Approov.TokenFetchResult approovResults) {
-        Approov.TokenFetchStatus status = approovResults.getStatus();
-        if ((status == Approov.TokenFetchStatus.SUCCESS) || (status == Approov.TokenFetchStatus.UNKNOWN_KEY))
-            return null;
-        return ApproovService.statusName(approovResults);
-    }
-
-    /**
-     * Describes why a secure string fetch leaves the placeholder: the value is not a secure string key
-     * (UNKNOWN_KEY), or the SDK gave no secure string for SUCCESS.
+     * Describes why a secure string fetch leaves the placeholder: the status of the fetch with any ARC and
+     * rejection reasons, or SUCCESS without a secure string. It never includes the value.
      *
      * @param approovResults is the secure string fetch result
      * @return the reason for the log line
      */
     private static String placeholderLeftReason(Approov.TokenFetchResult approovResults) {
-        if (approovResults.getStatus() == Approov.TokenFetchStatus.UNKNOWN_KEY)
-            return "value is not a secure string key";
-        return "no secure string for " + approovResults.getStatus();
+        if (approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS)
+            return "no secure string for SUCCESS";
+        return "secure string fetch status " + ApproovService.describeStatus(approovResults);
     }
 
     /**

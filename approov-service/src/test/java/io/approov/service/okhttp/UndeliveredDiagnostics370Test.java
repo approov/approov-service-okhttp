@@ -142,7 +142,7 @@ public class UndeliveredDiagnostics370Test {
         send("fetchSecureString", "REJECTED");
         List<ShadowLog.LogItem> lines = diagnostics();
         assertDebugLine(lines, "header Api-Key", "secure string fetch status REJECTED", ARC, REASONS,
-                "status sent in its place");
+                "placeholder left");
         for (ShadowLog.LogItem item : lines)
             assertEquals(item.msg, android.util.Log.DEBUG, item.type);
     }
