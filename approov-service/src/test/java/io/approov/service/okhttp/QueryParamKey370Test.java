@@ -40,10 +40,10 @@ import okhttp3.mockwebserver.MockResponse;
 
 /**
  * A substitution query parameter key is matched as
- * a literal string, not as a regular expression, and every occurrence of it is
- * substituted, each value looked up as its own placeholder key and read back on
- * its own. A key may contain '.', which as a pattern would match any character
- * and so substitute a different parameter.
+ * a literal string, not as a regular expression, and only its first occurrence
+ * is looked up and substituted, and read back on its own. Every other occurrence
+ * stays as the app wrote it. A key may contain '.', which as a pattern would
+ * match any character and so substitute a different parameter.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -109,47 +109,50 @@ public class QueryParamKey370Test {
     }
 
     @Test
-    public void keyWithADotSubstitutesEveryLiteralOccurrenceOnly() throws Exception {
+    public void keyWithADotSubstitutesTheFirstLiteralOccurrenceOnly() throws Exception {
         ApproovService.addSubstitutionQueryParam("a.b");
         for (boolean enqueued : new boolean[] {true, false}) {
             String what = enqueued ? "enqueue" : "execute";
-            assertEquals(what, "/p?axb=PH1&a.b=v1&a.b=v2",
+            assertEquals(what, "/p?axb=PH1&a.b=v1&a.b=PH2",
                     sentPath("/p?axb=PH1&a.b=PH1&a.b=PH2", enqueued));
         }
     }
 
     @Test
-    public void everyOccurrenceIsSubstitutedWithItsOwnValue() throws Exception {
+    public void onlyTheFirstOccurrenceIsSubstituted() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
         for (boolean enqueued : new boolean[] {true, false}) {
             String what = enqueued ? "enqueue" : "execute";
-            assertEquals(what, "/p?key=v1&other=1&key=v2", sentPath("/p?key=PH1&other=1&key=PH2", enqueued));
-            assertEquals(what, "/p?key=v1&other=1&key=v1", sentPath("/p?key=PH1&other=1&key=PH1", enqueued));
+            assertEquals(what, "/p?key=v1&other=1&key=PH2", sentPath("/p?key=PH1&other=1&key=PH2", enqueued));
+            assertEquals(what, "/p?key=v1&other=1&key=PH1", sentPath("/p?key=PH1&other=1&key=PH1", enqueued));
             // the fragment is not part of the query and is never sent
-            assertEquals(what, "/p?key=v1&key=v2", sentPath("/p?key=PH1&key=PH2#key=PH1", enqueued));
+            assertEquals(what, "/p?key=v1&key=PH2", sentPath("/p?key=PH1&key=PH2#key=PH1", enqueued));
+            // a first occurrence without a value, or with an empty value, leaves every occurrence as written
+            assertEquals(what, "/p?key&key=PH1", sentPath("/p?key&key=PH1", enqueued));
+            assertEquals(what, "/p?key=&key=PH1", sentPath("/p?key=&key=PH1", enqueued));
         }
     }
 
     @Test
-    public void eachOccurrenceIsReadBackOnItsOwn() throws Exception {
+    public void theFirstOccurrenceIsReadBackOnItsOwn() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
         for (boolean enqueued : new boolean[] {true, false}) {
             String what = enqueued ? "enqueue" : "execute";
-            // the first occurrence is usable, the second would cut the URL at its #
+            // the first occurrence is usable, and the second is never looked up
             ShadowLog.reset();
             assertEquals(what, "/p?key=v1&other=1&key=PHH", sentPath("/p?key=PH1&other=1&key=PHH", enqueued));
-            assertTrue(what + ": a warning names the query parameter", warned("query parameter key"));
+            assertFalse(what + ": no warning for the second occurrence", warned("query parameter key"));
             assertNeverLogged(what, "SECRETMARK");
-            // the unusable occurrence first: the usable one after it is still substituted
+            // the unusable occurrence first: it stays, and the one after it is not tried
             ShadowLog.reset();
-            assertEquals(what, "/p?key=PHH&other=1&key=v1", sentPath("/p?key=PHH&other=1&key=PH1", enqueued));
+            assertEquals(what, "/p?key=PHH&other=1&key=PH1", sentPath("/p?key=PHH&other=1&key=PH1", enqueued));
             assertTrue(what + ": a warning names the query parameter", warned("query parameter key"));
             assertNeverLogged(what, "SECRETMARK");
         }
     }
 
     @Test
-    public void aRetryRestoresEveryOccurrenceAndSubstitutesAfresh() throws Exception {
+    public void aRetrySubstitutesTheFirstOccurrenceAfresh() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
         assertEquals("v1", ApproovService.fetchSecureString("PH1", "v1"));
         assertEquals("v2", ApproovService.fetchSecureString("PH2", "v2"));
@@ -179,9 +182,9 @@ public class QueryParamKey370Test {
         RequestPathProbe.assertOk("request", probe.execute(new Request.Builder()
                 .url(fixture.server.url("/p?key=PH1&other=1&key=PH2")).header("Authorization", "first").build()));
         assertEquals(2, attempts.get());
-        assertEquals("first attempt", "/p?key=v1&other=1&key=v2",
+        assertEquals("first attempt", "/p?key=v1&other=1&key=PH2",
                 fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
-        assertEquals("retry: every occurrence restored and substituted afresh",
-                "/p?key=r1&other=1&key=r2", fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
+        assertEquals("retry: the first occurrence substituted afresh, the second as written",
+                "/p?key=r1&other=1&key=PH2", fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
     }
 }

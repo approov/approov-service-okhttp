@@ -34,6 +34,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - `ApproovServiceMutator` and `ApproovRequestMutations` are removed. Use `setRequestDecision` and `addExclusionURLRegex`.
 - The package depends on the Approov SDK 4.0.x, imported from `io.approov.sdk`. Code of your own that calls the SDK changes its imports from `com.criticalblue.approovsdk`.
 - The network statuses are `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK` and `CAPTIVE_PORTAL`. The SDK 4.0 has no `MITM_DETECTED`.
+- 3.7.x substituted every occurrence of a substitution query parameter. 4.0.0 substitutes only the first occurrence. An app that sends several keys gives each its own name.
 - `setStaleProtectionRefreshPeriod` is removed. Remove the call.
 - `getMessageSignature`, `setApproovHeader`, `getApproovTokenHeader`, `getApproovTokenPrefix`, `setApproovTraceIDHeader` and `getApproovTraceIDHeader` are removed. Use `setTokenHeader`, `getTokenHeader`, `getTokenPrefix`, `setTraceIDHeader` and `getTraceIDHeader`.
 
@@ -44,6 +45,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`.
 
 ### Changed
+- Only the first value of a repeated substitution header is substituted. The other values stay as your app wrote them, in the same order.
 - Each request that carries the token header has the `install` signature, and the `account` signature if the account has a message signing secret. They cover the method, the target URI, the token, trace and status headers, and `Authorization`, `Content-Length`, `Content-Type` and `Content-Digest` when present.
 - A request that goes ahead after a failed token fetch has the status header, but no token header and no signature. A token header that your app set stays as it is.
 - A placeholder whose secure string fetch does not return `SUCCESS` stays as your app wrote it.

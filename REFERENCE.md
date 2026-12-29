@@ -337,6 +337,7 @@ fun getSubstitutionHeaders(): Map<String, String>
 * Only a secure string fetch that returns `SUCCESS` changes the value. With any other status, the value stays as your app wrote it, and one `DEBUG` line names the header and the status. To get the reason, your app calls [fetchSecureString](#fetchsecurestring).
 * A secure string is substituted only for a request over `https` whose token fetch returned `SUCCESS` or `UNPROTECTED_URL`. Any other request keeps the placeholder.
 * A secure string that a header cannot carry (anything other than tab and printable ASCII) is not substituted. The placeholder stays, and a warning names the header, never the value.
+* Only the first value of a repeated header is looked up and substituted. Any other value stays as your app wrote it, in the same order. If the first value is not substituted, the package does not try another.
 * Header names are matched without regard to case. Adding the same header again replaces its configuration. A `null` header changes nothing, and the package logs an error that names the method.
 * `getSubstitutionHeaders` returns a copy, each header mapped to its required prefix.
 
@@ -357,7 +358,7 @@ fun removeSubstitutionQueryParam(key: String)
 fun getSubstitutionQueryParams(): Map<String, Pattern>
 ```
 
-* The `key` is matched as literal text. Every occurrence of it in the query is substituted, each value looked up as its own key. A `null` key is logged as an error and nothing is added.
+* The `key` is matched as literal text. Only its first occurrence in the query is looked up and substituted, also if that occurrence has no value. Any other occurrence stays as your app wrote it. If the first occurrence is not substituted, the package does not try another. A `null` key is logged as an error and nothing is added.
 * The status rules are the same as for [addSubstitutionHeader](#addsubstitutionheader).
 * The package inserts a secure string into the URL exactly as the Approov cloud returns it, without URL encoding. A secure string that OkHttp would not carry unchanged (one with `&`, `#`, a tab, CR or LF) is not substituted, and the placeholder stays. Store secure strings with reserved characters URL-encoded.
 * The package substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of the call. It compares the URLs before any substitution. It never looks up a value in any other URL, such as the URL of a redirect target. There are two limits. When an interceptor of your app sends the call again with another URL, the query stays as your app wrote it. When a network interceptor of your app changes the URL on each attempt, the query stays as your app wrote it after the first attempt.

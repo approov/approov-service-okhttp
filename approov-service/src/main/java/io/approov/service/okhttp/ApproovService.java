@@ -960,7 +960,8 @@ public class ApproovService {
      * secure string value which will be substituted into the header value instead. This allows
      * easy migration to the use of secure strings. It applies to every request processed after the
      * call, through any client already obtained. A required prefix may be specified to deal with cases
-     * such as the use of "Bearer " prefixed before values in an authorization header. Note that a secure
+     * such as the use of "Bearer " prefixed before values in an authorization header. Only the first value of a
+     * repeated header is looked up and substituted; any other value stays as the app wrote it. Note that a secure
      * string is only substituted into a request sent over TLS. Only a secure string fetch that returns SUCCESS
      * changes the value. With any other status the value stays as the app wrote it and the request goes ahead.
      * An app that needs the reason calls fetchSecureString.
@@ -1036,7 +1037,8 @@ public class ApproovService {
      * key to look up a secure string value which will be substituted as the query parameter value
      * instead. This allows easy migration to the use of secure strings. It applies to every request
      * processed after the call, through any client already obtained. The key is matched as a literal
-     * string and every occurrence of it in the query is substituted. Note that a secure string is only
+     * string, and only its first occurrence in the query is looked up and substituted; any other occurrence stays
+     * as the app wrote it. Note that a secure string is only
      * substituted into a request sent over TLS. Only a secure string fetch that returns SUCCESS changes the
      * value. With any other status the value stays as the app wrote it and the request goes ahead. An app that
      * needs the reason calls fetchSecureString.
@@ -1849,7 +1851,8 @@ class ApproovInterceptor implements Interceptor {
         for (Map.Entry<String, String> entry : substitutionHeaders.entrySet()) {
             String header = entry.getKey();
             String prefix = entry.getValue();
-            String value = request.header(header);
+            // only the first value of a repeated header is a placeholder; the others are never looked up or changed
+            String value = firstHeaderValue(request, header);
             // OkHttp trims a header value, so a header that holds only its prefix has an empty key
             if ((value != null) && (value.startsWith(prefix) || value.equals(prefix.trim()))) {
                 // the placeholder is left if the request may not receive secure strings
@@ -1901,61 +1904,50 @@ class ApproovInterceptor implements Interceptor {
         for (Map.Entry<String, Pattern> entry : substitutionQueryParams.entrySet()) {
             String queryKey = entry.getKey();
             Pattern pattern = entry.getValue();
-            // every occurrence of the parameter in the query is substituted, each value looked up as its own
-            // key, and the search is confined to the query after the first '?' and before any '#'
-            int occurrence = 0;
-            int from = queryStart(replacementURL);
-            while (from >= 0) {
-                int hash = replacementURL.indexOf('#', from);
-                Matcher matcher = pattern.matcher(replacementURL);
-                matcher.region(from, (hash < 0) ? replacementURL.length() : hash);
-                if (!matcher.find())
-                    break;
-                if (noSecureStrings != null) {
-                    logPlaceholderLeft(noSecureStringsWarns, "Secure string not substituted in query parameter "
-                            + queryKey + ": " + noSecureStrings + ", placeholder left");
-                    break;
-                }
-                int start = matcher.start(1);
-                from = matcher.end(1);
-                // we have found an occurrence of the query parameter to be replaced so we look up the existing
-                // value as a key for a secure string
-                String queryValue = matcher.group(1);
-                // a value that cannot be a secure string key, as it is in the encoded URL, is left as written
-                if (!isSecureStringKey(queryValue)) {
-                    ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey
-                            + ": value cannot be a secure string key, left as written");
-                    occurrence++;
-                    continue;
-                }
-                approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
-                        Approov.fetchSecureStringAndWait(queryValue, null));
-                placeholderOutcomes.add(new ApproovPlaceholderOutcome(ApproovPlaceholderOutcome.Kind.QUERY_PARAMETER,
-                        queryKey, approovResults.getStatus()));
-                ApproovService.updatePinsIfConfigChanged(approovResults);
-                checkCanceled(call, "during a secure string fetch", url);
-                String secureString = approovResults.getSecureString();
-                if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) && (secureString != null)) {
-                    // substitute this occurrence and read it back from the URL as OkHttp stores it, leaving
-                    // the placeholder if OkHttp would not carry the value unchanged; the value is never logged
-                    String candidateURL = new StringBuilder(replacementURL).replace(start, from,
-                            secureString).toString();
-                    if (ApproovService.isCarriedInQuery(candidateURL, pattern, occurrence, secureString)) {
-                        ApproovLog.d(TAG, "Secure string substituted in query parameter " + queryKey);
-                        if (!queryKeys.contains(queryKey))
-                            queryKeys.add(queryKey);
-                        replacementURL = candidateURL;
-                        from = start + secureString.length();
-                    } else {
-                        ApproovLog.w(TAG, "Secure string not substituted in query parameter " + queryKey
-                                + ": value cannot be carried in the URL, placeholder left");
-                    }
+            // only the first occurrence of the parameter is a placeholder, also if it has no value, and the search
+            // is confined to the query after the first '?' and before any '#'; the other occurrences are never looked
+            // up or changed
+            Matcher matcher = firstQueryOccurrence(replacementURL, queryKey);
+            if (matcher == null)
+                continue;
+            if (noSecureStrings != null) {
+                logPlaceholderLeft(noSecureStringsWarns, "Secure string not substituted in query parameter "
+                        + queryKey + ": " + noSecureStrings + ", placeholder left");
+                continue;
+            }
+            // the value of the first occurrence is looked up as a key for a secure string, as it is in the encoded
+            // URL; a value that cannot be a secure string key, or no value, is left as written
+            String queryValue = matcher.group(1);
+            if (!isSecureStringKey(queryValue)) {
+                ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey
+                        + ": value cannot be a secure string key, left as written");
+                continue;
+            }
+            int start = matcher.start(1);
+            int end = matcher.end(1);
+            approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
+                    Approov.fetchSecureStringAndWait(queryValue, null));
+            placeholderOutcomes.add(new ApproovPlaceholderOutcome(ApproovPlaceholderOutcome.Kind.QUERY_PARAMETER,
+                    queryKey, approovResults.getStatus()));
+            ApproovService.updatePinsIfConfigChanged(approovResults);
+            checkCanceled(call, "during a secure string fetch", url);
+            String secureString = approovResults.getSecureString();
+            if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) && (secureString != null)) {
+                // substitute the first occurrence and read it back from the URL as OkHttp stores it, leaving
+                // the placeholder if OkHttp would not carry the value unchanged; the value is never logged
+                String candidateURL = new StringBuilder(replacementURL).replace(start, end, secureString).toString();
+                if (ApproovService.isCarriedInQuery(candidateURL, pattern, 0, secureString)) {
+                    ApproovLog.d(TAG, "Secure string substituted in query parameter " + queryKey);
+                    queryKeys.add(queryKey);
+                    replacementURL = candidateURL;
                 } else {
-                    // any other status leaves this occurrence of the placeholder as the app wrote it
-                    ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey + ": "
-                            + placeholderLeftReason(approovResults) + ", placeholder left");
+                    ApproovLog.w(TAG, "Secure string not substituted in query parameter " + queryKey
+                            + ": value cannot be carried in the URL, placeholder left");
                 }
-                occurrence++;
+            } else {
+                // any other status leaves the placeholder as the app wrote it
+                ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey + ": "
+                        + placeholderLeftReason(approovResults) + ", placeholder left");
             }
         }
 
@@ -1967,6 +1959,10 @@ class ApproovInterceptor implements Interceptor {
         // gather the changes applied to the request and apply them
         ApproovRequestMutations changes = new ApproovRequestMutations();
         Request.Builder builder = request.newBuilder();
+        // a secure string replaces only the first value of its header, and every other header keeps its values and
+        // its order; this is done first, as it sets all the headers of the request
+        if (!setSubstitutionHeaders.isEmpty())
+            builder.headers(substituteFirstValues(request.headers(), setSubstitutionHeaders));
         if (setTokenHeaderKey != null) {
             // the prefix is checked when it is set, while a token a header cannot carry is an SDK problem
             if (!ApproovService.isSafeHeaderValue(tokenResults.getToken()))
@@ -1986,10 +1982,6 @@ class ApproovInterceptor implements Interceptor {
             changes.setStatusHeaderKey(setStatusHeaderKey);
         }
         // the mutations list only the headers and query parameters given a secure string
-        for (Map.Entry<String, String> entry : setSubstitutionHeaders.entrySet()) {
-            // substitute the header
-            setHeader(builder, entry.getKey(), entry.getValue());
-        }
         if (!secureStringHeaders.isEmpty())
             changes.setSubstitutionHeaderKeys(secureStringHeaders);
         if (!originalURL.equals(replacementURL)) {
@@ -2050,6 +2042,75 @@ class ApproovInterceptor implements Interceptor {
         if (ApproovService.isNetworkStatus(status))
             throw new ApproovNetworkException(status, message);
         throw new ApproovFetchStatusException(status, message);
+    }
+
+    /**
+     * Gets the first value of a header, which is the only one that can be a placeholder.
+     *
+     * @param request is the request
+     * @param name is the header name, matched without regard to case
+     * @return the first value, or null if the request does not carry the header
+     */
+    static String firstHeaderValue(Request request, String name) {
+        List<String> values = request.headers(name);
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    /**
+     * Builds the headers of a request with the first value of each substituted header replaced by its secure string.
+     * Every other value, of that header or of another one, is kept as the app wrote it, in the same order.
+     *
+     * @param headers is the headers of the request
+     * @param firstValues is the new first value of each substituted header, by header name
+     * @return the headers to send
+     * @throws ApproovException if a header cannot be set
+     */
+    static Headers substituteFirstValues(Headers headers, Map<String, String> firstValues) throws ApproovException {
+        Map<String, String> byName = new HashMap<>();
+        for (Map.Entry<String, String> entry : firstValues.entrySet())
+            byName.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());
+        Headers.Builder out = new Headers.Builder();
+        for (int i = 0; i < headers.size(); i++) {
+            String name = headers.name(i);
+            // only the first value of a substituted header is replaced, so its entry is removed once used
+            String substitute = byName.remove(name.toLowerCase(Locale.ROOT));
+            try {
+                if (substitute != null)
+                    out.add(name, substitute);
+                else
+                    out.addUnsafeNonAscii(name, headers.value(i));
+            } catch (IllegalArgumentException e) {
+                // the OkHttp message quotes the value, which may now be a secure string, so it is not kept
+                String message = "Approov header " + name + ": invalid header";
+                ApproovLog.e(TAG, message);
+                throw new ApproovException(message);
+            }
+        }
+        return out.build();
+    }
+
+    // the pattern of the first occurrence of a query parameter, with or without a value, whose group 1 is the
+    // value or null if there is none
+    private static Pattern firstOccurrencePattern(String key) {
+        return Pattern.compile("[\\?&]" + Pattern.quote(key) + "(?:=([^&;]*))?(?=[&;]|$)");
+    }
+
+    /**
+     * Finds the first occurrence of a query parameter in the query of a URL, after its '?' and before any '#'.
+     *
+     * @param url is the URL as text
+     * @param key is the name of the query parameter
+     * @return the matcher on the first occurrence, whose group 1 is the value or null if it has none, or null if the
+     * query does not have the parameter
+     */
+    static Matcher firstQueryOccurrence(String url, String key) {
+        int from = queryStart(url);
+        if (from < 0)
+            return null;
+        int hash = url.indexOf('#', from);
+        Matcher matcher = firstOccurrencePattern(key).matcher(url);
+        matcher.region(from, (hash < 0) ? url.length() : hash);
+        return matcher.find() ? matcher : null;
     }
 
     /**
@@ -2145,24 +2206,21 @@ class ApproovInterceptor implements Interceptor {
         if ((reason == null) || !ApproovLog.isEnabled(warn ? ApproovLogLevel.WARNING : ApproovLogLevel.DEBUG))
             return;
 
-        // log the substitution headers carrying a placeholder
+        // log the substitution headers carrying a placeholder, in the first value
         for (Map.Entry<String, String> entry : ApproovService.getSubstitutionHeaders().entrySet()) {
-            String value = request.header(entry.getKey());
+            String value = firstHeaderValue(request, entry.getKey());
             if ((value != null) && value.startsWith(entry.getValue()) && (value.length() > entry.getValue().length()))
                 logPlaceholderLeft(warn, "Secure string not substituted in header " + entry.getKey() + ": " + reason
                         + ", placeholder left");
         }
 
-        // log the substitution query parameters found in the app's query, after the first '?' and before any '#'
-        String url = request.url().toString();
-        int from = queryStart(url);
-        if (!appQuery || (from < 0))
+        // log the substitution query parameters whose first occurrence in the app's query has a value
+        if (!appQuery)
             return;
-        int hash = url.indexOf('#', from);
+        String url = request.url().toString();
         for (Map.Entry<String, Pattern> entry : ApproovService.getSubstitutionQueryParams().entrySet()) {
-            Matcher matcher = entry.getValue().matcher(url);
-            matcher.region(from, (hash < 0) ? url.length() : hash);
-            if (matcher.find())
+            Matcher matcher = firstQueryOccurrence(url, entry.getKey());
+            if ((matcher != null) && (matcher.group(1) != null) && !matcher.group(1).isEmpty())
                 logPlaceholderLeft(warn, "Secure string not substituted in query parameter " + entry.getKey() + ": "
                         + reason + ", placeholder left");
         }

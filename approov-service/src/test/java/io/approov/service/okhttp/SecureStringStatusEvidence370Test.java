@@ -204,9 +204,10 @@ public class SecureStringStatusEvidence370Test {
     }
 
     @Test
-    public void everyOccurrenceOfAQueryParameterKeepsThePlaceholder() throws Exception {
+    public void aRepeatedQueryParameterKeepsEveryPlaceholderWithOneLookup() throws Exception {
         start(null);
         sdk.status = Approov.TokenFetchStatus.NO_NETWORK;
+        int lookups = sdk.count("fetchSecureStringAndWait");
         HttpUrl url = fixture.protectedServer.url("/data").newBuilder()
                 .addQueryParameter("key", PLACEHOLDER)
                 .addQueryParameter("other", "1")
@@ -215,6 +216,7 @@ public class SecureStringStatusEvidence370Test {
         List<String> values = recorded.getRequestUrl().queryParameterValues("key");
         assertEquals(java.util.Arrays.asList(PLACEHOLDER, PLACEHOLDER), values);
         assertEquals("1", recorded.getRequestUrl().queryParameter("other"));
+        assertEquals("only the first occurrence is looked up", lookups + 1, sdk.count("fetchSecureStringAndWait"));
     }
 
     @Test

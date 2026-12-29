@@ -162,6 +162,22 @@ public class TargetUriWireUrl370Test {
     }
 
     @Test
+    public void aRepeatedSubstitutionHeaderIsSignedAsSent() throws Exception {
+        // only the first value of a repeated header gets its secure string, and the signature covers both values as
+        // the server receives them
+        assertEquals("v1", ApproovService.fetchSecureString("PH1", "v1"));
+        assertEquals("v2", ApproovService.fetchSecureString("PH2", "v2"));
+        ApproovService.addSubstitutionHeader("Authorization", "Bearer ");
+        Received received = execute(new Request.Builder().url(url("/repeated"))
+                .addHeader("Authorization", "Bearer PH1").addHeader("Authorization", "Bearer PH2").get().build());
+        assertEquals(Arrays.asList("Bearer v1", "Bearer PH2"),
+                received.recorded.getHeaders().values("Authorization"));
+        assertTrue(received.header("Signature-Input"),
+                received.header("Signature-Input").contains("\"authorization\""));
+        verifyBothSignatures(received);
+    }
+
+    @Test
     public void encodedSpacePercentAndNonAsciiAreSignedAsSent() throws Exception {
         HttpUrl url = url("/café/x?q=a%20b&pct=100%25&name=café&pipe=x|y");
         assertEquals("OkHttp encodes the non-ASCII characters and keeps the rest",

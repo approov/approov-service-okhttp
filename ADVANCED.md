@@ -210,6 +210,8 @@ ApproovService.addSubstitutionHeader("Authorization", "Bearer ") // value after 
 ApproovService.addSubstitutionQueryParam("api_key")
 ```
 
+A request can carry several API keys, each under its own header or query parameter name. A name has one placeholder. The package looks up only its first occurrence in a request, and leaves any other occurrence as your app wrote it.
+
 A secure string key has 1 to 64 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. The package looks up only a value that can be a key. That is the header value after its prefix, or the query value as it is in the encoded URL. The package leaves any other value as your app wrote it, for example an app token in `Authorization`. It logs a `DEBUG` line that names the header or the query parameter.
 
 The package substitutes a secure string only for a request with the status `SUCCESS` or `UNPROTECTED_URL`, over `https`. Only a secure string fetch that returns `SUCCESS` changes a placeholder. With any other status, the placeholder stays as your app wrote it and the request goes ahead. To get the reason, your app calls `fetchSecureString`. Header names are matched without regard to case. A header cannot be both a binding header and a substitution header. Do not give a substitution header the name of the token header, the status header or the trace header. The secure string then replaces the value that the package set.
