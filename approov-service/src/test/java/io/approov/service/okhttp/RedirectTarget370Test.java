@@ -51,7 +51,9 @@ import okhttp3.mockwebserver.RecordedRequest;
  * left exactly as the server sent it, including a secret the server echoed into it:
  * an echo is the server's responsibility and the layer does not restore it. Its
  * query values are never looked up, even under a substitution query parameter, so
- * only the app's own placeholders are substituted for a protected target.
+ * only the app's own placeholders are substituted for a protected target. The one
+ * exception is a redirect to exactly the URL of the first attempt, which is the
+ * text that the app wrote.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -209,11 +211,10 @@ public class RedirectTarget370Test {
     }
 
     @Test
-    public void aSameUrlRedirectKeepsTheQueryAsTheServerSentIt() throws Exception {
+    public void aSameUrlRedirectSubstitutesTheQuery() throws Exception {
         start(true);
-        // the server answers with a 303 back to the app's own URL, placeholder included: the query of a redirect
-        // target is the server's, also for the same URL, so it is sent as the server wrote it and never looked up,
-        // while the header placeholder is substituted again
+        // the server answers with a 303 back to the app's own URL, placeholder included: a URL equal to that of the
+        // first attempt is the text that the app wrote, so its query is substituted again, as is the header
         Request post = firstRequest().newBuilder().post(RequestBody.create("{}", MediaType.parse("application/json")))
                 .build();
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
@@ -229,10 +230,10 @@ public class RedirectTarget370Test {
         RecordedRequest second = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("control: the first attempt is substituted", SECRET, first.getRequestUrl().queryParameter("key"));
         assertEquals("GET", second.getMethod());
-        assertEquals("the redirect target keeps the placeholder text", PLACEHOLDER,
+        assertEquals("the query placeholder is substituted again", SECRET,
                 second.getRequestUrl().queryParameter("key"));
         assertEquals("the header placeholder is substituted again", SECRET, second.getHeader("Api-Key"));
-        assertEquals("secure strings fetched: header and query once, then the header only: " + sdk.snapshot(), 3,
+        assertEquals("secure strings fetched: header and query for each attempt: " + sdk.snapshot(), 4,
                 sdk.count("fetchSecureStringAndWait"));
     }
 }

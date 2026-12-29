@@ -42,7 +42,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  * protected: its substitution header and query parameter hold the secure string,
  * not the placeholder. The layer protects it again from the placeholders and sends
  * one token, one status header and one signature of each kind. A request sent again
- * with a changed URL has the app's query, so its placeholders are substituted too.
+ * with a changed URL is not the URL of the first attempt, so its query is sent as it
+ * is and never looked up.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -110,9 +111,9 @@ public class ProtectedRequestReentry370Test {
     }
 
     @Test
-    public void aRequestSentAgainWithAChangedURLIsSubstituted() throws Exception {
-        // an app that builds the next page from response.request() changes the URL: a request that an app
-        // interceptor sends has the app's query, so its placeholder is substituted
+    public void aRequestSentAgainWithAChangedURLKeepsItsQuery() throws Exception {
+        // an app that builds the next page from response.request() changes the URL: only the URL of the first
+        // attempt has its query substituted, so the placeholder of the next page stays
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
         sdk = RecordingSdk.install();
@@ -141,8 +142,8 @@ public class ProtectedRequestReentry370Test {
         fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest again = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("2", again.getRequestUrl().queryParameter("page"));
-        assertEquals("the app's placeholder is substituted", SECRET, again.getRequestUrl().queryParameter("key"));
-        assertEquals("every secure string fetch is for the placeholder", sdk.count("fetchSecureStringAndWait"),
-                sdk.count("fetchSecureStringAndWait:" + PLACEHOLDER));
+        assertEquals("the placeholder stays", PLACEHOLDER, again.getRequestUrl().queryParameter("key"));
+        assertEquals("one secure string fetch, for the first attempt: " + sdk.snapshot(), 1,
+                sdk.count("fetchSecureStringAndWait"));
     }
 }
