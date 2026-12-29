@@ -22,22 +22,22 @@ What the package adds to a request depends on two things:
 
 | Request goes to | Status | What the package adds |
 | :--- | :--- | :--- |
-| a token-protected domain: an API domain you added to Approov | `SUCCESS` | the token header, the status header, and the trace header when the SDK gives a trace ID. Your secure strings, or the [status of each one that could not be fetched](#secure-strings). The [signatures](#message-signing). A checked connection. |
-| a secrets-only domain: an API domain you added with `approov api -add <domain> -noApproovToken` | `UNPROTECTED_URL` | your secure strings, or the status of each one that could not be fetched. A checked connection. No token, status or trace header, and no signatures. |
+| a token-protected domain: an API domain you added to Approov | `SUCCESS` | the token header, the status header, and the trace header when the SDK gives a trace ID. Your [secure strings](#secure-strings). The [signatures](#message-signing). A checked connection. |
+| a secrets-only domain: an API domain you added with `approov api -add <domain> -noApproovToken` | `UNPROTECTED_URL` | your secure strings. A checked connection. No token, status or trace header, and no signatures. |
 | a host not protected by Approov | `UNKNOWN_URL` | nothing. The connection relies on the device's trust store. |
-| an API domain you added to Approov | a failure status | if the [request policy](#request-policy) lets it go ahead: the token header with an empty token after any prefix, the status header and the signatures. The trace header when the SDK gives a trace ID. No secure strings. A checked connection. |
+| an API domain you added to Approov | a failure status | if the [request policy](#request-policy) lets it go ahead: the status header, and the trace header when the SDK gives a trace ID. No token header, no signatures and no secure strings. A checked connection. |
 | a host not protected by Approov | a failure status | nothing. |
 
-A failure status means the app could not complete the attestation. For example, there was no network, or the app failed attestation.
+A failure status means the app could not complete the attestation, for example because there was no network. A token fetch never returns `REJECTED`. If the app fails attestation, the fetch returns `SUCCESS` with a token that your backend rejects.
 
 The headers your backend may receive:
 
-* `Approov-Token` carries the Approov token, or is empty when no token could be fetched. Only your backend can tell from the token whether the app passed. See [Approov tokens](https://docs.approov.io/core-concepts/approov-tokens/architecture-and-security/).
-* `Approov-Status` carries the status of the token fetch, such as `SUCCESS`, `NO_NETWORK` or `REJECTED`. It tells your backend why a request has no valid token. The value is the SDK status name, unchanged.
+* `Approov-Token` carries the Approov token. A request without a token has no token header. Only your backend can tell from the token whether the app passed. See [Approov tokens](https://docs.approov.io/core-concepts/approov-tokens/architecture-and-security/).
+* `Approov-Status` carries the status of the token fetch, such as `SUCCESS`, `NO_NETWORK` or `INTERNAL_ERROR`. It tells your backend why a request has no token. The value is the SDK status name, unchanged. The status is information and not proof. Anyone can send or change it, so your backend must not trust a request more because of its status.
 * `Signature` and `Signature-Input` carry the [signatures](#message-signing). `Content-Digest` carries a digest of the body when the package can read the body twice.
 * `Approov-TraceID` is an optional debug header. Your backend passes it through unchanged.
 
-The package sets these headers itself. Where the table gives a request one of these headers, the package replaces a value that your app put on it.
+The package sets these headers itself. Where the table gives a request one of these headers, the package replaces a value that your app put on it. A token header that your app set on a request without a token stays as it is.
 
 The package does not process a request before `initialize`, in [bypass mode](#initialization), a WebSocket upgrade, or a request to an [excluded URL](#excluding-urls). OkHttp also skips the network interceptors for a response that it serves fully from its cache.
 
@@ -45,8 +45,10 @@ The package does not process a request before `initialize`, in [bypass mode](#in
 
 The request policy decides what happens to a request to one of your API domains when its token fetch returns a failure status. There are two policies:
 
-* `ApproovRequestPolicy.ALWAYS_PROCEED`, the default. No token fetch status fails a request. The request goes ahead with an empty token header and the status header, and your backend decides.
+* `ApproovRequestPolicy.ALWAYS_PROCEED`, the default. No token fetch status fails a request. The request goes ahead without a token header, with the status header, and your backend decides.
 * `ApproovRequestPolicy.CLOSE_FAILURE`. A failure status fails the request in the app, and the request is not sent. `NO_APPROOV_SERVICE` is the exception: the app could not reach the Approov service or its failover, so the request goes ahead as under `ALWAYS_PROCEED`.
+
+`CLOSE_FAILURE` does not stop an app that fails attestation, and no package setting does. Such an app gets a token that your backend rejects. An app that must stop in the app calls `fetchSecureString` itself and handles `ApproovRejectionException`.
 
 ```kotlin
 ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE)
@@ -57,7 +59,6 @@ Under `CLOSE_FAILURE`, your app receives one of these exceptions from `execute()
 | Status | Exception |
 | :--- | :--- |
 | `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK`, `CAPTIVE_PORTAL` | `ApproovNetworkException`. Your app can let the user retry. |
-| `REJECTED` | `ApproovRejectionException`, with the ARC and the rejection reasons |
 | any other failure status | `ApproovFetchStatusException` |
 
 The package never protects a request over plain `http`. Under `CLOSE_FAILURE`, such a request to one of your API domains fails with `ApproovFetchStatusException` and `BAD_URL`, whatever the token fetch status. `NO_APPROOV_SERVICE` is the exception, as above.
@@ -75,18 +76,18 @@ Under both policies:
 * A secure string that cannot be fetched never fails the request.
 * A request that is not `https` gets nothing added when it goes ahead.
 
-A call reads the request policy, the host policies and the exclusions once, at its first network attempt. That reading applies to each attempt of the call: a retry, a redirect and an authenticator retry. A change applies only to calls that start after it.
+Each network attempt reads the request policy, the host policies and the exclusions. A change applies from the next attempt, also when that attempt is a retry, a redirect or an authenticator retry of a call in flight. A change during an attempt can apply to that attempt or to the next one.
 
 The direct methods, such as `fetchToken`, do not use the request policy. They throw for every status other than `SUCCESS`, except that `fetchSecureString` returns `null` for `UNKNOWN_KEY`.
 
 ## Message signing
 
-Message signing is on by default. The package adds [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421) message signatures to every request that carries the token header, as the last change it makes to the request. A request that goes ahead after a failed token fetch is signed too.
+Message signing is on by default. The package adds [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421) message signatures to every request that carries the token header, as the last change it makes to the request. A request that goes ahead after a failed token fetch has no token header and is not signed. Your backend needs the claims of a token to check a signature.
 
-Each request carries two signatures, as two members of one `Signature` and one `Signature-Input` header:
+The signatures are members of one `Signature` and one `Signature-Input` header:
 
-* `install`, with the algorithm `ecdsa-p256-sha256`. It uses a key unique to the app installation, held in the Android Keystore. The Keystore keeps the private key in the device's secure hardware when the device has it.
-* `account`, with the algorithm `hmac-sha256`. It uses a key specific to the account and the device. The app gets this key when it passes attestation.
+* `install`, with the algorithm `ecdsa-p256-sha256`, on every signed request. It uses a key unique to the app installation, held in the Android Keystore. The Keystore keeps the private key in the device's secure hardware when the device has it.
+* `account`, with the algorithm `hmac-sha256`, only if your account has a message signing secret. It uses a key specific to the account and the device. The app gets this key when it passes attestation.
 
 Both signatures cover the same components:
 
@@ -97,7 +98,7 @@ Both signatures cover the same components:
 
 Each signature has `created` and an `expires` 15 seconds later, from the server adjusted time (see [getServerAdjustedCurrentTimeMS](REFERENCE.md#getserveradjustedcurrenttimems)). The signed target URI leaves out a default port: `:443` for `https` and `:80` for `http`.
 
-If one signature cannot be produced, the request goes ahead with the other one. If neither can, the request goes ahead unsigned. Signing never fails a request. The package logs under the `ApproovMsgSign` tag: a missing signature as a warning, and a request sent unsigned as an error. It logs each one at that level once per process, and later ones at debug level.
+If one signature cannot be produced, the request goes ahead with the other one. If neither can, the request goes ahead unsigned. Signing never fails a request. The package logs under the `ApproovMsgSign` tag: a missing signature as a warning, and a request sent unsigned as an error. It logs each one at that level once per process, and later ones at debug level. If the token has no `mskid` claim, the account has no message signing secret, so a missing account signature is logged at debug level only.
 
 To turn signing off:
 
@@ -165,13 +166,13 @@ ApproovService.addSubstitutionQueryParam("api_key")
 
 A secure string key has 1 to 64 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. The package looks up only a value that can be a key. That is the header value after its prefix, or the query value as it is in the encoded URL. The package leaves any other value as your app wrote it, for example an app token in `Authorization`. It logs a `DEBUG` line that names the header or the query parameter.
 
-The package substitutes a secure string only for a request with the status `SUCCESS` or `UNPROTECTED_URL`, over `https`. If a secure string fetch fails, the status name replaces the placeholder and the request goes ahead. `UNKNOWN_KEY` is the exception: no secure string is defined for that value, so the value stays as your app wrote it. Header names are matched without regard to case. A header cannot be both a binding header and a substitution header. Do not give a substitution header the name of the token header, the status header or the trace header. The secure string then replaces the value that the package set.
+The package substitutes a secure string only for a request with the status `SUCCESS` or `UNPROTECTED_URL`, over `https`. Only a secure string fetch that returns `SUCCESS` changes a placeholder. With any other status, the placeholder stays as your app wrote it and the request goes ahead. To get the reason, your app calls `fetchSecureString`. Header names are matched without regard to case. A header cannot be both a binding header and a substitution header. Do not give a substitution header the name of the token header, the status header or the trace header. The secure string then replaces the value that the package set.
 
-The package substitutes query parameters only in your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL, so the package never looks up its values. This also applies to a follow-up to a redirect target, such as an authenticator retry. It applies also when a network interceptor of your app changes the path or the query. OkHttp can follow a redirect from its cache without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
+The package substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of the call. It compares the URLs before any substitution. It never looks up a value in any other URL, such as the URL of a redirect target, which the server wrote. This has two limits. When an interceptor of your app sends the call again with another URL, the query stays as your app wrote it. When a network interceptor of your app changes the URL on each attempt, the query stays as your app wrote it after the first attempt. OkHttp can also follow a redirect from its cache without a network attempt. The package then takes the redirect target as the first attempt.
 
 The package puts a secure string into a query exactly as the Approov cloud gives it. A `+` in a query value can reach your backend as a space. A secure string that a header or a query cannot carry is not substituted. Your app can get such a value with `fetchSecureString` and send it in a form that your backend accepts.
 
-When your backend does not receive the secret, the value it receives and the `Secure string not substituted` log line give the reason. Most of these log lines are at `DEBUG` (see [Diagnostics](#diagnostics)).
+When your backend does not receive the secret, the `Secure string not substituted` log line gives the reason. Most of these log lines are at `DEBUG` (see [Diagnostics](#diagnostics)).
 
 ## Excluding URLs
 
@@ -187,7 +188,9 @@ ApproovService.addExclusionURLRegex("^https://api\\.example\\.com/health.*")
 
 ## Connection validation
 
-The package checks the TLS connection of each request that it processes to a domain you added to Approov. It checks against the certificate public keys configured for the domain. For a domain with none defined, it uses the Managed Trust Roots. The check uses the pins after the token fetch of the request, so new pins apply at once.
+The package checks the TLS connection of each request that it processes to a domain you added to Approov. It checks against the certificate public keys configured for the domain. For a domain with none defined, it uses the Managed Trust Roots. The package reads the pins after every token fetch. The check uses the pins after the token fetch of the request, so new pins apply at once.
+
+The Approov token is a bearer token: whoever copies it can use it until it expires. The connection check stops an intercepting party from reading the token and the secure strings. An app that does not pin a domain can use [message signing](#message-signing) instead, if its backend checks the signatures. Signing does not hide the secure strings, the credentials of the user or the response. It does not stop an exact copy of a request in the 15 seconds before the signature expires. It does not cover a body without a `Content-Digest`.
 
 A request whose connection fails the check fails with `SSLPeerUnverifiedException`, the same exception that OkHttp's own `CertificatePinner` throws. A certificate that OS trust rejects fails earlier, with `SSLHandshakeException`. The check uses the certificate chain that your device's trust store accepted, never a certificate the server only appends. A failure logs an error under the `ApproovPins` tag that names the host.
 
@@ -223,6 +226,6 @@ The package never logs a token. For each request it processes, it logs the [logg
 D/ApproovInterceptor: Token for https://api.example.com/v1/items: {"did":"...","exp":1757400000,"arc":"IXPSB7TRK26LXE3M", ...,"sip":"a1b2c3"}
 ```
 
-The URL in the line is the request URL without its user info, query or fragment. For a redirect target, the line gives the host only.
+The URL in the line is the request URL without its user info, query or fragment. For any URL other than the URL of the first attempt of the call, such as a redirect target, the line gives the host only.
 
 To find the reasons behind an `arc`, see [decoding an Attestation Response Code](https://docs.approov.io/app-integration/frontend/attestation/#decoding-an-attestation-response-code). A [development signing certificate](https://docs.approov.io/operations/app-signing-certificates/development-and-testing/#development-app-signing-certificates) lets debug builds and emulators pass attestation.

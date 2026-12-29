@@ -30,29 +30,30 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`.
 
 ### Changed
-- Each request that carries the token header has the `install` and the `account` signature. They cover the method, the target URI, the token, trace and status headers, and `Authorization`, `Content-Length`, `Content-Type` and `Content-Digest` when present.
-- Under `CLOSE_FAILURE`, `REJECTED` fails a request with `ApproovRejectionException`.
-- `fetchToken` throws `ApproovRejectionException` for `REJECTED`.
+- Each request that carries the token header has the `install` signature, and the `account` signature if the account has a message signing secret. They cover the method, the target URI, the token, trace and status headers, and `Authorization`, `Content-Length`, `Content-Type` and `Content-Digest` when present.
+- A request that goes ahead after a failed token fetch has the status header, but no token header and no signature. A token header that your app set stays as it is.
+- A placeholder whose secure string fetch does not return `SUCCESS` stays as your app wrote it.
+- A missing account signature for a token without an `mskid` claim is logged at debug level only.
 - `ApproovNetworkException` is no longer deprecated.
 - An excluded request is not checked against the Approov pins. It uses OS trust only.
 - The getters return the current values before `initialize`, and do not throw.
 - The package does all its work in one network interceptor, which runs last, immediately before each network attempt. Your own interceptors no longer see the token, the secure strings or the signatures.
-- `Response.request()` shows the request without the Approov changes. `Response.networkResponse().request()` shows the request that was sent.
+- Each response carries the request as the package received it. `Response.request()` and `Response.networkResponse().request()` show the request without the Approov changes, and an OkHttp `Cache` never stores the token, a secure string or a signature.
 - Each network attempt gets its own token fetch, status header and signatures, also a redirect, a retry or an `Authenticator` retry.
-- The query of every redirect target is the server's, also for a redirect to the same URL. So is the query of a follow-up to a redirect target, also when a network interceptor of your app changes its path or query. The package never looks up its values as secure string keys. An attempt that an interceptor of your app sends, also with a changed URL, gets its query placeholders substituted. A request to the origin of a redirect that your app handles itself is the exception.
+- The package substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of the call. It never looks up a value in another URL, such as the URL of a redirect target.
+- Each network attempt reads the request policies and the exclusions. A change applies from the next attempt, also of a call in flight.
 - If the app cancels a call during a token or secure string fetch, the package does not send the request. The call fails with `IOException("Canceled")`.
-- For a redirect target, the debug log line gives the host only.
+- For any URL other than the URL of the first attempt, the debug log line gives the host only.
 - The interceptor logs under the `ApproovInterceptor` tag. The pin check logs under the `ApproovPins` tag, in place of `ApproovPinningInterceptor`.
-- A null token header name is ignored and logged as an error.
+- A configuration method never throws for a bad argument. It changes nothing and logs an error that names the method. `getRequestPolicy(null)` returns the policy for all hosts.
 - A connection uses OS trust when the SDK cannot give the pins.
 - A value that cannot be a secure string key is not looked up.
 - The error message of a request that `CLOSE_FAILURE` fails names the host only.
 - An empty trace ID is not sent. The `Approov-TraceID` header is absent.
 - The signed target URI leaves out the user info (`user:password@`).
 - A request body that the package can read twice gets a `Content-Digest`, also when its length is unknown. A duplex body gets none.
-- A configuration change that a direct fetch or a secure string fetch reports updates the pins.
+- The package reads the pins after every token fetch, and after a secure string or custom JWT fetch that reports a configuration change.
 - `getOkHttpClient` builds its client from a copy of your builder, and does not change your builder.
-- `addExclusionURLRegex(null)` and `addSubstitutionQueryParam(null)` log an error and do not throw.
 
 ## [3.7.2] - 2026-12-07
 

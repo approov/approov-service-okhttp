@@ -20,7 +20,7 @@ Only an `IOException` ever reaches `execute()` or `Callback.onFailure`, and noth
 * An `ApproovFetchStatusException` (or a subclass) when the `CLOSE_FAILURE` request policy fails the request.
 * `javax.net.ssl.SSLPeerUnverifiedException` when the connection fails the Approov connection check, as for any OkHttp pinning failure.
 * An `ApproovException` when the Approov SDK throws while the request is processed. Its cause is the SDK's exception, and its message is `Wrapped <exception class>: <exception message>`.
-* An `ApproovException` when a value your app supplies, such as a token prefix, has a character that a header cannot carry. The message is `Approov header <name>: invalid character in value`. A token or trace ID from the SDK that a header cannot carry also fails the request, with a message that names the header. The message never quotes the value.
+* An `ApproovException` when a token or trace ID from the SDK has a character that a header cannot carry. The message names the header and never quotes the value. A configuration method never sets a header name or a token prefix that OkHttp cannot send.
 * An `ApproovException` with the message `Approov interceptor added as an application interceptor: use addNetworkInterceptor`, if you add the [network interceptor](#networkinterceptor) with `addInterceptor`.
 
 A secure string outcome never fails a request. Signing never fails a request.
@@ -29,7 +29,7 @@ A secure string outcome never fails a request. Signing never fails a request.
 
 * `ApproovFetchStatusException` carries the SDK fetch status in `getTokenFetchStatus()`.
 * `ApproovNetworkException`, a subclass of `ApproovFetchStatusException`, means a network status caused the failure: `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK` or `CAPTIVE_PORTAL`. Your app can let the user retry.
-* `ApproovRejectionException`, a subclass of `ApproovFetchStatusException`, means the app failed attestation (`REJECTED`). `getARC()` returns the [Attestation Response Code](https://approov.io/docs/latest/approov-usage-documentation/#attestation-response-code). Your user can give it to your app support, who can then find the reason for the failure. `getRejectionReasons()` returns the [Rejection Reasons](https://approov.io/docs/latest/approov-usage-documentation/#rejection-reasons) as a comma separated list, if the feature is enabled.
+* `ApproovRejectionException`, a subclass of `ApproovFetchStatusException`, means that `fetchSecureString` or `fetchCustomJWT` returned `REJECTED`, because the app failed attestation. A token fetch never returns `REJECTED`. `getARC()` returns the [Attestation Response Code](https://approov.io/docs/latest/approov-usage-documentation/#attestation-response-code). Your user can give it to your app support, who can then find the reason for the failure. `getRejectionReasons()` returns the [Rejection Reasons](https://approov.io/docs/latest/approov-usage-documentation/#rejection-reasons) as a comma separated list, if the feature is enabled.
 
 A status that the package does not know is a failure status, and not a network status.
 
@@ -135,7 +135,7 @@ fun setOkHttpClientBuilder(builderName: String, builder: OkHttpClient.Builder)
 
 `getOkHttpClient` adds one Approov network interceptor to the builder, after it removes any Approov interceptor that is already on it. The Approov interceptor is the last network interceptor, so it runs immediately before each network attempt is sent. The package adds no application interceptor.
 
-So your interceptors, at the application layer and at the network layer, see each request without the Approov headers, the secure strings or the signatures. `Response.request()` shows the request without them, and `Response.networkResponse().request()` shows what was sent.
+So your interceptors, at the application layer and at the network layer, see each request without the Approov headers, the secure strings or the signatures. Each response carries the request as the Approov interceptor received it. `Response.request()` and `Response.networkResponse().request()` show the request without the changes of the package, and an OkHttp `Cache` never stores them.
 
 ## networkInterceptor
 Gets a new Approov interceptor for an `OkHttpClient` that your app builds itself, for example when a library builds the client.
@@ -178,11 +178,11 @@ fun setRequestPolicy(host: String, policy: ApproovRequestPolicy?)
 ```
 
 * `ApproovRequestPolicy.ALWAYS_PROCEED` is the default. No token fetch status fails a request.
-* `ApproovRequestPolicy.CLOSE_FAILURE` fails a request to one of your API domains when its token fetch returns a failure status other than `NO_APPROOV_SERVICE`. The request is not sent. A network status fails it with `ApproovNetworkException`, `REJECTED` with `ApproovRejectionException`, and every other failure status with `ApproovFetchStatusException`. The message is `Approov token fetch for <host>: <status>`. For `REJECTED`, the message also gives the ARC and the rejection reasons that the SDK gives.
+* `ApproovRequestPolicy.CLOSE_FAILURE` fails a request to one of your API domains when its token fetch returns a failure status other than `NO_APPROOV_SERVICE`. The request is not sent. A network status fails it with `ApproovNetworkException`, and every other failure status with `ApproovFetchStatusException`. The message is `Approov token fetch for <host>: <status>`. A token fetch never returns `REJECTED`, so `CLOSE_FAILURE` does not stop an app that fails attestation (see [Request policy](ADVANCED.md#request-policy)).
 * For all hosts, `null` sets `ALWAYS_PROCEED`.
-* The policy of a host wins over the policy for all hosts. The host matches a request host exactly, without regard to case, and one trailing dot is ignored. It is never a pattern. `null` removes the policy of the host. A `null` host throws `IllegalArgumentException`.
+* The policy of a host wins over the policy for all hosts. The host matches a request host exactly, without regard to case, and one trailing dot is ignored. It is never a pattern. `null` removes the policy of the host. A `null` host changes nothing, and the package logs an error that names the method.
 
-Your API domains are the keys of the SDK pin set, not counting the `*` key. A failure for any other host never fails the request. A call reads the policies once, at its first network attempt. Each call logs one `DEBUG` line with the policy, and with the host for a host policy.
+Your API domains are the keys of the SDK pin set, not counting the `*` key. A failure for any other host never fails the request. Each network attempt reads the policies, so a change applies from the next attempt, also of a call in flight. Each call logs one `DEBUG` line with the policy, and with the host for a host policy.
 
 ## getRequestPolicy
 Gets the request policy for all hosts, or the policy that applies to a request to `host`.
@@ -199,7 +199,7 @@ fun getRequestPolicy(): ApproovRequestPolicy
 fun getRequestPolicy(host: String): ApproovRequestPolicy
 ```
 
-A `null` host throws `IllegalArgumentException`.
+A `null` host gives the policy for all hosts.
 
 ## setMessageSigningEnabled
 Turns [message signing](ADVANCED.md#message-signing) on or off. It is on by default. While it is off, the package adds no `Signature`, `Signature-Input` or `Content-Digest` header. The change applies to each network attempt after the call.
@@ -234,11 +234,11 @@ fun getTokenPrefix(): String
 ```
 
 * A `null` prefix means no prefix. It never adds the literal text "null".
-* If no token could be fetched and the request goes ahead, the header carries an empty token after the prefix. The [status header](#setstatusheader) gives the reason.
-* A `null` header is ignored: the header and the prefix stay as they are, and the package logs an error that names the method. So every request that the package protects carries the token header.
+* If no token could be fetched and the request goes ahead, the package adds no token header and no signature. A token header that your app set stays as it is. The [status header](#setstatusheader) gives the reason.
+* A `null` header, or a header name or a prefix that OkHttp cannot send, changes nothing: the header and the prefix stay as they are. The package logs an error that names the method and never the prefix.
 
 ## setTraceIDHeader
-Sets the name of the header that carries the optional Approov TraceID debug value. The default is `Approov-TraceID`. `null` turns the header off.
+Sets the name of the header that carries the optional Approov TraceID debug value. The default is `Approov-TraceID`. `null` turns the header off. A name that OkHttp cannot send changes nothing, and the package logs an error that names the method.
 
 **Java:**
 ```java
@@ -253,7 +253,7 @@ fun getTraceIDHeader(): String?
 ```
 
 ## setStatusHeader
-Sets the name of the header that carries the token fetch status. The default is `Approov-Status`. `null` turns the header off.
+Sets the name of the header that carries the token fetch status. The default is `Approov-Status`. `null` turns the header off. A name that OkHttp cannot send changes nothing, and the package logs an error that names the method.
 
 **Java:**
 ```java
@@ -267,7 +267,7 @@ fun setStatusHeader(header: String?)
 fun getStatusHeader(): String?
 ```
 
-The package sets the header on every request that it processes for one of your API domains, a successful one included. The value is the SDK token fetch status name, unchanged, such as `SUCCESS`, `NO_NETWORK` or `REJECTED`. A secure string outcome never changes it. Each attempt carries the status of its own token fetch.
+The package sets the header on every request that it processes for one of your API domains, a successful one included. The value is the SDK token fetch status name, unchanged, such as `SUCCESS`, `NO_NETWORK` or `INTERNAL_ERROR`. A secure string outcome never changes it. Each attempt carries the status of its own token fetch. The status is information and not proof. Anyone can send or change it, so your backend must not trust a request more because of its status.
 
 The package does not send the header for `UNKNOWN_URL` or `UNPROTECTED_URL`, or for a failure on a host that is not one of your API domains. It does not send it for an excluded request or for a request that is not `https`.
 
@@ -284,7 +284,7 @@ void setLoggingLevel(ApproovLogLevel level)
 fun setLoggingLevel(level: ApproovLogLevel)
 ```
 
-You can set the level at any time. `null` throws `IllegalArgumentException`. The Approov SDK's own logging is not affected. `adb shell setprop log.tag.ApproovService DEBUG` raises any level except `OFF` to `DEBUG` without a rebuild (see [Diagnostics](ADVANCED.md#diagnostics)).
+You can set the level at any time. `null` changes nothing, and the package logs an error that names the method. The Approov SDK's own logging is not affected. `adb shell setprop log.tag.ApproovService DEBUG` raises any level except `OFF` to `DEBUG` without a rebuild (see [Diagnostics](ADVANCED.md#diagnostics)).
 
 ## setBindingHeader
 Sets a binding `header` for [token binding](ADVANCED.md#token-binding). If the header is present on a request, its SHA256 hash is given to Approov, and the issued token carries the matching `pay` claim.
@@ -299,7 +299,7 @@ void setBindingHeader(String header)
 fun setBindingHeader(header: String?)
 ```
 
-The binding header cannot also be a secure string substitution header. Either configuration call throws `IllegalArgumentException` with the message `Header <name> cannot be used for both token binding and secure string substitution`. Header names are compared without regard to case.
+The binding header cannot also be a secure string substitution header. The first setting stays: the later call changes nothing, and the package logs an error that names the method. Header names are compared without regard to case.
 
 ## addSubstitutionHeader
 Adds a `header` whose value is a [secure string](ADVANCED.md#secure-strings) key. The package replaces the value with the secure string.
@@ -320,10 +320,10 @@ fun getSubstitutionHeaders(): Map<String, String>
 
 * `requiredPrefix` handles values with a fixed start, such as "`Bearer `". The value after the prefix is the key. `null` means no prefix.
 * The package looks up only a value that can be a secure string key: 1 to 64 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. It leaves any other value as your app wrote it.
-* `UNKNOWN_KEY` leaves the value as the app wrote it. Any other status than `SUCCESS` replaces the value after the prefix with the status name (`X-Api-Key: REJECTED`).
+* Only a secure string fetch that returns `SUCCESS` changes the value. With any other status, the value stays as your app wrote it, and one `DEBUG` line names the header and the status. To get the reason, your app calls [fetchSecureString](#fetchsecurestring).
 * A secure string is substituted only for a request over `https` whose token fetch returned `SUCCESS` or `UNPROTECTED_URL`. Any other request keeps the placeholder.
 * A secure string that a header cannot carry (anything other than tab and printable ASCII) is not substituted. The placeholder stays, and a warning names the header, never the value.
-* Header names are matched without regard to case. Adding the same header again replaces its configuration. A `null` header throws `IllegalArgumentException`.
+* Header names are matched without regard to case. Adding the same header again replaces its configuration. A `null` header changes nothing, and the package logs an error that names the method.
 * `getSubstitutionHeaders` returns a copy, each header mapped to its required prefix.
 
 ## addSubstitutionQueryParam
@@ -346,10 +346,8 @@ fun getSubstitutionQueryParams(): Map<String, Pattern>
 * The `key` is matched as literal text. Every occurrence of it in the query is substituted, each value looked up as its own key. A `null` key is logged as an error and nothing is added.
 * The status rules are the same as for [addSubstitutionHeader](#addsubstitutionheader).
 * The package inserts a secure string into the URL exactly as the Approov cloud returns it, without URL encoding. A secure string that OkHttp would not carry unchanged (one with `&`, `#`, a tab, CR or LF) is not substituted, and the placeholder stays. Store secure strings with reserved characters URL-encoded.
-* The package substitutes only your app's own query. The query of every redirect target is the server's, also for a redirect to the same URL. So is the query of a follow-up to a redirect target, such as an authenticator retry. It applies also when an interceptor of your app changes the path or the query. The package never looks up its values. Every other attempt has your app's query. This includes the first attempt, and a request that an interceptor of your app sends, also with a changed URL.
-* An interceptor of your app can handle a redirect itself. The package then treats its next request to the scheme, host and port of the `Location` as the redirect target. The package does not substitute the query placeholders of that request.
-* OkHttp can follow a redirect from its `Cache` without a network attempt. The package does not see that redirect, so it treats the query of the next attempt as your app's.
-* An OkHttp `Cache` stores a response under the URL that was sent. If that URL carries a substituted secure string, the cache stores the secret, unless the request says `Cache-Control: no-store`.
+* The package substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of the call. It compares the URLs before any substitution. It never looks up a value in any other URL, such as the URL of a redirect target. There are two limits. When an interceptor of your app sends the call again with another URL, the query stays as your app wrote it. When a network interceptor of your app changes the URL on each attempt, the query stays as your app wrote it after the first attempt.
+* OkHttp can follow a redirect from its `Cache` without a network attempt. The package then takes the redirect target as the first attempt.
 * `getSubstitutionQueryParams` returns a copy, each key mapped to its compiled pattern.
 
 ## addExclusionURLRegex
@@ -443,7 +441,7 @@ String fetchToken(String url) throws ApproovException
 fun fetchToken(url: String): String
 ```
 
-The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. For `REJECTED`, the message also gives the ARC and the rejection reasons that the SDK gives. A network status throws `ApproovNetworkException`, and `REJECTED` throws `ApproovRejectionException`. It may need network access, so do not call it from the UI thread. A configuration change that it reports updates the pins that the client applies.
+The request policy does not apply. Every status other than `SUCCESS` throws an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()` and the message `fetchToken: <status>`. A network status throws `ApproovNetworkException`. A token fetch never returns `REJECTED`: if the app fails attestation, the fetch returns `SUCCESS` with a token that your backend rejects. It may need network access, so do not call it from the UI thread. The package reads the pins after the fetch, and a configuration change that it reports also updates the configuration.
 
 ## fetchSecureString
 Fetches the [secure string](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) with the given `key`, or defines a new one. With `newDef` set to `null`, it looks up the secure string. It returns `null` if no secure string is defined for `key`. With `newDef` not `null`, it defines a secure string for this app instance and returns the new value. An empty `newDef` removes the entry. Never cache the returned string.

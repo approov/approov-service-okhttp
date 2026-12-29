@@ -532,10 +532,9 @@ public class ApproovService {
     /**
      * Sets the header that the Approov token is added on, as well as an optional prefix String (such as
      * "Bearer "). By default the token is provided on "Approov-Token" with no prefix. The header is only
-     * added with a token if the token fetch succeeded. If no token could be obtained and the request policy lets
-     * the request proceed, then the header is sent with an empty token after the prefix, and the status header
-     * carries the reason. The layer sets this header itself on every request it protects, replacing any value
-     * the app put on it.
+     * added if the token fetch succeeded, and then it replaces any value the app put on it. If no token could be
+     * obtained and the request policy lets the request proceed, the package adds no token header and no message
+     * signature, a value that the app set stays as it is, and the status header carries the reason.
      *
      * @param header is the header to place the Approov token on; null or a name that OkHttp cannot send changes
      * nothing and is logged as an error
@@ -605,11 +604,12 @@ public class ApproovService {
     }
 
     /**
-     * Sets the header that carries the Approov token fetch status, such as "SUCCESS", "NO_NETWORK" or "REJECTED".
-     * By default the status is provided on "Approov-Status". The layer sets it on every request that it protects
-     * for an Approov API domain, a successful one included, so that your backend API can see why a request carries
-     * no valid token. It is not sent for UNKNOWN_URL or UNPROTECTED_URL, for a failure on a host that is not an
-     * Approov API domain, for an excluded request, or for a request that is not https.
+     * Sets the header that carries the Approov token fetch status, such as "SUCCESS", "NO_NETWORK" or
+     * "INTERNAL_ERROR". By default the status is provided on "Approov-Status". The layer sets it on every request that
+     * it protects for an Approov API domain, a successful one included, so that your backend API can see why a request
+     * carries no token. It is not sent for UNKNOWN_URL or UNPROTECTED_URL, for a failure on a host that is not an
+     * Approov API domain, for an excluded request, or for a request that is not https. The status is information and
+     * not proof: anyone can send or change it, so a backend must not trust a request more because of its status.
      *
      * @param header is the header to place the Approov token fetch status on, or null to disable the header; a name
      * that OkHttp cannot send changes nothing and is logged as an error
@@ -950,9 +950,9 @@ public class ApproovService {
 
     /**
      * Turns message signing on or off. It is on by default. While it is on, every request that carries the
-     * Approov token header gets the install and the account message signatures, as two members of one Signature
-     * and one Signature-Input header. While it is off, the layer adds no Signature, Signature-Input or
-     * Content-Digest header.
+     * Approov token header gets the install message signature, and the account message signature if the account has
+     * a message signing secret, as members of one Signature and one Signature-Input header. A request without a
+     * token is not signed. While it is off, the layer adds no Signature, Signature-Input or Content-Digest header.
      *
      * @param enabled is true to sign requests, false to send them unsigned
      */
@@ -1257,8 +1257,9 @@ public class ApproovService {
      * likely require network access so may take some time to complete. The request policy does not apply:
      * every status other than SUCCESS throws an ApproovFetchStatusException with the status, as
      * ApproovNetworkException for a network status, where a user initiated retry of the operation should be
-     * allowed, or as ApproovRejectionException for REJECTED. Note that the returned token should NEVER be
-     * cached by your app, you should call this function when it is needed.
+     * allowed. A token fetch never returns REJECTED: if the app fails attestation, the fetch returns SUCCESS with a
+     * token that the backend rejects. Note that the returned token should NEVER be cached by your app, you should
+     * call this function when it is needed.
      *
      * @param url is the full URL (including path) for the token fetch
      * @return String of the fetched token

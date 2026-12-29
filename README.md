@@ -10,7 +10,7 @@ This package adds [Approov](https://www.approov.io) to an Android app that uses 
 
 The package also checks the TLS connection to each of your API domains. A request goes ahead only if both the operating system and the [Managed Trust Roots](https://docs.approov.io/security-configuration/dynamic-pinning/#managed-trust-roots) configuration in your Approov account trust the connection. [Connection validation](ADVANCED.md#connection-validation) has the details.
 
-When a request to one of your API domains gets a token, it carries the token header, the status header and the `install` and `account` signatures. It goes out on a checked connection. [What each request carries](ADVANCED.md#what-each-request-carries) gives the other cases, such as a failed token fetch or a secrets-only domain.
+When a request to one of your API domains gets a token, it carries the token header, the status header and the `install` signature. It also carries the `account` signature if your account has a message signing secret. It goes out on a checked connection. [What each request carries](ADVANCED.md#what-each-request-carries) gives the other cases, such as a failed token fetch or a secrets-only domain.
 
 ## BEFORE YOU START
 
