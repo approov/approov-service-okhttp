@@ -1167,8 +1167,8 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Dynamic Pinning Updates
      *
-     * When pins are updated dynamically to an invalid state via rebuildPins(),
-     * subsequent requests on the same client should fail with a pinning error.
+     * When the SDK gives invalid pins, the token fetch of the next request reads
+     * them, and that request on the same client fails with a pinning error.
      */
     @Test
     public void testDynamicPinningUpdate() throws Exception {
@@ -1181,15 +1181,13 @@ public class ApproovServiceMiniSdkTest {
             assertEquals(200, response.code());
         }
         
-        // 2. Update pins to invalid state
+        // 2. The next pins that the SDK gives are invalid ones; the token fetch of the next request reads them
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"shouldFail\": true}");
-        ApproovService.rebuildPins();
-        
+
         // 3. Failure case (same client, same host, now should fail)
-        try {
-            client.newCall(request).execute();
-            fail("Expected pinning failure after dynamic update");
-        } catch (IOException e) {
+        try (Response response = client.newCall(request).execute()) {
+            fail("Expected pinning failure after dynamic update, got " + response.code());
+        } catch (javax.net.ssl.SSLPeerUnverifiedException e) {
             // Expected
         }
     }
@@ -2098,7 +2096,9 @@ public class ApproovServiceMiniSdkTest {
                     return null;
                 return response.request().newBuilder().header("Authorization", "Bearer second").build();
             }));
-        Request request = new Request.Builder().url(getTargetURL()).header("Authorization", "Bearer first").build();
+        // a network interceptor sees the body before OkHttp decompresses it, so the echo is asked for without gzip
+        Request request = new Request.Builder().url(getTargetURL()).header("Authorization", "Bearer first")
+            .header("Accept-Encoding", "identity").build();
         try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, attempts.get());

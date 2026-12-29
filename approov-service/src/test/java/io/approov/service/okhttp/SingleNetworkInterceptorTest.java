@@ -669,7 +669,8 @@ public class SingleNetworkInterceptorTest {
 
     @Test
     public void aPlainRequestWithAnUpgradeHeaderGetsTheToken() throws Exception {
-        startLocal(false, b -> b);
+        // OkHttp leaves the Upgrade header out on HTTP/2, so the request goes over HTTP/1.1
+        startLocal(false, b -> b.protocols(Collections.singletonList(okhttp3.Protocol.HTTP_1_1)));
         local.server.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder().url(local.server.url("/upgrade"))
                 .header("Upgrade", "websocket").build();
@@ -679,6 +680,7 @@ public class SingleNetworkInterceptorTest {
         }
         RecordedRequest recorded = local.server.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull(recorded);
+        assertTrue(recorded.getRequestLine(), recorded.getRequestLine().endsWith("HTTP/1.1"));
         assertEquals("websocket", recorded.getHeader("Upgrade"));
         assertNotNull("the request is protected like any other", recorded.getHeader("Approov-Token"));
         assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));

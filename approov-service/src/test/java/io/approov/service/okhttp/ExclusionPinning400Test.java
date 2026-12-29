@@ -38,8 +38,8 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * Exclusions are the only way to make the layer skip a request, and an excluded request is not pinned. The layer
- * reads new pins only when a token fetch reports a configuration change, and an excluded request makes no token
- * fetch, so pinning it could make its host unreachable after a pin change. The server here is trusted by the OS but
+ * reads new pins only after a token fetch, and an excluded request makes no token fetch, so pinning it could make
+ * its host unreachable after a pin change. The server here is trusted by the OS but
  * does not match the Approov pins for its host.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -96,21 +96,27 @@ public class ExclusionPinning400Test {
     }
 
     @Test
-    public void anExclusionAddedWhileACallIsInFlightDoesNotApplyToThatCall() throws Exception {
-        // the exclusions are read at the first attempt of a call; a redirect to an excluded path in the same call
-        // is still processed and pinned, so it fails the pin check
+    public void anExclusionAddedWhileACallIsInFlightAppliesToItsNextAttempt() throws Exception {
+        // each attempt reads the exclusions; a redirect to a path that is excluded after the first attempt is sent
+        // untouched and without the pin check, so the server that fails the Approov pins receives it
         ApproovService.addExclusionURLRegex("/start$");
         fixture.server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/later"));
+        fixture.server.enqueue(new MockResponse().setBody("ok"));
         ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             ApproovService.addExclusionURLRegex("/later$");
             return response;
         }));
         try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
-            fail("the redirect must fail the pin check, got " + response.code());
-        } catch (SSLPeerUnverifiedException expected) {
-            // as expected
+            assertEquals("the excluded redirect is sent without the pin check", 200, response.code());
         }
-        assertEquals("only the excluded first attempt was sent", 1, fixture.server.getRequestCount());
+        assertEquals("both attempts were sent", 2, fixture.server.getRequestCount());
+        fixture.server.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest later = fixture.server.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(later);
+        assertEquals("/later", later.getPath());
+        LocalHttpsFixture.assertNoApproovHeaders(later);
+        assertEquals("no token fetch for an excluded attempt: " + sdk.snapshot(), 0,
+                sdk.count("fetchApproovTokenAndWait"));
     }
 }

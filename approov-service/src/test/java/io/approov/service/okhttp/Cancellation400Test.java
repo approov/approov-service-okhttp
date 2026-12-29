@@ -132,12 +132,23 @@ public class Cancellation400Test {
 
     @Test
     public void aCallCanceledAfterTheLastFetchIsNotSent() throws Exception {
-        // localhost has no pins, so the pin check reads them after the fetches and before the attempt is sent
+        // localhost has no pins, so the pin check reads them after the fetches and before the attempt is sent; the
+        // pins are also read right after the token fetch, so the call is canceled only at a read after the secure
+        // string fetch, which is the read of the pin check
+        java.util.concurrent.atomic.AtomicBoolean secureStringFetched = new java.util.concurrent.atomic.AtomicBoolean();
         RecordingSdk.install(new RecordingSdk() {
+            @Override
+            public Approov.TokenFetchResult fetchSecureStringAndWait(String key, String newDefinition) {
+                Approov.TokenFetchResult result = super.fetchSecureStringAndWait(key, newDefinition);
+                secureStringFetched.set(true);
+                return result;
+            }
+
             @Override
             public Map<String, List<String>> getPins(String pinType) {
                 Map<String, List<String>> pins = super.getPins(pinType);
-                cancel();
+                if (secureStringFetched.get())
+                    cancel();
                 return pins;
             }
         });

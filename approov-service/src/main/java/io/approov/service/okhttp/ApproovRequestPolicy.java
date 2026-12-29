@@ -38,7 +38,8 @@ public enum ApproovRequestPolicy {
     /**
      * A token fetch failure status fails the request, which is not sent. NO_NETWORK, POOR_NETWORK,
      * UNTRUSTED_NETWORK and CAPTIVE_PORTAL fail it with ApproovNetworkException, which an app can retry, and every
-     * other failure status with ApproovFetchStatusException, each carrying the status. NO_APPROOV_SERVICE never fails a request: it goes ahead as under ALWAYS_PROCEED.
+     * other failure status with ApproovFetchStatusException, each carrying the status. NO_APPROOV_SERVICE never
+     * fails a request: it goes ahead as under ALWAYS_PROCEED.
      */
     CLOSE_FAILURE
 }

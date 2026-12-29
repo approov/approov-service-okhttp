@@ -88,14 +88,16 @@ public class CanonicalMessages370Test {
         // host only
         ApproovService.setRequestPolicy(ApproovRequestPolicy.CLOSE_FAILURE);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
-                + " \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARC0\", \"rejectionReasons\": \"root\"}}");
+                + " \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"ARC0\","
+                + " \"rejectionReasons\": \"root\"}}");
         Request request = new Request.Builder()
                 .url(fixture.protectedServer.url("/users/someone?email=someone@example.com").newBuilder()
                         .username("user").password("pass").fragment("part").build()).build();
         try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
-            fail("CLOSE_FAILURE must fail the request on REJECTED, got " + response.code());
-        } catch (ApproovRejectionException e) {
-            assertEquals("Approov token fetch for localhost: REJECTED: ARC0 root", e.getMessage());
+            fail("CLOSE_FAILURE must fail the request on INTERNAL_ERROR, got " + response.code());
+        } catch (ApproovFetchStatusException e) {
+            assertSame(Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
+            assertEquals("Approov token fetch for localhost: INTERNAL_ERROR", e.getMessage());
             assertFalse(e.getMessage(), e.getMessage().contains("someone"));
             assertFalse(e.getMessage(), e.getMessage().contains("pass"));
         }

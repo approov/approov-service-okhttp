@@ -48,8 +48,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  * silently drops from a URL (tab, LF, FF, CR) make a value unusable the same way;
  * OkHttp percent-encodes a non-ASCII or DEL value there, which the backend
  * decodes, so such a value is substituted. A token prefix that a header cannot
- * carry is the app's configuration error and fails the request with an
- * ApproovException naming the header, without quoting the value.
+ * carry is never set: the requests keep the earlier token header and prefix, and
+ * the prefix is in no log line.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -118,11 +118,6 @@ public class HeaderValueCharset370Test {
                 for (Throwable t = item.throwable; t != null; t = t.getCause())
                     assertFalse(what + ": logged " + t, String.valueOf(t.getMessage()).contains(text));
         }
-    }
-
-    private static void assertNeverQuoted(String what, Throwable e, String text) {
-        for (Throwable t = e; t != null; t = t.getCause())
-            assertFalse(what + ": quoted in " + t, String.valueOf(t.getMessage()).contains(text));
     }
 
     @Test
@@ -199,22 +194,26 @@ public class HeaderValueCharset370Test {
     }
 
     @Test
-    public void tokenPrefixAHeaderCannotCarryFailsTheRequestWithoutQuotingIt() throws Exception {
+    public void tokenPrefixAHeaderCannotCarryIsNeverSetAndNeverLogged() throws Exception {
+        ApproovService.setTokenHeader("X-Token", "Bearer ");
+        ShadowLog.reset();
         ApproovService.setTokenHeader("Authorization", "BeareréPREFIXMARK ");
+        assertEquals("X-Token", ApproovService.getTokenHeader());
+        assertEquals("Bearer ", ApproovService.getTokenPrefix());
         for (ApproovRequestPolicy policy : POLICIES) {
             ApproovService.setRequestPolicy(policy);
             for (boolean enqueued : new boolean[] {true, false}) {
                 String what = policy + (enqueued ? " enqueue" : " execute");
-                ShadowLog.reset();
-                ApproovException e = RequestPathProbe.assertFailure(what,
-                        probe.run(new Request.Builder().url(fixture.server.url("/p")).build(), enqueued),
-                        ApproovException.class);
-                assertEquals(what, "Approov header Authorization: invalid character in value", e.getMessage());
-                assertNull(what + ": no cause", e.getCause());
-                assertNeverQuoted(what, e, "PREFIXMARK");
+                fixture.server.enqueue(new MockResponse().setBody("ok"));
+                RequestPathProbe.assertOk(what,
+                        probe.run(new Request.Builder().url(fixture.server.url("/p")).build(), enqueued));
+                RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
+                String token = recorded.getHeader("X-Token");
+                assertTrue(what + ": the earlier header and prefix: " + token,
+                        (token != null) && token.startsWith("Bearer ") && (token.length() > "Bearer ".length()));
+                assertNull(what + ": not on the header of the bad setting", recorded.getHeader("Authorization"));
                 assertNeverLogged(what, "PREFIXMARK");
             }
         }
-        assertEquals(0, fixture.server.getRequestCount());
     }
 }

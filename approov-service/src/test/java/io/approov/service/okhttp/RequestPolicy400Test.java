@@ -251,7 +251,8 @@ public class RequestPolicy400Test {
         two.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         two.a.enqueue(new MockResponse().setBody("must-not-be-sent"));
         IOException failure = failed(client, two.a.url("/first"));
-        assertTrue("the redirect fails under CLOSE_FAILURE: " + failure, failure instanceof ApproovFetchStatusException);
+        assertTrue("the redirect fails under CLOSE_FAILURE: " + failure,
+                failure instanceof ApproovFetchStatusException);
         assertTrue(changed.get());
         assertEquals("the redirect is not sent", 1, two.a.getRequestCount());
 
