@@ -23,7 +23,7 @@ Then follow the steps below. Each step makes the next one possible:
 
 1. [Add the dependency](#adding-the-dependency). This gives your app `ApproovService`.
 2. [Initialize](#initializing) `ApproovService` with your Approov config string. This turns on Approov protection.
-3. [Make your requests](#making-requests) through the client from `ApproovService`. Your requests to your API domains then carry a token.
+3. [Add the Approov network interceptor](#making-requests) to your OkHttp client. Your requests to your API domains then carry a token.
 4. [Look in the debug log](ADVANCED.md#diagnostics) to see that each request gets a token.
 5. [Register your app and check tokens on your backend](#next-steps). Until your backend checks the token, your API is not protected.
 
@@ -55,7 +55,7 @@ Next, [initialize the package](#initializing).
 
 ## INITIALIZING
 
-Initialize `ApproovService` once, when your app starts, with your Approov config string. Do this in the `onCreate` method of your `Application` class. If your app sends a request through the client from `ApproovService` before `initialize`, the request goes out without Approov protection.
+Initialize `ApproovService` once, when your app starts, with your Approov config string. Do this in the `onCreate` method of your `Application` class. If your app sends a request through a client with the Approov interceptor before `initialize`, the request goes out without Approov protection.
 
 ```kotlin
 import io.approov.service.okhttp.ApproovService
@@ -102,32 +102,77 @@ It looks like this made-up example: `#your-account#AbCdEfGh0123456789AbCdEfGh012
 
 The Approov config string is the same for every app in your account, and it is not a secret. You can keep it in your source code or deliver it with your app's configuration. The whole value must reach the app unchanged, including its punctuation.
 
-When the package is initialized, [make your requests](#making-requests) through its client.
+When the package is initialized, [make your requests](#making-requests) through a client with its interceptor.
 
 ## MAKING REQUESTS
 
-Use the client from `ApproovService` for the API calls you want to protect:
+Add the Approov network interceptor to each `OkHttpClient` that sends requests to your API. Add it once, with `addNetworkInterceptor`, after your own network interceptors. It then runs last, immediately before each request is sent.
 
 ```kotlin
-val client = ApproovService.getOkHttpClient()
+val client = OkHttpClient.Builder()
+    .connectTimeout(5, TimeUnit.SECONDS)
+    .addNetworkInterceptor(ApproovService.networkInterceptor())
+    .build()
 ```
 
 <details>
 <summary>Java</summary>
 
 ```java
-OkHttpClient client = ApproovService.getOkHttpClient();
+OkHttpClient client = new OkHttpClient.Builder()
+    .connectTimeout(5, TimeUnit.SECONDS)
+    .addNetworkInterceptor(ApproovService.networkInterceptor())
+    .build();
 ```
 </details>
 
-If your app builds its own OkHttp client, for example to set timeouts or add interceptors, give its builder to `ApproovService` before you get the client. The Approov network interceptor runs last, after yours, just before each request is sent.
+A client from `client.newBuilder()` keeps the interceptor. Do not add it again. A client with more than one Approov interceptor fails each request.
+
+### Retrofit
+
+Give the client to Retrofit:
 
 ```kotlin
-ApproovService.setOkHttpClientBuilder(
-    OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
-)
-val client = ApproovService.getOkHttpClient()
+val retrofit = Retrofit.Builder()
+    .baseUrl("https://api.example.com/")
+    .client(client)
+    .build()
 ```
+
+<details>
+<summary>Java</summary>
+
+```java
+Retrofit retrofit = new Retrofit.Builder()
+    .baseUrl("https://api.example.com/")
+    .client(client)
+    .build();
+```
+</details>
+
+### gRPC
+
+Give the client to a Wire `GrpcClient`:
+
+```kotlin
+val grpcClient = GrpcClient.Builder()
+    .client(client)
+    .baseUrl("https://api.example.com/")
+    .build()
+```
+
+<details>
+<summary>Java</summary>
+
+```java
+GrpcClient grpcClient = new GrpcClient.Builder()
+    .client(client)
+    .baseUrl("https://api.example.com/")
+    .build();
+```
+</details>
+
+grpc-java does not take an `OkHttpClient`, so the interceptor cannot protect its calls.
 
 ## CUSTOMIZING THE BEHAVIOUR
 

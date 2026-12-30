@@ -13,7 +13,7 @@ import io.approov.service.okhttp.ApproovService
 
 ## Requests and exceptions
 
-A request sent through an `OkHttpClient` from `getOkHttpClient` gets what [what each request carries](ADVANCED.md#what-each-request-carries) describes. When its token fetch returns a failure status, it goes ahead, unless the [request decider](#setrequestdecider) of your app stops it.
+A request sent through an `OkHttpClient` with the [network interceptor](#networkinterceptor) gets what [what each request carries](ADVANCED.md#what-each-request-carries) describes. When its token fetch returns a failure status, it goes ahead, unless the [request decider](#setrequestdecider) of your app stops it.
 
 Only an `IOException` ever reaches `execute()` or `Callback.onFailure`, and nothing is rethrown on OkHttp's dispatcher thread. These exceptions can reach your code from a request:
 
@@ -23,6 +23,7 @@ Only an `IOException` ever reaches `execute()` or `Callback.onFailure`, and noth
 * An `ApproovException` when the Approov SDK throws while the request is processed. Its cause is the SDK's exception, and its message is `Wrapped <exception class>: <exception message>`.
 * An `ApproovException` when a token or trace ID from the SDK has a character that a header cannot carry. The message names the header and never quotes the value. A configuration method never sets a header name or a token prefix that OkHttp cannot send.
 * An `ApproovException` with the message `Approov interceptor added as an application interceptor: use addNetworkInterceptor`, if you add the [network interceptor](#networkinterceptor) with `addInterceptor`.
+* An `ApproovException` whose message says that the `OkHttpClient` has more than one Approov interceptor, if a client has the [network interceptor](#networkinterceptor) more than once. The server receives nothing.
 
 A secure string outcome never fails a request. Signing never fails a request.
 
@@ -100,46 +101,8 @@ fun isApproovEnabled(): Boolean
 
 `isApproovEnabled()` is the same method under another name.
 
-## getOkHttpClient
-Gets an `OkHttpClient` with Approov protection. The client adds the Approov headers, substitutes secure strings, signs requests and checks the connection of each request it protects.
-
-**Java:**
-```Java
-OkHttpClient getOkHttpClient()
-OkHttpClient getOkHttpClient(String builderName)
-```
-
-**Kotlin:**
-```kotlin
-fun getOkHttpClient(): OkHttpClient
-fun getOkHttpClient(builderName: String): OkHttpClient
-```
-
-The client is built from a copy of the builder that you set with [setOkHttpClientBuilder](#setokhttpclientbuilder). It is built the first time you ask for it, and is cached until the builder changes. Your builder does not change. You can get the client at any time, including before `initialize`. Its requests are protected from the time that `initialize` turns on protection.
-
-A pin failure fails only that request. The connection is not closed, so other hosts that OkHttp has merged onto the same HTTP/2 connection are not affected.
-
-## setOkHttpClientBuilder
-Sets the `OkHttpClient.Builder` used to build the client, so that you can add your own interceptors and properties. It takes effect on the next `getOkHttpClient` call.
-
-**Java:**
-```Java
-void setOkHttpClientBuilder(OkHttpClient.Builder builder)
-void setOkHttpClientBuilder(String builderName, OkHttpClient.Builder builder)
-```
-
-**Kotlin:**
-```kotlin
-fun setOkHttpClientBuilder(builder: OkHttpClient.Builder)
-fun setOkHttpClientBuilder(builderName: String, builder: OkHttpClient.Builder)
-```
-
-`getOkHttpClient` adds one Approov network interceptor to the builder, after it removes any Approov interceptor that is already on it. The Approov interceptor is the last network interceptor, so it runs immediately before each network attempt is sent. The package adds no application interceptor.
-
-So your interceptors, at the application layer and at the network layer, see each request without the Approov headers, the secure strings or the signatures. Each response carries the request as the Approov interceptor received it. `Response.request()` and `Response.networkResponse().request()` show the request without the changes of the package, and an OkHttp `Cache` never stores them.
-
 ## networkInterceptor
-Gets a new Approov interceptor for an `OkHttpClient` that your app builds itself, for example when a library builds the client.
+Gets a new Approov network interceptor. It is the only way to add Approov protection to an `OkHttpClient`. The interceptor adds the Approov headers, substitutes secure strings, signs requests and checks the connection of each request it protects. The package does not build or keep an `OkHttpClient`.
 
 **Java:**
 ```Java
@@ -151,7 +114,7 @@ Interceptor networkInterceptor()
 fun networkInterceptor(): Interceptor
 ```
 
-Add it once with `addNetworkInterceptor`, as the last network interceptor on the builder:
+Add it to each client that your app builds, once, with `addNetworkInterceptor`, as the last network interceptor:
 
 ```kotlin
 val client = OkHttpClient.Builder()
@@ -160,6 +123,15 @@ val client = OkHttpClient.Builder()
     .addNetworkInterceptor(ApproovService.networkInterceptor())
     .build()
 ```
+
+* You can add it before `initialize`. Its requests are protected from the time that `initialize` turns on protection. A call to `networkInterceptor()` before `initialize` logs one warning.
+* It works in more than one client.
+* If a client has the Approov interceptor more than once, each request fails with an `ApproovException`, and the server receives nothing. A client from `client.newBuilder()` keeps the interceptor, so do not add it again.
+* If you add it with `addInterceptor`, each request fails with an `ApproovException`.
+
+Your application interceptors, and the network interceptors before it, see each request without the Approov headers, the secure strings or the signatures. A network interceptor that runs after it sees the token and the secure strings, and a change that it makes can break the signature. Each response carries the request as the Approov interceptor received it. `Response.request()` and `Response.networkResponse().request()` show the request without the changes of the package, and an OkHttp `Cache` never stores them.
+
+A pin failure fails only that request. The connection is not closed, so other hosts that OkHttp has merged onto the same HTTP/2 connection are not affected.
 
 OkHttp does not run network interceptors for a WebSocket upgrade or for a response that it serves fully from its cache. Those requests get no Approov processing.
 

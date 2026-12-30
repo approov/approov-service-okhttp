@@ -1,8 +1,8 @@
 # Advanced Options
 
-The `approov-service-okhttp` package works through the `OkHttpClient` that you get from `ApproovService`. After you call `initialize` with your Approov config string, the package adds an Approov token to each request to your API domains. The token is a signed JWT that provides proof of attestation, which your backend can check.
+The `approov-service-okhttp` package works through the Approov network interceptor that you add to your `OkHttpClient`. After you call `initialize` with your Approov config string, the package adds an Approov token to each request to your API domains. The token is a signed JWT that provides proof of attestation, which your backend can check.
 
-A standard integration of the Approov Package for OkHttp needs nothing from this document. You add the dependency, initialize, and use the client, as the [README](README.md) shows. The options below change the defaults. You can find every method used in this document in [REFERENCE.md](REFERENCE.md).
+A standard integration of the Approov Package for OkHttp needs nothing from this document. You add the dependency, initialize, and add the interceptor to your client, as the [README](README.md) shows. The options below change the defaults. You can find every method used in this document in [REFERENCE.md](REFERENCE.md).
 
 | What you need | Read |
 | :--- | :--- |
@@ -184,9 +184,9 @@ if (ApproovService.isApproovServiceEnabled() && ApproovService.isApproovProtecti
 * `isApproovServiceEnabled()` is `true` once any `initialize` succeeded, bypass mode included.
 * `isApproovProtectionEnabled()` is `true` once the SDK is initialized. It is `false` before `initialize` and in bypass mode.
 
-In bypass mode, and before any `initialize`, requests through the client go out with no Approov processing. There is no token, signature, secure string or Approov connection check, only OS trust. The methods that call the SDK throw `ApproovException` without calling it. You can also use bypass mode as a feature flag, or while your app fetches the Approov config string remotely. A later `initialize` with the Approov config string turns Approov on, and clients you already got protect their requests from then on. Once protection is on, the package ignores an `initialize` with an empty string.
+In bypass mode, and before any `initialize`, requests through a client with the interceptor go out with no Approov processing. There is no token, signature, secure string or Approov connection check, only OS trust. The methods that call the SDK throw `ApproovException` without calling it. You can also use bypass mode as a feature flag, or while your app fetches the Approov config string remotely. A later `initialize` with the Approov config string turns Approov on, and clients that already have the interceptor protect their requests from then on. Once protection is on, the package ignores an `initialize` with an empty string.
 
-`initialize` never resets your configuration. This covers the header names and the prefix, the binding header, the substitutions and the exclusions. It also covers the request decider, the signing switch, the logging level and the client builders. Configure immediately next to `initialize`. You can also configure before it. A setting applies to requests sent after you make it.
+`initialize` never resets your configuration. This covers the header names and the prefix, the binding header, the substitutions and the exclusions. It also covers the request decider, the signing switch and the logging level. Configure immediately next to `initialize`. You can also configure before it. A setting applies to requests sent after you make it.
 
 When the SDK initializes, `initialize` logs `initialize: Approov protection enabled` at `INFO`. In bypass mode it logs `initialize: bypass mode, Approov protection not active` at `INFO`.
 

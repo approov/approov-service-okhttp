@@ -36,13 +36,27 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - The network statuses are `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK` and `CAPTIVE_PORTAL`. The SDK 4.0 has no `MITM_DETECTED`.
 - 3.7.x substituted every occurrence of a substitution query parameter. 4.0.0 substitutes only the first occurrence. An app that sends several keys gives each its own name.
 - `setStaleProtectionRefreshPeriod` is removed. Remove the call.
+- `getOkHttpClient` and `setOkHttpClientBuilder` are removed. The package does not build an `OkHttpClient`. Add the Approov network interceptor to your own client:
+
+  ```java
+  // 3.7.x
+  ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS));
+  OkHttpClient client = ApproovService.getOkHttpClient();
+
+  // 4.0.0
+  OkHttpClient client = new OkHttpClient.Builder()
+      .connectTimeout(5, TimeUnit.SECONDS)
+      .addNetworkInterceptor(ApproovService.networkInterceptor())
+      .build();
+  ```
+
 - `getMessageSignature`, `setApproovHeader`, `getApproovTokenHeader`, `getApproovTokenPrefix`, `setApproovTraceIDHeader` and `getApproovTraceIDHeader` are removed. Use `setTokenHeader`, `getTokenHeader`, `getTokenPrefix`, `setTraceIDHeader` and `getTraceIDHeader`.
 
 ### Added
 - `ApproovService.setRequestDecider`, with `ApproovRequestDecider`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. The function of your app decides if a network attempt goes ahead.
 - `ApproovService.setStatusHeader` and `getStatusHeader`. The `Approov-Status` header carries the token fetch status of each protected request.
 - `ApproovService.setMessageSigningEnabled` and `isMessageSigningEnabled`.
-- `ApproovService.networkInterceptor()` returns an Approov interceptor for an `OkHttpClient` that your app builds. Add it last with `addNetworkInterceptor`.
+- `ApproovService.networkInterceptor()` returns the Approov interceptor for an `OkHttpClient` that your app builds. Add it once and last with `addNetworkInterceptor`. A client that has it more than once fails each request with an `ApproovException`.
 
 ### Changed
 - Only the first value of a repeated substitution header is substituted. The other values stay as your app wrote them, in the same order.
@@ -70,7 +84,6 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 - The signed target URI leaves out the user info (`user:password@`).
 - A request body that the package can read twice gets a `Content-Digest`, also when its length is unknown. A duplex body gets none.
 - The package reads the pins after every token fetch, and after a secure string or custom JWT fetch that reports a configuration change.
-- `getOkHttpClient` builds its client from a copy of your builder, and does not change your builder.
 - The package no longer has R8 rules for the Approov SDK, because the SDK AAR has its own.
 
 ## [3.7.2] - 2026-12-07
