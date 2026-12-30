@@ -148,6 +148,10 @@ dependencies {
     // local HTTPS server for the request-before-initialize and bypass pinning tests
     testImplementation "com.squareup.okhttp3:mockwebserver:${okhttpTestVersion}"
     testImplementation 'androidx.test:core:1.6.1'
+    // libraries that take an OkHttpClient, for the tests of a client with the Approov network interceptor only;
+    // the package itself does not depend on them, and the OkHttp version above is kept for the tests
+    testImplementation 'com.squareup.retrofit2:retrofit:3.0.0'
+    testImplementation 'com.squareup.wire:wire-grpc-client-jvm:4.9.9'
 }
 
 def releaseAar = layout.buildDirectory.file('outputs/aar/approov-service-release.aar')
