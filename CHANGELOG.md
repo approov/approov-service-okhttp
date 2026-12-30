@@ -50,6 +50,21 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
       .build();
   ```
 
+- There is no 4.0 package for Retrofit. If your app uses `io.approov:service.retrofit`, replace it with `io.approov:service.okhttp`, change the import to `io.approov.service.okhttp.ApproovService`, and give your client to Retrofit:
+
+  ```kotlin
+  // 3.7.x
+  val retrofit = ApproovService.getRetrofit(retrofitBuilder)
+
+  // 4.0.0
+  val client = OkHttpClient.Builder()
+      .addNetworkInterceptor(ApproovService.networkInterceptor())
+      .build()
+  val retrofit = retrofitBuilder.client(client).build()
+  ```
+
+  The other changes of this list apply too.
+
 - `getMessageSignature`, `setApproovHeader`, `getApproovTokenHeader`, `getApproovTokenPrefix`, `setApproovTraceIDHeader` and `getApproovTraceIDHeader` are removed. Use `setTokenHeader`, `getTokenHeader`, `getTokenPrefix`, `setTraceIDHeader` and `getTraceIDHeader`.
 
 ### Added
