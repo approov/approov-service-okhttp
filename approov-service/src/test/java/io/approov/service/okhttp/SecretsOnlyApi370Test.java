@@ -97,6 +97,7 @@ public class SecretsOnlyApi370Test {
         server.shutdown();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     /**
@@ -122,12 +123,13 @@ public class SecretsOnlyApi370Test {
                 + "\"pins\": {\"public-key-sha256\": {" + pins + "}},"
                 + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         ApproovService.reset();
+        TestClient.reset();
         // the SDK was reset above, so that it takes this scenario's pins
         ApproovService.initialize(context, CONFIG);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
                 .sslSocketFactory(clientHandshake.sslSocketFactory(), clientHandshake.trustManager()));
     }
 
@@ -138,7 +140,7 @@ public class SecretsOnlyApi370Test {
 
     private RecordedRequest sendAndTake() throws Exception {
         server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
+        try (Response response = TestClient.get().newCall(request()).execute()) {
             assertEquals(200, response.code());
         }
         return server.takeRequest(5, TimeUnit.SECONDS);
@@ -146,7 +148,7 @@ public class SecretsOnlyApi370Test {
 
     private void assertPinningFails() throws Exception {
         server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
+        try (Response response = TestClient.get().newCall(request()).execute()) {
             fail("a wrong pin must fail the connection, got " + response.code());
         } catch (SSLPeerUnverifiedException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("localhost"));

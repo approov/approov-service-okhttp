@@ -50,8 +50,9 @@ public class StatusHeader400Test {
     private void start() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -59,6 +60,7 @@ public class StatusHeader400Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private static RecordedRequest send(OkHttpClient client, HttpUrl url, MockWebServer server) throws Exception {
@@ -72,7 +74,7 @@ public class StatusHeader400Test {
     }
 
     private RecordedRequest sendProtected() throws Exception {
-        return send(ApproovService.getOkHttpClient(), fixture.protectedServer.url("/p"), fixture.protectedServer);
+        return send(TestClient.get(), fixture.protectedServer.url("/p"), fixture.protectedServer);
     }
 
     @Test
@@ -133,7 +135,7 @@ public class StatusHeader400Test {
     @Test
     public void noStatusHeaderForUnknownUrlUnprotectedUrlAnUnlistedHostOrAnExcludedRequest() throws Exception {
         start();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
 
         // UNKNOWN_URL: a host not added to Approov
         RecordedRequest recorded = send(client, fixture.otherUrl("/unknown"), fixture.otherServer);
@@ -159,7 +161,7 @@ public class StatusHeader400Test {
     public void aRetriedAttemptCarriesTheStatusOfItsOwnFetch() throws Exception {
         start();
         // the first attempt succeeds and gets a 401; the Authenticator retry fetches again and gets NO_NETWORK
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().authenticator((route, response) -> {
+        TestClient.setBuilder(fixture.trustingBuilder().authenticator((route, response) -> {
             if (response.priorResponse() != null)
                 return null;
             TwoProtectedOrigins.nextStatus("fetchApproovToken", "NO_NETWORK");
@@ -167,7 +169,7 @@ public class StatusHeader400Test {
         }));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/retry")).build()).execute()) {
             assertEquals(200, response.code());
         }

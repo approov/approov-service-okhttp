@@ -79,10 +79,11 @@ public class HeaderValueCharset370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         // app instance secure strings: the SDK returns a new definition unchanged
         for (int i = 0; i < UNSAFE_VALUES.length; i++)
             assertEquals(UNSAFE_VALUES[i], ApproovService.fetchSecureString("unsafe-" + i, UNSAFE_VALUES[i]));
@@ -99,6 +100,7 @@ public class HeaderValueCharset370Test {
         probe.close();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private static boolean logged(int level, String text) {

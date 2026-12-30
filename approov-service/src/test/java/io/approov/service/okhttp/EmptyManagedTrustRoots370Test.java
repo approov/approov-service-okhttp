@@ -59,6 +59,7 @@ public class EmptyManagedTrustRoots370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -66,6 +67,7 @@ public class EmptyManagedTrustRoots370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -78,12 +80,12 @@ public class EmptyManagedTrustRoots370Test {
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": " + own
                 + ((managed == null) ? "" : ", \"*\": " + managed) + "}}}}}");
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     private int get() throws Exception {
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/v1/items")).build()).execute()) {
             return response.code();
         }

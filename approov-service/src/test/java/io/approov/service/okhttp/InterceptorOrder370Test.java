@@ -68,6 +68,7 @@ public class InterceptorOrder370Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         TestSigning.install();
@@ -76,22 +77,23 @@ public class InterceptorOrder370Test {
             seenHeaders.add(chain.request().headers());
             return chain.proceed(chain.request());
         };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(logger));
+        TestClient.setBuilder(fixture.trustingBuilder().addNetworkInterceptor(logger));
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @Test
     public void approovNetworkInterceptorsComeLast() {
-        List<Interceptor> network = ApproovService.getOkHttpClient().networkInterceptors();
+        List<Interceptor> network = TestClient.get().networkInterceptors();
         assertEquals("the app's interceptor and Approov's one: " + network, 2, network.size());
         assertFalse("first is the app's: " + network.get(0), network.get(0) instanceof ApproovInterceptor);
         assertTrue("second: " + network.get(1), network.get(1) instanceof ApproovInterceptor);
-        for (Interceptor application : ApproovService.getOkHttpClient().interceptors())
+        for (Interceptor application : TestClient.get().interceptors())
             assertFalse("no Approov application interceptor: " + application, application instanceof ApproovInterceptor);
     }
 
@@ -103,7 +105,7 @@ public class InterceptorOrder370Test {
 
         Request request = new Request.Builder().url(fixture.protectedServer.url("/start"))
                 .header("Api-Key", PLACEHOLDER).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 
@@ -138,8 +140,8 @@ public class InterceptorOrder370Test {
     @Test
     public void theAppsOwnBuilderIsLeftUnchanged() {
         OkHttpClient.Builder builder = fixture.trustingBuilder();
-        ApproovService.setOkHttpClientBuilder(builder);
-        ApproovService.getOkHttpClient();
+        TestClient.setBuilder(builder);
+        TestClient.get();
         for (Interceptor interceptor : builder.interceptors())
             assertFalse("the app's builder: " + interceptor, interceptor instanceof ApproovInterceptor);
         for (Interceptor interceptor : builder.networkInterceptors())

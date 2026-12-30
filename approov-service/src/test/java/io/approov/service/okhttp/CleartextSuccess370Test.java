@@ -70,6 +70,7 @@ public class CleartextSuccess370Test {
         cleartext = new MockWebServer();
         cleartext.start(InetAddress.getByName("localhost"), 0);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
         sdk = new RecordingSdk() {
             @Override
@@ -80,7 +81,7 @@ public class CleartextSuccess370Test {
         RecordingSdk.install(sdk);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -88,6 +89,7 @@ public class CleartextSuccess370Test {
         cleartext.shutdown();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -100,7 +102,7 @@ public class CleartextSuccess370Test {
             HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
             int secureStringFetches = sdk.count("fetchSecureStringAndWait");
             int tokenFetches = sdk.count("fetchApproovTokenAndWait");
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
                 assertEquals(what, 200, response.code());
             }
@@ -131,7 +133,7 @@ public class CleartextSuccess370Test {
                         + " \"response\": {\"status\": \"" + status + "\"}}");
             cleartext.enqueue(new MockResponse().setBody("ok"));
             HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
                 assertEquals(status, 200, response.code());
             }

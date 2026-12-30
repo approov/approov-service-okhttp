@@ -82,12 +82,13 @@ public class SecureStringStatusEvidence370Test {
     private void start(String extraScenario) throws Exception {
         fixture = new TwoOriginFixture(extraScenario, true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = new StatusSdk();
         RecordingSdk.install(sdk);
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -95,6 +96,7 @@ public class SecureStringStatusEvidence370Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -127,7 +129,7 @@ public class SecureStringStatusEvidence370Test {
     }
 
     private RecordedRequest send(Request request) throws Exception {
-        return send(ApproovService.getOkHttpClient(), request);
+        return send(TestClient.get(), request);
     }
 
     // a token-protected request whose secure string fetches return the status carries the expected value in
@@ -237,7 +239,7 @@ public class SecureStringStatusEvidence370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", fixture.otherUrl("/landing")));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
+        try (Response response = TestClient.get().newCall(request()).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -256,7 +258,7 @@ public class SecureStringStatusEvidence370Test {
             sdk.status = fetchStatus;
             return chain.proceed(chain.request());
         };
-        OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
+        OkHttpClient.Builder builder = TestClient.get().newBuilder();
         builder.networkInterceptors().add(0, hold);
         return builder.build();
     }
@@ -303,7 +305,7 @@ public class SecureStringStatusEvidence370Test {
                     "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"UNKNOWN_URL\"}}");
             return chain.proceed(chain.request());
         };
-        OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
+        OkHttpClient.Builder builder = TestClient.get().newBuilder();
         builder.networkInterceptors().add(0, hold);
         RecordedRequest recorded = send(builder.build(), request());
         LocalHttpsFixture.assertNoApproovHeaders(recorded);

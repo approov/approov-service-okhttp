@@ -75,6 +75,7 @@ public class TokenBindingAtomicity370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public void setDataHashInToken(String data) {
@@ -109,13 +110,14 @@ public class TokenBindingAtomicity370Test {
             }
         });
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -174,7 +176,7 @@ public class TokenBindingAtomicity370Test {
     public void eachRequestCarriesATokenBoundToItsOwnValue() throws Exception {
         ApproovService.setBindingHeader("Authorization");
         gate = new CountDownLatch(2);
-        Map<String, String> tokens = sendConcurrently(ApproovService.getOkHttpClient(), "Bearer old", "Bearer new");
+        Map<String, String> tokens = sendConcurrently(TestClient.get(), "Bearer old", "Bearer new");
         assertEquals("pay=Bearer old", tokens.get("Bearer old"));
         assertEquals("pay=Bearer new", tokens.get("Bearer new"));
     }
@@ -188,7 +190,7 @@ public class TokenBindingAtomicity370Test {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
             return chain.proceed(chain.request());
         };
-        OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
+        OkHttpClient.Builder builder = TestClient.get().newBuilder();
         builder.networkInterceptors().add(0, hold);
         gate = new CountDownLatch(2);
         Map<String, String> tokens = sendConcurrently(builder.build(), "Bearer old", "Bearer new");
@@ -215,7 +217,7 @@ public class TokenBindingAtomicity370Test {
                 return success("unbound-" + bothInside.getCount());
             }
         });
-        sendConcurrently(ApproovService.getOkHttpClient(), null, null);
+        sendConcurrently(TestClient.get(), null, null);
         assertEquals("the unbound fetches overlapped", 0, bothInside.getCount());
     }
 
@@ -223,7 +225,7 @@ public class TokenBindingAtomicity370Test {
     public void control_boundRequestsAreSerialized() throws Exception {
         ApproovService.setBindingHeader("Authorization");
         gate = null;
-        sendConcurrently(ApproovService.getOkHttpClient(), "Bearer a", "Bearer b", "Bearer c");
+        sendConcurrently(TestClient.get(), "Bearer a", "Bearer b", "Bearer c");
         assertTrue("bound fetches overlapped: " + maxConcurrentFetches.get(), maxConcurrentFetches.get() <= 1);
     }
 }

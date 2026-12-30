@@ -57,12 +57,13 @@ public class CleartextSubstitution370Test {
         // the other origin is cleartext HTTP on 127.0.0.1
         fixture = new TwoOriginFixture(false, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
     }
 
@@ -70,6 +71,7 @@ public class CleartextSubstitution370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private Request request(HttpUrl base) {
@@ -80,7 +82,7 @@ public class CleartextSubstitution370Test {
     }
 
     private void send(Request request) throws Exception {
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
     }

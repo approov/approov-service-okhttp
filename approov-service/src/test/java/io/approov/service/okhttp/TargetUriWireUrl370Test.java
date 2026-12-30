@@ -105,10 +105,11 @@ public class TargetUriWireUrl370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new OriginTokenFetchSdk());
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         // HTTP/1.1 so that the server sees a real request line and Host header
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
+        TestClient.setBuilder(fixture.trustingBuilder()
                 .protocols(Collections.singletonList(Protocol.HTTP_1_1)));
         // message signing adds both signatures, so that each algorithm is verified against the wire URL
         TestSigning.install();
@@ -118,6 +119,7 @@ public class TargetUriWireUrl370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -208,7 +210,7 @@ public class TargetUriWireUrl370Test {
 
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Object> outcome = new AtomicReference<>();
-        ApproovService.getOkHttpClient().newCall(new Request.Builder().url(url).get().build())
+        TestClient.get().newCall(new Request.Builder().url(url).get().build())
                 .enqueue(new Callback() {
                     @Override
                     public void onFailure(Call call, IOException e) {
@@ -304,7 +306,7 @@ public class TargetUriWireUrl370Test {
     public void theSignatureCoversTheContentTypeOnTheWire() throws Exception {
         // an app network interceptor replaces the Content-Type after OkHttp sets it: the package signs last, so the
         // covered value is the one the server receives
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
+        TestClient.setBuilder(fixture.trustingBuilder()
                 .protocols(Collections.singletonList(Protocol.HTTP_1_1))
                 .addNetworkInterceptor(chain -> chain.proceed(chain.request().newBuilder()
                         .header("Content-Type", "application/vnd.example+json").build())));
@@ -402,7 +404,7 @@ public class TargetUriWireUrl370Test {
 
     private Received execute(Request request) throws Exception {
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         return received(fixture.server.takeRequest(5, TimeUnit.SECONDS));

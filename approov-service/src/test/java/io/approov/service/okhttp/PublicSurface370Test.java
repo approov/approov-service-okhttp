@@ -101,6 +101,7 @@ public class PublicSurface370Test {
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -132,6 +133,8 @@ public class PublicSurface370Test {
         }
 
         ApproovService.reset();
+
+        TestClient.reset();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         assertEnabledFlags("before initialize", false, false);
@@ -161,6 +164,7 @@ public class PublicSurface370Test {
 
         // before initialize, and in bypass mode, each fails naming itself with no SDK call
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         RecordingSdk sdk = RecordingSdk.install();
@@ -186,6 +190,7 @@ public class PublicSurface370Test {
     @Test
     public void setInstallAttrsInTokenReportsAnSdkFailureAsSetInstallAttributesDoes() throws Exception {
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         IllegalArgumentException thrown = new IllegalArgumentException("bad attrs");
@@ -315,6 +320,7 @@ public class PublicSurface370Test {
     @Test
     public void accountMessageSignatureReturnsTheSignatureOfTheSdk() throws Exception {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public String getAccountMessageSignature(String message) {

@@ -47,6 +47,7 @@ public class UnreadableResult400Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Approov.TokenFetchResult fetchApproovTokenAndWait(String url) {
@@ -55,13 +56,14 @@ public class UnreadableResult400Test {
             }
         });
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -81,7 +83,7 @@ public class UnreadableResult400Test {
 
     @Test
     public void aResultWithNoStatusFailsTheRequestWithAnApproovException() throws Exception {
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
             fail("the request must fail, got " + response.code());
         } catch (ApproovException e) {

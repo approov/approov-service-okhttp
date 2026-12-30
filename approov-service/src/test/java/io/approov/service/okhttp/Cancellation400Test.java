@@ -63,12 +63,14 @@ public class Cancellation400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -83,9 +85,9 @@ public class Cancellation400Test {
         fixture.initialize();
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.addSubstitutionHeader("Api-Key", null);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         fixture.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
-        Call started = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+        Call started = TestClient.get().newCall(new Request.Builder()
                 .url(fixture.protectedServer.url("/p")).header("Api-Key", PLACEHOLDER).build());
         call.set(started);
         ShadowLog.reset();

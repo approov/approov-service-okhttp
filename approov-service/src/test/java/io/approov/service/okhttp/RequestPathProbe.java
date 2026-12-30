@@ -82,7 +82,7 @@ final class RequestPathProbe {
      */
     Outcome execute(Request request) {
         Outcome outcome = new Outcome();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         try (Response response = client.newCall(request).execute()) {
             outcome.code = response.code();
         } catch (Throwable t) {
@@ -107,12 +107,12 @@ final class RequestPathProbe {
                     return thread;
                 });
         OkHttpClient.Builder builder = fixture.trustingBuilder().dispatcher(new Dispatcher(executor));
-        ApproovService.setOkHttpClientBuilder(builder);
+        TestClient.setBuilder(builder);
 
         Outcome outcome = new Outcome();
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Outcome> result = new AtomicReference<>(outcome);
-        ApproovService.getOkHttpClient().newCall(request).enqueue(new Callback() {
+        TestClient.get().newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
                 result.get().failure = e;

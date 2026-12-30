@@ -68,12 +68,14 @@ public class ErrorStatus370Test {
                 + "\"protectedDomains\": [\"api.example.com\"],"
                 + "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}}}}");
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, CONFIG);
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.reset();
     }
 

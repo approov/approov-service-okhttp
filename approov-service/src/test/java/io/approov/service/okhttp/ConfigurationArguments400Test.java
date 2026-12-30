@@ -45,12 +45,14 @@ public class ConfigurationArguments400Test {
     @Before
     public void setUp() {
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
     }
 
     // the error lines logged since the last reset

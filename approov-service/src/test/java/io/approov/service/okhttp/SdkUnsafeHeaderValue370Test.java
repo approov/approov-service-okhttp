@@ -59,10 +59,11 @@ public class SdkUnsafeHeaderValue370Test {
                 + "\"protectedDomains\": [\"localhost\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": []}}}}}");
         ApproovService.reset();
+        TestClient.reset();
         // the default level: at DEBUG the SDK's loggable token, which carries the
         // trace ID, is logged by design
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         probe = new RequestPathProbe(fixture);
     }
 
@@ -71,6 +72,7 @@ public class SdkUnsafeHeaderValue370Test {
         probe.close();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private Request request() {

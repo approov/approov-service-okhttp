@@ -72,8 +72,9 @@ public class SecureStringStatusTable400Test {
         this.secretsOnly = secretsOnly;
         fixture = new TwoOriginFixture(secretsOnly ? SECRETS_ONLY : null, true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionHeader("Authorization", "Bearer ");
         ApproovService.addSubstitutionQueryParam("key");
@@ -84,6 +85,7 @@ public class SecureStringStatusTable400Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private RecordedRequest send(Request request, String status) throws Exception {
@@ -91,7 +93,7 @@ public class SecureStringStatusTable400Test {
                 + "{\"status\": \"" + status + "\", \"arc\": \"" + ARC + "\", \"rejectionReasons\": \"" + REASONS
                 + "\"}}");
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(status, 200, response.code());
         }
         RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);

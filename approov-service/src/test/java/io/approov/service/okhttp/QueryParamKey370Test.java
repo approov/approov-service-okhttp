@@ -55,10 +55,11 @@ public class QueryParamKey370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         assertEquals("the-secret", ApproovService.fetchSecureString("PH", "the-secret"));
         assertEquals("v1", ApproovService.fetchSecureString("PH1", "v1"));
         assertEquals("v2", ApproovService.fetchSecureString("PH2", "v2"));
@@ -72,6 +73,7 @@ public class QueryParamKey370Test {
         probe.close();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private String sentPath(String pathAndQuery) throws Exception {
@@ -157,7 +159,7 @@ public class QueryParamKey370Test {
         assertEquals("v1", ApproovService.fetchSecureString("PH1", "v1"));
         assertEquals("v2", ApproovService.fetchSecureString("PH2", "v2"));
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
+        TestClient.setBuilder(fixture.trustingBuilder()
                 .addNetworkInterceptor(chain -> {
                     Response response = chain.proceed(chain.request());
                     if (attempts.getAndIncrement() == 0) {

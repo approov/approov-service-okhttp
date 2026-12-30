@@ -57,12 +57,14 @@ public class NoLayerPrefetch370Test {
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }

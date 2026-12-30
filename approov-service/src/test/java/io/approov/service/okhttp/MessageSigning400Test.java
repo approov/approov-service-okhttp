@@ -54,8 +54,9 @@ public class MessageSigning400Test {
     private void start() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -63,11 +64,12 @@ public class MessageSigning400Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private RecordedRequest send(Request request) throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);

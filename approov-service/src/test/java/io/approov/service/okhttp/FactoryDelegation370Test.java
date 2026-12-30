@@ -118,9 +118,10 @@ public class FactoryDelegation370Test {
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": [], \"127.0.0.1\": []}}}}}");
         sdk = RecordingSdk.install(new FailingSignaturesSdk());
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(androidx.test.core.app.ApplicationProvider.getApplicationContext(),
                 LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(new okhttp3.OkHttpClient.Builder()
+        TestClient.setBuilder(new okhttp3.OkHttpClient.Builder()
                 .sslSocketFactory(clientHandshake.sslSocketFactory(), clientHandshake.trustManager())
                 .protocols(java.util.Collections.singletonList(Protocol.HTTP_1_1)));
         TestSigning.install();
@@ -134,6 +135,7 @@ public class FactoryDelegation370Test {
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private Request get(String host, String path) {

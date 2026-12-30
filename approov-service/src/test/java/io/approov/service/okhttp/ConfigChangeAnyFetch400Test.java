@@ -55,6 +55,7 @@ public class ConfigChangeAnyFetch400Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install(new RecordingSdk() {
             @Override
             public Approov.TokenFetchResult fetchApproovTokenAndWait(String url) {
@@ -75,13 +76,14 @@ public class ConfigChangeAnyFetch400Test {
             }
         });
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -163,7 +165,7 @@ public class ConfigChangeAnyFetch400Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         assertConfigFetchedAndPinsRead("secure string", () -> {
             fixture.server.enqueue(new MockResponse().setBody("ok"));
-            try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+            try (Response response = TestClient.get().newCall(new Request.Builder()
                     .url(fixture.server.url("/p")).header("Api-Key", "some-key").build()).execute()) {
                 assertEquals(200, response.code());
             }

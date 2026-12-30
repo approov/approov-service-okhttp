@@ -59,6 +59,7 @@ public class ProtectedRequestReentry370Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -66,6 +67,7 @@ public class ProtectedRequestReentry370Test {
     public void aRequestSentAgainFromItsResponseIsProtectedFromThePlaceholders() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
@@ -79,7 +81,7 @@ public class ProtectedRequestReentry370Test {
             response.close();
             return chain.proceed(again);
         };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addInterceptor(resend));
+        TestClient.setBuilder(fixture.trustingBuilder().addInterceptor(resend));
 
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
@@ -87,7 +89,7 @@ public class ProtectedRequestReentry370Test {
                 .url(fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build())
                 .header("Api-Key", PLACEHOLDER)
                 .build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 
@@ -116,6 +118,7 @@ public class ProtectedRequestReentry370Test {
         // attempt has its query substituted, so the placeholder of the next page stays
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.addSubstitutionQueryParam("key");
@@ -128,14 +131,14 @@ public class ProtectedRequestReentry370Test {
             return chain.proceed(previous.newBuilder()
                     .url(previous.url().newBuilder().setQueryParameter("page", "2").build()).build());
         };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addInterceptor(nextPage));
+        TestClient.setBuilder(fixture.trustingBuilder().addInterceptor(nextPage));
 
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder()
                 .url(fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build())
                 .build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 

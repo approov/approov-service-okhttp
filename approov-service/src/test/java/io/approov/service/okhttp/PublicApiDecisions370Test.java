@@ -49,6 +49,7 @@ public class PublicApiDecisions370Test {
     @Before
     public void setUp() {
         ApproovService.reset();
+        TestClient.reset();
         // the exclusions can only be read once the service is initialized, here in bypass mode
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
         ShadowLog.reset();
@@ -66,6 +67,7 @@ public class PublicApiDecisions370Test {
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @Test

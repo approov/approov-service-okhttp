@@ -104,9 +104,10 @@ public class TokenStatusTable400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
     }
@@ -115,6 +116,7 @@ public class TokenStatusTable400Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -159,7 +161,7 @@ public class TokenStatusTable400Test {
                 .addQueryParameter("key", PLACEHOLDER).build()).header("Api-Key", PLACEHOLDER).build();
         IOException failure = null;
         int signingCalls = signingCalls();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(what, 200, response.code());
         } catch (IOException e) {
             failure = e;
@@ -229,7 +231,7 @@ public class TokenStatusTable400Test {
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                 + " \"response\": " + response + "}");
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response1 = ApproovService.getOkHttpClient().newCall(
+        try (Response response1 = TestClient.get().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/p")).build()).execute()) {
             assertEquals(200, response1.code());
         }
@@ -268,7 +270,7 @@ public class TokenStatusTable400Test {
             fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
             Request request = new Request.Builder().url(fixture.protectedServer.url("/p"))
                     .header("Authorization", "Bearer app-credential").build();
-            try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+            try (Response response = TestClient.get().newCall(request).execute()) {
                 assertEquals(200, response.code());
             }
             RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);

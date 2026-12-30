@@ -136,6 +136,7 @@ public class SingleNetworkInterceptorTest {
         if (local != null)
             local.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -169,21 +170,23 @@ public class SingleNetworkInterceptorTest {
                     + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         }
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install(new HookSdk());
         two.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(customize.apply(counting(two.trustingBuilder())));
+        TestClient.setBuilder(customize.apply(counting(two.trustingBuilder())));
     }
 
     /** One protected origin (localhost) with message signing, and the origin pins it. */
     private void startLocal(boolean wrongPin, UnaryOperator<OkHttpClient.Builder> customize) throws Exception {
         local = new LocalHttpsFixture(wrongPin);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install(new HookSdk());
         ApproovService.initialize(local.context, LocalHttpsFixture.CONFIG);
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(customize.apply(counting(local.trustingBuilder())));
+        TestClient.setBuilder(customize.apply(counting(local.trustingBuilder())));
     }
 
     private static Request apiRequest(HttpUrl url) {
@@ -210,7 +213,7 @@ public class SingleNetworkInterceptorTest {
         }
 
         // control: the certificate does not match the pins held, so the connection is refused
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             fail("the old pins must refuse the connection, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
             // as expected
@@ -221,7 +224,7 @@ public class SingleNetworkInterceptorTest {
         sdk.nextPin = pin.substring("sha256/".length());
         AttesterProxyController.setNextAttestationDirectiveJson(CONFIG_CHANGED);
         local.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         assertEquals(2, local.server.getRequestCount());
@@ -234,7 +237,7 @@ public class SingleNetworkInterceptorTest {
         Request request = new Request.Builder().url(local.server.url("/revoked")).build();
 
         // control: the pins held accept the certificate
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest control = local.server.takeRequest(5, TimeUnit.SECONDS);
@@ -244,7 +247,7 @@ public class SingleNetworkInterceptorTest {
         AttesterProxyController.setNextAttestationDirectiveJson(CONFIG_CHANGED);
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"shouldFail\": true}");
         local.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             fail("the new pins must refuse the connection, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
             // as expected
@@ -261,7 +264,7 @@ public class SingleNetworkInterceptorTest {
         sdk.block = true;
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Object> outcome = new AtomicReference<>();
-        Call call = ApproovService.getOkHttpClient().newCall(apiRequest(two.protectedServer.url("/slow")));
+        Call call = TestClient.get().newCall(apiRequest(two.protectedServer.url("/slow")));
         call.enqueue(new Callback() {
             @Override
             public void onFailure(Call c, IOException e) {
@@ -293,7 +296,7 @@ public class SingleNetworkInterceptorTest {
         two.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         two.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 apiRequest(two.protectedServer.url("/start"))).execute()) {
             assertEquals(200, response.code());
             assertNull("the request the app sees has no token", response.request().header("Approov-Token"));
@@ -321,7 +324,7 @@ public class SingleNetworkInterceptorTest {
         two.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", two.otherUrl("/other")));
         two.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 apiRequest(two.protectedServer.url("/start"))).execute()) {
             assertEquals(200, response.code());
             assertNull(response.request().header("Approov-Token"));
@@ -343,7 +346,7 @@ public class SingleNetworkInterceptorTest {
         two.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/second"));
         two.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 apiRequest(two.protectedServer.url("/first"))).execute()) {
             assertEquals(200, response.code());
             assertNull("the request the app sees has no token", response.request().header("Approov-Token"));
@@ -377,7 +380,7 @@ public class SingleNetworkInterceptorTest {
         two.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         two.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 apiRequest(two.protectedServer.url("/auth"))).execute()) {
             assertEquals(200, response.code());
             assertNull(response.request().header("Approov-Token"));
@@ -420,11 +423,11 @@ public class SingleNetworkInterceptorTest {
         Request request = apiRequest(two.protectedServer.url("/held"));
 
         // a baseline request that is not held
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         hold.set(true);
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 
@@ -449,7 +452,7 @@ public class SingleNetworkInterceptorTest {
 
         // a first request, so that its connection is in the pool
         two.protectedServer.enqueue(new MockResponse().setBody("one"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals("one", response.body().string());
         }
         int fetchesBefore = sdk.count(FETCH);
@@ -458,7 +461,7 @@ public class SingleNetworkInterceptorTest {
         // the server drops the pooled connection after it reads the next request, and OkHttp sends it again
         two.protectedServer.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
         two.protectedServer.enqueue(new MockResponse().setBody("two"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 
@@ -484,7 +487,7 @@ public class SingleNetworkInterceptorTest {
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"UNTRUSTED_NETWORK\"}}");
         two.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 apiRequest(two.protectedServer.url("/abort"))).execute()) {
             fail("the request decider must stop the request, got " + response.code());
         } catch (ApproovNetworkException expected) {
@@ -501,7 +504,7 @@ public class SingleNetworkInterceptorTest {
         startLocal(true, b -> b);
         local.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(local.server.url("/pin")).build()).execute()) {
             fail("the pin must refuse the connection, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
@@ -525,13 +528,13 @@ public class SingleNetworkInterceptorTest {
         two.protectedServer.enqueue(new MockResponse().setBody("three"));
         Request request = apiRequest(two.protectedServer.url("/idle"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals("one", response.body().string());
         }
         // the next fetch is slow, so the closed connection is noticed while it runs
         sdk.delayMs = 700;
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals("a retry on a new connection succeeds", 200, response.code());
         } catch (IOException e) {
             // a clean failure is also allowed
@@ -567,7 +570,7 @@ public class SingleNetworkInterceptorTest {
         two.protectedServer.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = two.protectedServer.url("/app").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -632,7 +635,7 @@ public class SingleNetworkInterceptorTest {
                 .addInterceptor(ApproovService.networkInterceptor())
                 .addNetworkInterceptor(ApproovService.networkInterceptor()));
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
 
         int applicationCount = 0;
         for (okhttp3.Interceptor interceptor : client.interceptors()) {
@@ -659,7 +662,7 @@ public class SingleNetworkInterceptorTest {
         Request request = new Request.Builder().url(local.server.url("/upgrade"))
                 .header("Upgrade", "websocket").build();
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             fail("the pin must refuse the connection, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
             // as expected
@@ -675,7 +678,7 @@ public class SingleNetworkInterceptorTest {
         Request request = new Request.Builder().url(local.server.url("/upgrade"))
                 .header("Upgrade", "websocket").build();
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = local.server.takeRequest(5, TimeUnit.SECONDS);

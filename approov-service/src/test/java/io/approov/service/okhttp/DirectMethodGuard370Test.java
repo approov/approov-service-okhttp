@@ -73,12 +73,14 @@ public class DirectMethodGuard370Test {
         // reach a working SDK rather than fail inside it
         Approov.initialize(context, CONFIG, "auto", null);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -86,6 +88,7 @@ public class DirectMethodGuard370Test {
     private void assertGuarded(String method, DirectCall call) {
         for (boolean bypass : new boolean[] {false, true}) {
             ApproovService.reset();
+            TestClient.reset();
             sdk = RecordingSdk.install();
             if (bypass) {
                 ApproovService.initialize(context, "");

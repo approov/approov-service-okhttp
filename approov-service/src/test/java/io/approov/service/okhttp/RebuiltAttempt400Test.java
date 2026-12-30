@@ -61,10 +61,11 @@ public class RebuiltAttempt400Test {
     private void start() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.setTokenHeader(RENAMED, null);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -72,6 +73,7 @@ public class RebuiltAttempt400Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -119,13 +121,13 @@ public class RebuiltAttempt400Test {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/get"));
+        send(TestClient.get(), request("/get"));
         assertRenamed("the GET", take());
         assertEquals("one token fetch for the GET", 1, sdk.count("fetchApproovTokenAndWait"));
 
         Request post = new Request.Builder().url(fixture.protectedServer.url("/post"))
                 .post(RequestBody.create("{}", MediaType.get("application/json"))).build();
-        send(ApproovService.getOkHttpClient(), post);
+        send(TestClient.get(), post);
         assertRenamed("the POST", take());
         assertEquals("one token fetch for the POST", 2, sdk.count("fetchApproovTokenAndWait"));
     }
@@ -136,7 +138,7 @@ public class RebuiltAttempt400Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/start"));
+        send(TestClient.get(), request("/start"));
         assertRenamed("the first request", take());
         RecordedRequest redirect = take();
         assertEquals("/next", redirect.getPath());
@@ -149,7 +151,7 @@ public class RebuiltAttempt400Test {
     @Test
     public void anAuthenticatorRetryIsProcessedAgain() throws Exception {
         start();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().authenticator((route, response) -> {
+        TestClient.setBuilder(fixture.trustingBuilder().authenticator((route, response) -> {
             if (response.request().header("Authorization") != null)
                 return null;
             return response.request().newBuilder().header("Authorization", "Bearer retry").build();
@@ -157,7 +159,7 @@ public class RebuiltAttempt400Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/data"));
+        send(TestClient.get(), request("/data"));
         assertRenamed("the first request", take());
         RecordedRequest retry = take();
         assertEquals("control: the retry carries the new credential", "Bearer retry",
@@ -171,7 +173,7 @@ public class RebuiltAttempt400Test {
     @Test
     public void aUrlChangedByALaterAppInterceptorIsProcessedOnce() throws Exception {
         start();
-        OkHttpClient client = ApproovService.getOkHttpClient().newBuilder()
+        OkHttpClient client = TestClient.get().newBuilder()
                 .addInterceptor(chain -> chain.proceed(chain.request().newBuilder()
                         .url(fixture.protectedServer.url("/changed")).build()))
                 .build();
@@ -190,14 +192,14 @@ public class RebuiltAttempt400Test {
     public void aHeldRequestIsProcessedOnceAtSendTime() throws Exception {
         start();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
             if (attempts.getAndIncrement() == 0)
                 ShadowSystemClock.advanceBy(Duration.ofMillis(3500));
             return chain.proceed(chain.request());
         }));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/data"));
+        send(TestClient.get(), request("/data"));
         assertRenamed("the held request", take());
         assertEquals("one token fetch", 1, sdk.count("fetchApproovTokenAndWait"));
     }
@@ -208,7 +210,7 @@ public class RebuiltAttempt400Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/start"));
+        send(TestClient.get(), request("/start"));
         take();
         RecordedRequest redirect = take();
         assertEquals("/next", redirect.getPath());
@@ -225,14 +227,15 @@ public class RebuiltAttempt400Test {
         TwoProtectedOrigins origins = new TwoProtectedOrigins();
         try {
             ApproovService.reset();
+            TestClient.reset();
             sdk = RecordingSdk.install();
             origins.initialize();
-            ApproovService.setOkHttpClientBuilder(origins.trustingBuilder());
+            TestClient.setBuilder(origins.trustingBuilder());
             HttpUrl target = origins.bUrl("/landing");
             origins.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
             origins.b.enqueue(new MockResponse().setBody("ok"));
 
-            send(ApproovService.getOkHttpClient(), new Request.Builder().url(origins.a.url("/start")).build());
+            send(TestClient.get(), new Request.Builder().url(origins.a.url("/start")).build());
             RecordedRequest first = origins.a.takeRequest(5, TimeUnit.SECONDS);
             RecordedRequest second = origins.b.takeRequest(5, TimeUnit.SECONDS);
             assertNotNull("the redirect reached origin b", second);

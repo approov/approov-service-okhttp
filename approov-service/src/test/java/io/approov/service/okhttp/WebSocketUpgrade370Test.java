@@ -68,11 +68,12 @@ public class WebSocketUpgrade370Test {
         // localhost is an Approov API domain carrying a pin that its certificate does not match
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         sdk.calls.clear();
     }
 
@@ -80,6 +81,7 @@ public class WebSocketUpgrade370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -89,7 +91,7 @@ public class WebSocketUpgrade370Test {
         CountDownLatch settled = new CountDownLatch(1);
         AtomicBoolean opened = new AtomicBoolean();
         AtomicReference<Throwable> failure = new AtomicReference<>();
-        WebSocket socket = ApproovService.getOkHttpClient().newWebSocket(
+        WebSocket socket = TestClient.get().newWebSocket(
                 new Request.Builder().url("wss://localhost:" + fixture.server.getPort() + "/socket")
                         .header("Api-Key", PLACEHOLDER).build(),
                 new WebSocketListener() {
@@ -132,7 +134,7 @@ public class WebSocketUpgrade370Test {
     public void controlAPlainRequestOnTheSameClientIsRefusedByThePin() throws Exception {
         fixture.server.enqueue(new MockResponse().setBody("ok"));
         try {
-            ApproovService.getOkHttpClient().newCall(new Request.Builder().url(fixture.server.url("/plain"))
+            TestClient.get().newCall(new Request.Builder().url(fixture.server.url("/plain"))
                     .header("Api-Key", PLACEHOLDER).build()).execute().close();
             fail("a plain request over a connection that fails the pin is refused");
         } catch (SSLPeerUnverifiedException expected) {

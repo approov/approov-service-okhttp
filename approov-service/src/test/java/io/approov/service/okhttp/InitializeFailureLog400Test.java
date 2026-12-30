@@ -47,6 +47,7 @@ public class InitializeFailureLog400Test {
     @Before
     public void setUp() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public boolean initialize(Context context, String config, String updateConfig, String comment) {
@@ -59,6 +60,7 @@ public class InitializeFailureLog400Test {
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 

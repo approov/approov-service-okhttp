@@ -71,6 +71,7 @@ public class EachAttemptReads400Test {
     private void start(boolean held, Runnable duringHold) throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install(new ChangingSdk());
         fixture.initialize();
         AtomicInteger attempts = new AtomicInteger();
@@ -82,7 +83,7 @@ public class EachAttemptReads400Test {
             }
             return chain.proceed(chain.request());
         };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(holder));
+        TestClient.setBuilder(fixture.trustingBuilder().addNetworkInterceptor(holder));
     }
 
     @After
@@ -90,6 +91,7 @@ public class EachAttemptReads400Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -110,7 +112,7 @@ public class EachAttemptReads400Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("must-not-be-sent"));
         ApproovFetchStatusException e = assertThrows(ApproovFetchStatusException.class,
-                () -> ApproovService.getOkHttpClient().newCall(
+                () -> TestClient.get().newCall(
                         new Request.Builder().url(fixture.protectedServer.url("/start")).build()).execute().close());
         assertSame(Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
         RecordedRequest start = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -125,7 +127,7 @@ public class EachAttemptReads400Test {
         sdk.afterFetch = () -> ApproovService.addExclusionURLRegex("/next");
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/start")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -142,7 +144,7 @@ public class EachAttemptReads400Test {
         // the change is made while the request is held, before its first attempt reads the decision
         start(true, EachAttemptReads400Test::changeToStopAFailure);
         ApproovFetchStatusException e = assertThrows(ApproovFetchStatusException.class,
-                () -> ApproovService.getOkHttpClient().newCall(
+                () -> TestClient.get().newCall(
                         new Request.Builder().url(fixture.protectedServer.url("/held")).build()).execute().close());
         assertSame(Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
         assertEquals("nothing sent", 0, fixture.protectedServer.getRequestCount());
@@ -154,7 +156,7 @@ public class EachAttemptReads400Test {
         // control: a change made before the request is processed applies to it
         start(false, null);
         changeToStopAFailure();
-        assertThrows(ApproovFetchStatusException.class, () -> ApproovService.getOkHttpClient().newCall(
+        assertThrows(ApproovFetchStatusException.class, () -> TestClient.get().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/later")).build()).execute().close());
         assertEquals("nothing sent", 0, fixture.protectedServer.getRequestCount());
     }

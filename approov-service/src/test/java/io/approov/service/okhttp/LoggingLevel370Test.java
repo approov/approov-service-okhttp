@@ -76,6 +76,7 @@ public class LoggingLevel370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -83,6 +84,7 @@ public class LoggingLevel370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -107,7 +109,7 @@ public class LoggingLevel370Test {
     // initialization), a debug line, then an information line (bypass mode
     // initialization)
     private void logOneLineAtEachLevel() {
-        ApproovService.getOkHttpClient();
+        TestClient.get();
         assertThrows(ApproovException.class, ApproovService::getDeviceID);
         ApproovService.setTokenHeader("Probe-Token", "");
         ApproovService.initialize(fixture.context, "");
@@ -125,7 +127,7 @@ public class LoggingLevel370Test {
     // returns the token lines logged for it
     private List<String> tokenLinesForAProtectedRequest(boolean debugTag) throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         fixture.server.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.server.url("/v1/items").newBuilder()
                 .username(USER).password("pw")
@@ -135,7 +137,7 @@ public class LoggingLevel370Test {
         ShadowLog.reset();
         if (debugTag)
             ShadowLog.setLoggable("ApproovService", Log.DEBUG);
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -154,6 +156,7 @@ public class LoggingLevel370Test {
     public void eachLevelLogsItsOwnLinesAndThoseOfTheLevelsBefore() {
         for (ApproovLogLevel level : ApproovLogLevel.values()) {
             ApproovService.reset();
+            TestClient.reset();
             ShadowLog.reset();
             ApproovService.setLoggingLevel(level);
             logOneLineAtEachLevel();
@@ -195,6 +198,7 @@ public class LoggingLevel370Test {
     public void debugLoggingForTheTagEnablesDebugLinesAtAnyLevelButOff() throws Exception {
         for (ApproovLogLevel level : ApproovLogLevel.values()) {
             ApproovService.reset();
+            TestClient.reset();
             ShadowLog.reset();
             ShadowLog.setLoggable("ApproovService", Log.DEBUG);
             ApproovService.setLoggingLevel(level);
@@ -204,6 +208,7 @@ public class LoggingLevel370Test {
         }
         // and the loggable token, at the default level
         ApproovService.reset();
+        TestClient.reset();
         assertEquals(1, tokenLinesForAProtectedRequest(true).size());
     }
 
@@ -220,11 +225,12 @@ public class LoggingLevel370Test {
         ApproovService.setLoggingLevel(ApproovLogLevel.OFF);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setTokenHeader("Probe-Token", "");
-        ApproovService.getOkHttpClient();
+        TestClient.get();
         assertEquals("package lines at OFF across initialize", 0, layerLogs().size());
 
         // DEBUG before initialize: debug lines still logged after it
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);

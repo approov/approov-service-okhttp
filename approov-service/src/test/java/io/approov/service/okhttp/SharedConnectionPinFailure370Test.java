@@ -127,6 +127,7 @@ public class SharedConnectionPinFailure370Test {
                     }
                 });
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @After
@@ -135,6 +136,7 @@ public class SharedConnectionPinFailure370Test {
         server.shutdown();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     // a.test has no pins (OS trust); b.test has the given pins
@@ -145,7 +147,7 @@ public class SharedConnectionPinFailure370Test {
                 + "\"protectedDomains\": [\"a.test\", \"b.test\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"a.test\": [], \"b.test\": " + bPins + "}}}}}");
         ApproovService.initialize(context, CONFIG);
-        ApproovService.setOkHttpClientBuilder(builder);
+        TestClient.setBuilder(builder);
     }
 
     private HttpUrl url(String host, String path) {
@@ -155,7 +157,7 @@ public class SharedConnectionPinFailure370Test {
     // starts a request to a.test whose response is held until releaseSlow
     private AtomicReference<Object> startSlowRequestToA(CountDownLatch done) throws Exception {
         AtomicReference<Object> outcome = new AtomicReference<>();
-        ApproovService.getOkHttpClient().newCall(new Request.Builder().url(url("a.test", "/slow")).build())
+        TestClient.get().newCall(new Request.Builder().url(url("a.test", "/slow")).build())
                 .enqueue(new Callback() {
                     @Override
                     public void onFailure(Call call, IOException e) {
@@ -185,7 +187,7 @@ public class SharedConnectionPinFailure370Test {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Object> slow = startSlowRequestToA(done);
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url("b.test", "/x")).build()).execute()) {
             assertEquals(200, response.code());
             assertEquals(Protocol.HTTP_2, response.protocol());
@@ -203,7 +205,7 @@ public class SharedConnectionPinFailure370Test {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Object> slow = startSlowRequestToA(done);
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url("b.test", "/x")).build()).execute()) {
             fail("b.test's wrong pin must fail its request, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
@@ -223,7 +225,7 @@ public class SharedConnectionPinFailure370Test {
         protect("[\"" + LocalHttpsFixture.WRONG_PIN + "\"]");
         List<String> paths = Arrays.asList("/one", "/two");
         for (String path : paths) {
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(url("b.test", path)).build()).execute()) {
                 fail("b.test's wrong pin must fail " + path + ", got " + response.code());
             } catch (SSLPeerUnverifiedException expected) {

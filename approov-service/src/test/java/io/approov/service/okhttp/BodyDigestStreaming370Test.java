@@ -98,20 +98,22 @@ public class BodyDigestStreaming370Test {
         // localhost is an Approov API domain whose certificate the client trusts
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private RecordedRequest post(RequestBody body) throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder().url(fixture.protectedServer.url("/upload")).post(body).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         return fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);

@@ -62,8 +62,9 @@ public class CanonicalMessages370Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, "the-key", "the-secret");
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
     }
 
@@ -71,6 +72,7 @@ public class CanonicalMessages370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -93,7 +95,7 @@ public class CanonicalMessages370Test {
         Request request = new Request.Builder()
                 .url(fixture.protectedServer.url("/users/someone?email=someone@example.com").newBuilder()
                         .username("user").password("pass").fragment("part").build()).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             fail("the request decider must stop the request, got " + response.code());
         } catch (ApproovFetchStatusException e) {
             assertSame(Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
@@ -173,7 +175,7 @@ public class CanonicalMessages370Test {
         assertThrows(ApproovException.class, ApproovService::rebuildPins);
         ShadowLog.reset();
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/p")).build()).execute()) {
             assertEquals("a connection whose pins cannot be read uses OS trust", 200, response.code());
         }
@@ -194,7 +196,7 @@ public class CanonicalMessages370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", fixture.otherUrl("/next-path").toString() + "?srv=server-query-value"));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+        try (Response response = TestClient.get().newCall(new Request.Builder()
                 .url(fixture.protectedServer.url("/start?user=someone")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -208,7 +210,7 @@ public class CanonicalMessages370Test {
                 .setHeader("Location", "/second-path?srv=server-query-value"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+        try (Response response = TestClient.get().newCall(new Request.Builder()
                 .url(fixture.protectedServer.url("/start")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -272,6 +274,7 @@ public class CanonicalMessages370Test {
     public void theApproovConfigStringIsNeverLogged() {
         // the package names the Approov config string in its messages, and never quotes its value
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ShadowLog.reset();
         ApproovService.initialize(fixture.context, "");

@@ -67,9 +67,10 @@ public class SecureStringKey400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("Authorization", "Bearer ");
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
@@ -80,12 +81,13 @@ public class SecureStringKey400Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
     private RecordedRequest send(Request request) throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);

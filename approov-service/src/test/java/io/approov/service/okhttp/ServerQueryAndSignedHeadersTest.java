@@ -65,6 +65,7 @@ public class ServerQueryAndSignedHeadersTest {
         fixture = new TwoOriginFixture(true, "slot", "sample-value");
         server = fixture.protectedServer;
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public String getInstallMessageSignature(String message) {
@@ -76,7 +77,7 @@ public class ServerQueryAndSignedHeadersTest {
         TestSigning.install();
         ApproovService.addSubstitutionQueryParam("key");
         builder = fixture.trustingBuilder();
-        ApproovService.setOkHttpClientBuilder(builder);
+        TestClient.setBuilder(builder);
     }
 
     @After
@@ -84,12 +85,13 @@ public class ServerQueryAndSignedHeadersTest {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
     private void followRedirect() throws Exception {
         Request request = new Request.Builder().url(server.url("/initial")).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             response.body().string();
         }
@@ -162,7 +164,7 @@ public class ServerQueryAndSignedHeadersTest {
         Request request = new Request.Builder().url(server.url("/post"))
                 .post(RequestBody.create("{}", MediaType.parse("application/json"))).build();
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         String sent = nextRequest().getHeader("Content-Type");

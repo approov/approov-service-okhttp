@@ -52,12 +52,14 @@ public class ApproovServiceMiniSdkTest {
         // reset also clears what initialize keeps (the logging level, the pinning
         // interceptor), so each test starts from a clean package state
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, validInitialConfig);
     }
  
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -106,11 +108,12 @@ public class ApproovServiceMiniSdkTest {
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("empty-config"),
             "\"protectedDomains\": [\"" + getTargetHost() + "\"]"));
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, "");
 
         assertTrue(ApproovService.isApproovServiceEnabled());
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder()
             .url(getTargetURL())
             .build();
@@ -136,9 +139,10 @@ public class ApproovServiceMiniSdkTest {
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("empty-then-valid"),
             "\"protectedDomains\": [\"" + getTargetHost() + "\"]"));
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, "");
 
-        OkHttpClient plainClient = ApproovService.getOkHttpClient();
+        OkHttpClient plainClient = TestClient.get();
         try (Response response = plainClient.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertTrue(response.isSuccessful());
             JSONObject reply = new JSONObject(response.body().string());
@@ -154,7 +158,7 @@ public class ApproovServiceMiniSdkTest {
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertTrue(ApproovService.isApproovProtectionEnabled());
 
-        OkHttpClient protectedClient = ApproovService.getOkHttpClient();
+        OkHttpClient protectedClient = TestClient.get();
         try (Response response = protectedClient.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertTrue(response.isSuccessful());
             JSONObject reply = new JSONObject(response.body().string());
@@ -203,7 +207,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionQueryParam("api_key");
         ApproovService.addSubstitutionQueryParam("p2");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder()
             .url(getTargetURL() + "?api_key=query-key&p2=multiple-2")
             .header("Authorization", "Bearer oauth-token")
@@ -314,7 +318,7 @@ public class ApproovServiceMiniSdkTest {
             "  }" +
             "}");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -358,7 +362,7 @@ public class ApproovServiceMiniSdkTest {
                 "  }" +
                 "}");
     
-            OkHttpClient client = ApproovService.getOkHttpClient();
+            OkHttpClient client = TestClient.get();
             Request request = new Request.Builder().url(getTargetURL()).get().build();
             try (Response response = client.newCall(request).execute()) {
                 assertEquals(status, 200, response.code());
@@ -385,7 +389,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testSuccessfulRequestCarriesTokenAndTraceID() throws Exception {
         reinitializeServiceWithTargetHost("");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL())
             .header("Approov-Token", "forged").get().build();
         try (Response response = client.newCall(request).execute()) {
@@ -417,7 +421,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         assertEquals("Approov-Status", ApproovService.getStatusHeader());
         ApproovService.setTokenHeader("X-Approov", "Bearer ");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         // the default status header, and no token header with the prefix
@@ -471,7 +475,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"REJECTED\"}}");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL())
             .header("Api-Key", "header-key").get().build();
         try (Response response = client.newCall(request).execute()) {
@@ -497,7 +501,7 @@ public class ApproovServiceMiniSdkTest {
             "\"initialSecureStrings\": {\"query-key\": \"query-secret\"}"
         ));
         ApproovService.addSubstitutionQueryParam("api_key");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
 
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key").get().build();
@@ -536,7 +540,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionHeader("Api-Key", "Key ");
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"REJECTED\"}}");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL())
             .header("Api-Key", "Key header-key").get().build();
         try (Response response = client.newCall(request).execute()) {
@@ -566,7 +570,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionQueryParam("api_key");
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"REJECTED\"}}");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key").get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -590,7 +594,7 @@ public class ApproovServiceMiniSdkTest {
     public void testFailedTokenFetchCarriesNoTokenHeaderAndIsNotSigned() throws Exception {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
         try (Response response = client.newCall(request).execute()) {
@@ -613,7 +617,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         assertEquals("", ApproovService.getLastARC());
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -664,7 +668,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         ApproovService.addExclusionURLRegex("^.*excluded.*$");
  
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL() + "/excluded").build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -811,7 +815,7 @@ public class ApproovServiceMiniSdkTest {
     public void testTheSdk4NetworkStatusesProceedOnTheWire() throws Exception {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         for (String status : new String[] {"UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"}) {
             setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
             try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
@@ -893,7 +897,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.setRequestDecider(STOP_FAILURES);
         AtomicInteger sent = countSentRequests();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             fail("Expected ApproovFetchStatusException, got " + response.code());
@@ -1021,7 +1025,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
         AtomicInteger sent = countSentRequests();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request header = new Request.Builder().url(getTargetURL()).header("Api-Key", "the-key").build();
         Request query = new Request.Builder().url(getTargetURL() + "?api_key=the-key").build();
 
@@ -1084,7 +1088,7 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         for (String status : new String[] {"REJECTED", "NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL",
                 "NO_APPROOV_SERVICE", "INTERNAL_ERROR", "UNKNOWN_KEY"}) {
             setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
@@ -1143,7 +1147,7 @@ public class ApproovServiceMiniSdkTest {
         
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"acceptAny\": true}");
         
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         
         try (Response response = client.newCall(request).execute()) {
@@ -1160,7 +1164,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testDynamicPinningUpdate() throws Exception {
         reinitializeServiceWithTargetHost("");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).build();
         
         // 1. Success case (default pins are valid)
@@ -1193,7 +1197,7 @@ public class ApproovServiceMiniSdkTest {
         // pinner is not empty
         assertFalse(ApproovService.getCertificatePinner().getPins().isEmpty());
         RecordingSdk sdk = RecordingSdk.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         // the next pins the SDK provides are dummy pins that the target host fails
@@ -1217,7 +1221,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testConfigChangeWithForceApplyPinsRebuildsPinsOnce() throws Exception {
         RecordingSdk sdk = RecordingSdk.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"SUCCESS\"," +
@@ -1239,7 +1243,7 @@ public class ApproovServiceMiniSdkTest {
     public void testPinsAreReadAfterEveryTokenFetch() throws Exception {
         assertFalse(ApproovService.getCertificatePinner().getPins().isEmpty());
         RecordingSdk sdk = RecordingSdk.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"shouldFail\": true}");
@@ -1261,7 +1265,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testSamePinsChangeNothingAndLogNothing() throws Exception {
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -1295,7 +1299,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         assertTrue(ApproovService.isMessageSigningEnabled());
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         JSONObject reply = send(client, request);
         assertSuccessToken(reply);
@@ -1322,7 +1326,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testMessageSigningIsIndependentOfTheRequestDecider() throws Exception {
         reinitializeServiceWithTargetHost("");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         JSONObject signed = send(client, request);
@@ -1337,9 +1341,9 @@ public class ApproovServiceMiniSdkTest {
         assertUnsignedOnAFailure(failed);
 
         // an app network interceptor adds a covered header before the Approov interceptor signs
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain ->
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain ->
             chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer from-app").build())));
-        JSONObject reply = send(ApproovService.getOkHttpClient(), request);
+        JSONObject reply = send(TestClient.get(), request);
         assertBothSignatures(reply);
         assertEquals("Bearer from-app", getHeader(reply, "Authorization"));
         String signatureInput = getHeader(reply, "Signature-Input");
@@ -1355,18 +1359,18 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         ApproovService.setMessageSigningEnabled(false);
-        JSONObject reply = send(ApproovService.getOkHttpClient(), request);
+        JSONObject reply = send(TestClient.get(), request);
         assertSuccessToken(reply);
         assertNull(getHeader(reply, "Signature"));
         assertNull(getHeader(reply, "Signature-Input"));
 
         ApproovService.initialize(context, validInitialConfig);
         assertFalse(ApproovService.isMessageSigningEnabled());
-        reply = send(ApproovService.getOkHttpClient(), request);
+        reply = send(TestClient.get(), request);
         assertSuccessToken(reply);
         assertNull(getHeader(reply, "Signature"));
         ApproovService.setMessageSigningEnabled(true);
-        reply = send(ApproovService.getOkHttpClient(), request);
+        reply = send(TestClient.get(), request);
         assertBothSignatures(reply);
     }
 
@@ -1382,7 +1386,7 @@ public class ApproovServiceMiniSdkTest {
             "\"simulateInstallKeyFailure\": true"));
         TestSigning.install();
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -1410,7 +1414,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
  
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -1451,7 +1455,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
  
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -1494,7 +1498,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeService(scenarioJson(uniqueCaseName("no-install-key"), body));
         TestSigning.install();
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -1534,7 +1538,7 @@ public class ApproovServiceMiniSdkTest {
 
         String[] methods = {"POST", "PUT", "PATCH"};
         for (String method : methods) {
-            OkHttpClient client = ApproovService.getOkHttpClient();
+            OkHttpClient client = TestClient.get();
             RequestBody reqBody = RequestBody.create(MediaType.parse("application/json"), "{\"test\": 1}");
             Request request = new Request.Builder()
                 .url(getTargetURL())
@@ -1769,7 +1773,7 @@ public class ApproovServiceMiniSdkTest {
         RecordingSdk sdk = RecordingSdk.install();
 
         // a request that is transmitted promptly is not reprocessed
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -1784,8 +1788,8 @@ public class ApproovServiceMiniSdkTest {
                     ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
                 return chain.proceed(chain.request());
             });
-        ApproovService.setOkHttpClientBuilder(builder);
-        client = ApproovService.getOkHttpClient();
+        TestClient.setBuilder(builder);
+        client = TestClient.get();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, installSignatures(sdk));
@@ -1847,7 +1851,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0) {
                 return response.newBuilder().code(302).message("Found")
@@ -1855,7 +1859,7 @@ public class ApproovServiceMiniSdkTest {
             }
             return response;
         }));
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
+        try (Response response = TestClient.get().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertNull("Unprotected redirect received protected origin token", getHeader(reply, "Approov-Token"));
@@ -1873,7 +1877,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0) {
                 return response.newBuilder().code(302).message("Found")
@@ -1881,7 +1885,7 @@ public class ApproovServiceMiniSdkTest {
             }
             return response;
         }));
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
+        try (Response response = TestClient.get().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertTrue(reply.getString("url").endsWith("/redirected"));
@@ -1993,7 +1997,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0)
                 return response.newBuilder().code(303).message("See Other").header("Location", getTargetURL()).build();
@@ -2001,7 +2005,7 @@ public class ApproovServiceMiniSdkTest {
         }));
         RequestBody body = RequestBody.create("{\"a\":1}", MediaType.parse("application/json"));
         Request request = new Request.Builder().url(getTargetURL()).post(body).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertEquals("GET", reply.getString("method"));
@@ -2031,14 +2035,14 @@ public class ApproovServiceMiniSdkTest {
         TestSigning.install();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0)
                 return response.newBuilder().code(302).message("Found").header("Location", getNotInApproovURL()).build();
             return response;
         }));
         Request request = new Request.Builder().url(getTargetURL()).header("Api-Key", "header-key").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertEquals("header-key", getHeader(reply, "Api-Key"));
@@ -2059,7 +2063,7 @@ public class ApproovServiceMiniSdkTest {
         List<String> signatures = new ArrayList<>();
         List<String> authorizations = new ArrayList<>();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
                 authorizations.add(chain.request().header("Authorization"));
                 Response response = chain.proceed(chain.request());
@@ -2082,7 +2086,7 @@ public class ApproovServiceMiniSdkTest {
         // a network interceptor sees the body before OkHttp decompresses it, so the echo is asked for without gzip
         Request request = new Request.Builder().url(getTargetURL()).header("Authorization", "Bearer first")
             .header("Accept-Encoding", "identity").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, attempts.get());
             assertEquals(java.util.Arrays.asList("Bearer first", "Bearer second"), authorizations);
@@ -2113,7 +2117,7 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionQueryParam("api_key");
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
                 Response response = chain.proceed(chain.request());
                 if (attempts.getAndIncrement() == 0) {
@@ -2130,7 +2134,7 @@ public class ApproovServiceMiniSdkTest {
             }));
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key")
             .header("Authorization", "Bearer first").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
@@ -2184,7 +2188,7 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionQueryParam("api_key");
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
                 Response response = chain.proceed(chain.request());
                 if (attempts.getAndIncrement() == 0) {
@@ -2200,7 +2204,7 @@ public class ApproovServiceMiniSdkTest {
             }));
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key")
             .header("Authorization", "Bearer first").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(2, attempts.get());
             return new JSONObject(response.body().string());
         }
@@ -2220,7 +2224,7 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionHeader("Api-Key", null);
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
                 Response response = chain.proceed(chain.request());
                 if (attempts.getAndIncrement() == 0) {
@@ -2237,7 +2241,7 @@ public class ApproovServiceMiniSdkTest {
                 return response.request().newBuilder().header("Api-Key", "second-key").build();
             }));
         Request request = new Request.Builder().url(getTargetURL()).header("Api-Key", "first-key").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
@@ -2283,7 +2287,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         ApproovService.setTokenHeader("X-Approov-Fetch-Token", "");
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
+        try (Response response = TestClient.get().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
             assertNull(getHeader(reply, "Approov-Token"));
             assertEquals("SUCCESS", getHeader(reply, "Approov-Status"));
@@ -2306,7 +2310,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testNoFailureCacheBetweenRequests() throws Exception {
         reinitializeServiceWithTargetHost("");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -2637,7 +2641,7 @@ public class ApproovServiceMiniSdkTest {
     // hold between protection and transmission (a doze period, an app queue), which
     // happens before the request reaches the network interceptors.
     private static OkHttpClient clientHeldBy(okhttp3.Interceptor hold) {
-        OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
+        OkHttpClient.Builder builder = TestClient.get().newBuilder();
         builder.networkInterceptors().add(0, hold);
         return builder.build();
     }
@@ -2655,7 +2659,7 @@ public class ApproovServiceMiniSdkTest {
     // attempt that the Approov interceptor fails, before anything is sent, is not counted
     private AtomicInteger countSentRequests() {
         AtomicInteger sent = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             sent.incrementAndGet();
             return response;
@@ -2668,7 +2672,7 @@ public class ApproovServiceMiniSdkTest {
     private JSONObject sendWithTokenStatus(String status) throws Exception {
         if (status != null)
             setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
-        return send(ApproovService.getOkHttpClient(), new Request.Builder().url(getTargetURL()).get().build());
+        return send(TestClient.get(), new Request.Builder().url(getTargetURL()).get().build());
     }
 
     // asserts that a token fetch status fails the request with exactly the given
@@ -2676,7 +2680,7 @@ public class ApproovServiceMiniSdkTest {
     private void assertTokenFetchAborts(String status, Class<?> expected, AtomicInteger sent) throws Exception {
         int before = sent.get();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(getTargetURL()).get().build()).execute()) {
             fail(status + " must abort the request, got " + response.code());
         } catch (IOException e) {

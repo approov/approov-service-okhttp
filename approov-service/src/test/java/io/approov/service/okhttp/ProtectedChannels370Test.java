@@ -97,6 +97,7 @@ public class ProtectedChannels370Test {
     private void start(String extraScenario) throws Exception {
         fixture = new TwoOriginFixture(extraScenario, true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         configure();
@@ -107,7 +108,7 @@ public class ProtectedChannels370Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -115,6 +116,7 @@ public class ProtectedChannels370Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -141,7 +143,7 @@ public class ProtectedChannels370Test {
     }
 
     private RecordedRequest sendAndTake(Request request) throws Exception {
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         return fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -216,7 +218,7 @@ public class ProtectedChannels370Test {
     private void assertTokenFailureFails(String what, String status) throws Exception {
         int before = fixture.protectedServer.getRequestCount();
         nextTokenFetch(status);
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
+        try (Response response = TestClient.get().newCall(request()).execute()) {
             fail(what + " " + status + " must fail the request, got " + response.code());
         } catch (IOException e) {
             assertEquals(what + " " + status + ": " + e, failureType(status), e.getClass());
@@ -342,7 +344,7 @@ public class ProtectedChannels370Test {
         server.enqueue(new MockResponse().setBody("ok"));
         nextTokenFetch(status);
         HttpUrl url = base.newBuilder().addQueryParameter("key", PLACEHOLDER).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
             assertEquals(what + " " + status, 200, response.code());
         }
@@ -467,6 +469,7 @@ public class ProtectedChannels370Test {
         // keeps a secret out of cleartext on the secrets-only channel too
         fixture = new TwoOriginFixture(false, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk answering = new RecordingSdk() {
             @Override
             public Approov.TokenFetchResult fetchApproovTokenAndWait(String url) {
@@ -481,7 +484,7 @@ public class ProtectedChannels370Test {
         ApproovService.addSubstitutionQueryParam("key");
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.otherUrl("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -526,7 +529,7 @@ public class ProtectedChannels370Test {
             url.addQueryParameter("key", PLACEHOLDER);
         nextSecureStringFetch(status);
         RecordedRequest recorded;
-        try (Response response = ApproovService.getOkHttpClient().newCall(builder.url(url.build()).build()).execute()) {
+        try (Response response = TestClient.get().newCall(builder.url(url.build()).build()).execute()) {
             assertEquals(what + " " + status, 200, response.code());
         } catch (IOException e) {
             throw new AssertionError(what + " " + status + " must not abort the request", e);

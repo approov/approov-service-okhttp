@@ -87,10 +87,11 @@ public class RequestDecider400Test {
     private void start(String extraScenario, boolean initialize) throws Exception {
         fixture = new TwoOriginFixture(extraScenario, true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         if (initialize)
             fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         ApproovService.setRequestDecider(recorder);
@@ -105,6 +106,7 @@ public class RequestDecider400Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -125,7 +127,7 @@ public class RequestDecider400Test {
     // sends a request that must reach the server, and returns what the server received
     private RecordedRequest sent(Request request, okhttp3.mockwebserver.MockWebServer server) throws Exception {
         server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = server.takeRequest(5, TimeUnit.SECONDS);
@@ -135,7 +137,7 @@ public class RequestDecider400Test {
 
     // sends a request that must fail, and returns the failure
     private IOException failed(Request request) {
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             throw new AssertionError("the request must fail, got " + response.code());
         } catch (IOException e) {
             return e;
@@ -180,13 +182,13 @@ public class RequestDecider400Test {
     @Test
     public void aRedirectAndARetryGetACallOfTheirOwn() throws Exception {
         start();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().authenticator((route, response) ->
+        TestClient.setBuilder(fixture.trustingBuilder().authenticator((route, response) ->
                 (response.request().header("Authorization") != null) ? null
                         : response.request().newBuilder().header("Authorization", "Basic retried").build()));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
+        try (Response response = TestClient.get().newCall(request()).execute()) {
             assertEquals(200, response.code());
         }
         assertEquals("one call for each attempt", 3, recorder.outcomes.size());
@@ -369,7 +371,7 @@ public class RequestDecider400Test {
     private IOException failedEnqueued(Request request) throws Exception {
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         AtomicReference<Object> result = new AtomicReference<>();
-        ApproovService.getOkHttpClient().newCall(request).enqueue(new okhttp3.Callback() {
+        TestClient.get().newCall(request).enqueue(new okhttp3.Callback() {
             @Override
             public void onFailure(Call c, IOException e) {
                 result.set(e);
@@ -465,7 +467,7 @@ public class RequestDecider400Test {
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(2);
         List<Object> results = Collections.synchronizedList(new ArrayList<>());
         for (int i = 0; i < 2; i++) {
-            ApproovService.getOkHttpClient().newCall(request()).enqueue(new okhttp3.Callback() {
+            TestClient.get().newCall(request()).enqueue(new okhttp3.Callback() {
                 @Override
                 public void onFailure(Call c, IOException e) {
                     results.add(e);
@@ -493,7 +495,7 @@ public class RequestDecider400Test {
             call.get().cancel();
             return ApproovDecision.PROCEED;
         });
-        Call started = ApproovService.getOkHttpClient().newCall(request());
+        Call started = TestClient.get().newCall(request());
         call.set(started);
         try (Response response = started.execute()) {
             fail("a canceled call must not be sent, got " + response.code());

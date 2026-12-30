@@ -68,12 +68,13 @@ public class ChannelReapply370Test {
     private void start(String extraScenario) throws Exception {
         fixture = new TwoOriginFixture(extraScenario, true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -81,6 +82,7 @@ public class ChannelReapply370Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -104,7 +106,7 @@ public class ChannelReapply370Test {
             nextTokenFetch(fetchStatus);
             return chain.proceed(chain.request());
         };
-        OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
+        OkHttpClient.Builder builder = TestClient.get().newBuilder();
         builder.networkInterceptors().add(0, hold);
         return builder.build();
     }
@@ -207,7 +209,7 @@ public class ChannelReapply370Test {
         HttpUrl target = fixture.otherUrl("/other").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/start")).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -226,7 +228,7 @@ public class ChannelReapply370Test {
         HttpUrl target = fixture.otherUrl("/other");
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/start")).execute()) {
             assertEquals(200, response.code());
         }
         assertSecretsOnly("control: the secrets-only first hop", fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS));
@@ -243,7 +245,7 @@ public class ChannelReapply370Test {
                 .addQueryParameter("key", PLACEHOLDER).build();
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/start")).execute()) {
             assertEquals(200, response.code());
         }
         assertSecretsOnly("first hop", fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS));

@@ -55,6 +55,7 @@ public class SigningSdkFailureLog400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         ApproovMessageSigning.resetMissingSignatureLogsForTesting();
         RecordingSdk.install(new RecordingSdk() {
             @Override
@@ -68,13 +69,14 @@ public class SigningSdkFailureLog400Test {
             }
         });
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         ApproovMessageSigning.resetMissingSignatureLogsForTesting();
     }
@@ -84,7 +86,7 @@ public class SigningSdkFailureLog400Test {
         ShadowLog.reset();
         for (int i = 0; i < 2; i++) {
             fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(fixture.protectedServer.url("/p")).build()).execute()) {
                 assertEquals(200, response.code());
             }

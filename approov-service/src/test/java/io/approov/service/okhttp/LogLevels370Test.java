@@ -67,6 +67,7 @@ public class LogLevels370Test {
         // localhost carries a pin that its certificate does not match
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -74,6 +75,7 @@ public class LogLevels370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         ShadowLog.reset();
     }
@@ -113,7 +115,7 @@ public class LogLevels370Test {
             // the request is sent as written, with no Approov header and no pinning failure
             cleartext.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(cleartext.url("/p")).build()).execute()) {
                 assertEquals(200, response.code());
             }
@@ -134,9 +136,9 @@ public class LogLevels370Test {
     @Test
     public void aPinMismatchIsAnError() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
             fail("a pin mismatch must fail, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
@@ -150,7 +152,7 @@ public class LogLevels370Test {
     @Test
     public void pinsUnreadableInTheApiDomainCheckGiveOneErrorLinePerRequest() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
@@ -162,7 +164,7 @@ public class LogLevels370Test {
                 "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         ShadowLog.reset();
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -179,7 +181,7 @@ public class LogLevels370Test {
     @Test
     public void pinsUnreadableForAConnectionAreAnErrorAndTheConnectionUsesOsTrust() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
@@ -195,7 +197,7 @@ public class LogLevels370Test {
         }
         ShadowLog.reset();
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
             assertEquals(200, response.code());
         }

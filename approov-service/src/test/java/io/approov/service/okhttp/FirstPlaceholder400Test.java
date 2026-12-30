@@ -56,9 +56,10 @@ public class FirstPlaceholder400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, "PH1", "v1", "PH2", "v2", "PH3", "v3", "PH4", "v4");
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionHeader("X-Other-Key", null);
         ApproovService.addSubstitutionHeader("Authorization", "Bearer ");
@@ -70,12 +71,13 @@ public class FirstPlaceholder400Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
     private RecordedRequest send(Request request) throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -162,14 +164,14 @@ public class FirstPlaceholder400Test {
 
     @Test
     public void aRetryAndASameOriginRedirectGiveTheSameResult() throws Exception {
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().authenticator((route, response) ->
+        TestClient.setBuilder(fixture.trustingBuilder().authenticator((route, response) ->
                 (response.request().header("X-Retried") != null) ? null
                         : response.request().newBuilder().header("X-Retried", "1").build()));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(307).setHeader("Location",
                 "/p?key=PH1&key=PH2"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+        try (Response response = TestClient.get().newCall(new Request.Builder()
                 .url(url("/p?key=PH1&key=PH2")).addHeader("Api-Key", "PH1").addHeader("Api-Key", "PH2").build())
                 .execute()) {
             assertEquals(200, response.code());

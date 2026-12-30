@@ -61,12 +61,14 @@ public class InitializeKeepsConfiguration400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     // sets a value other than the default for every setting
@@ -81,7 +83,7 @@ public class InitializeKeepsConfiguration400Test {
         ApproovService.setRequestDecider(DECISION);
         ApproovService.setMessageSigningEnabled(false);
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().connectTimeout(7, TimeUnit.SECONDS));
+        TestClient.setBuilder(fixture.trustingBuilder().connectTimeout(7, TimeUnit.SECONDS));
     }
 
     // asserts that every setting of configure() is in force
@@ -97,7 +99,7 @@ public class InitializeKeepsConfiguration400Test {
         assertSame(when, DECISION, ApproovService.getRequestDecider());
         assertFalse(when, ApproovService.isMessageSigningEnabled());
         assertSame(when, ApproovLogLevel.DEBUG, ApproovLog.getLevel());
-        assertEquals(when, 7000, ApproovService.getOkHttpClient().connectTimeoutMillis());
+        assertEquals(when, 7000, TestClient.get().connectTimeoutMillis());
     }
 
     // sends a protected request and asserts that the configuration shapes it
@@ -105,7 +107,7 @@ public class InitializeKeepsConfiguration400Test {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder().url(fixture.protectedServer.url("/p"))
                 .header("Api-Key", PLACEHOLDER).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -162,12 +164,12 @@ public class InitializeKeepsConfiguration400Test {
     public void configurationSurvivesAnUpgradeFromBypassModeAndTheClientsAreRebuilt() throws Exception {
         ApproovService.initialize(fixture.context, "");
         configure();
-        OkHttpClient bypassClient = ApproovService.getOkHttpClient();
+        OkHttpClient bypassClient = TestClient.get();
         assertFalse(ApproovService.isApproovProtectionEnabled());
         fixture.initialize();
         assertTrue(ApproovService.isApproovProtectionEnabled());
         assertConfigured("after the upgrade");
-        assertNotSame("the cached client is rebuilt", bypassClient, ApproovService.getOkHttpClient());
+        assertNotSame("the cached client is rebuilt", bypassClient, TestClient.get());
         assertRequestConfigured();
     }
 }

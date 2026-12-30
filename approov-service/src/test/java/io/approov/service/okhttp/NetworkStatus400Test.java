@@ -65,14 +65,16 @@ public class NetworkStatus400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, "the-key", "the-secret");
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private static void report(String operation, String status) {
@@ -125,7 +127,7 @@ public class NetworkStatus400Test {
     private void assertRequestFails(String status, boolean network) {
         report("fetchApproovToken", status);
         Request request = new Request.Builder().url(fixture.protectedServer.url("/p")).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             fail(status + " must fail the request, got " + response.code());
         } catch (ApproovFetchStatusException e) {
             assertSame(status, Approov.TokenFetchStatus.valueOf(status), e.getTokenFetchStatus());
@@ -141,7 +143,7 @@ public class NetworkStatus400Test {
             report("fetchApproovToken", status);
             fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
             Request request = new Request.Builder().url(fixture.protectedServer.url("/p")).build();
-            try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+            try (Response response = TestClient.get().newCall(request).execute()) {
                 assertEquals(status, 200, response.code());
             }
             RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);

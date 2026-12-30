@@ -53,8 +53,9 @@ public class DecisionExceptionType400Test {
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": []}},"
                 + "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}}}}");
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ApproovService.addSubstitutionHeader("X-Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         probe = new RequestPathProbe(fixture);
@@ -65,6 +66,7 @@ public class DecisionExceptionType400Test {
         probe.close();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     // a request carrying a header and a query parameter placeholder

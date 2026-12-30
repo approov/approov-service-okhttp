@@ -70,6 +70,7 @@ public class CleartextBadUrl371Test {
         cleartext = new MockWebServer();
         cleartext.start(InetAddress.getByName("localhost"), 0);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
         sdk = new RecordingSdk() {
             @Override
@@ -80,7 +81,7 @@ public class CleartextBadUrl371Test {
         RecordingSdk.install(sdk);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
     }
 
@@ -89,6 +90,7 @@ public class CleartextBadUrl371Test {
         cleartext.shutdown();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         ShadowLog.reset();
     }
@@ -123,7 +125,7 @@ public class CleartextBadUrl371Test {
         int tokenFetches = sdk.count("fetchApproovTokenAndWait");
         int secureStringFetches = sdk.count("fetchSecureStringAndWait");
         nextTokenFetch(status);
-        RecordedRequest recorded = send(ApproovService.getOkHttpClient());
+        RecordedRequest recorded = send(TestClient.get());
         assertEquals(what + ": the token fetch was not made", tokenFetches + 1, sdk.count("fetchApproovTokenAndWait"));
         assertEquals(what + ": request line", plain.getRequestLine(), recorded.getRequestLine());
         assertEquals(what + ": headers", plain.getHeaders().toMultimap(), recorded.getHeaders().toMultimap());
@@ -176,7 +178,7 @@ public class CleartextBadUrl371Test {
                 .setHeader("Location", fixture.protectedServer.url("/next").toString()));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder().url(cleartext.url("/start")).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest first = cleartext.takeRequest(5, TimeUnit.SECONDS);

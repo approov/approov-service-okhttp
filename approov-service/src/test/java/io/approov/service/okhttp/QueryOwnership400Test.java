@@ -54,6 +54,7 @@ public class QueryOwnership400Test {
     public void setUp() throws Exception {
         two = new TwoProtectedOrigins(PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         two.initialize();
         ApproovService.addSubstitutionQueryParam("key");
@@ -63,6 +64,7 @@ public class QueryOwnership400Test {
     public void tearDown() throws Exception {
         two.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -77,7 +79,7 @@ public class QueryOwnership400Test {
         two.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target.toString()));
         two.b.enqueue(new MockResponse().setResponseCode(firstStatus));
         two.b.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(two.a.url("/start")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -95,7 +97,7 @@ public class QueryOwnership400Test {
 
     @Test
     public void anAuthenticatorFollowUpToARedirectTargetKeepsTheServersQuery() throws Exception {
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().authenticator((route, response) ->
+        TestClient.setBuilder(two.trustingBuilder().authenticator((route, response) ->
                 (response.priorResponse() != null) && (response.priorResponse().code() == 401) ? null
                         : response.request().newBuilder().header("Authorization", "Basic retried").build()));
         redirectThenFollowUp(401);
@@ -103,15 +105,15 @@ public class QueryOwnership400Test {
 
     @Test
     public void a408FollowUpToARedirectTargetKeepsTheServersQuery() throws Exception {
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder());
+        TestClient.setBuilder(two.trustingBuilder());
         redirectThenFollowUp(408);
     }
 
     @Test
     public void theFirstAttemptHasTheAppsQuery() throws Exception {
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder());
+        TestClient.setBuilder(two.trustingBuilder());
         two.a.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(withKey(two.a.url("/data"))).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -122,9 +124,9 @@ public class QueryOwnership400Test {
     // an app interceptor that rewrites the URL once, before the first attempt: that attempt is the first, so its
     // query is substituted
     private void assertAppInterceptorRewriteIsSubstituted(Interceptor rewrite, boolean toB) throws Exception {
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().addInterceptor(rewrite));
+        TestClient.setBuilder(two.trustingBuilder().addInterceptor(rewrite));
         (toB ? two.b : two.a).enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(withKey(two.a.url("/old"))).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -158,10 +160,10 @@ public class QueryOwnership400Test {
             response.close();
             return chain.proceed(chain.request().newBuilder().url(change.apply(chain.request().url())).build());
         };
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().addInterceptor(resend));
+        TestClient.setBuilder(two.trustingBuilder().addInterceptor(resend));
         two.a.enqueue(new MockResponse().setResponseCode(401));
         (toB ? two.b : two.a).enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(withKey(two.a.url("/old"))).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -189,12 +191,12 @@ public class QueryOwnership400Test {
 
     @Test
     public void a401RetryOfTheFirstUrlIsSubstituted() throws Exception {
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().authenticator((route, response) ->
+        TestClient.setBuilder(two.trustingBuilder().authenticator((route, response) ->
                 (response.priorResponse() != null) ? null
                         : response.request().newBuilder().header("Authorization", "Basic retried").build()));
         two.a.enqueue(new MockResponse().setResponseCode(401));
         two.a.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(withKey(two.a.url("/data"))).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -212,12 +214,12 @@ public class QueryOwnership400Test {
         int[] attempt = {0};
         Interceptor nonce = chain -> chain.proceed(chain.request().newBuilder().url(chain.request().url()
                 .newBuilder().setQueryParameter("nonce", Integer.toString(++attempt[0])).build()).build());
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().addNetworkInterceptor(nonce)
+        TestClient.setBuilder(two.trustingBuilder().addNetworkInterceptor(nonce)
                 .authenticator((route, response) -> (response.priorResponse() != null) ? null
                         : response.request().newBuilder().header("Authorization", "Basic retried").build()));
         two.a.enqueue(new MockResponse().setResponseCode(401));
         two.a.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(withKey(two.a.url("/data"))).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -236,10 +238,10 @@ public class QueryOwnership400Test {
         // in its path from the Location that OkHttp resolves
         Interceptor prefix = chain -> chain.proceed(chain.request().newBuilder().url(chain.request().url()
                 .newBuilder().encodedPath("/v2" + chain.request().url().encodedPath()).build()).build());
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().addNetworkInterceptor(prefix));
+        TestClient.setBuilder(two.trustingBuilder().addNetworkInterceptor(prefix));
         two.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/target?key=" + PLACEHOLDER));
         two.a.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(two.a.url("/start")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -259,7 +261,7 @@ public class QueryOwnership400Test {
         int[] attempt = {0};
         Interceptor nonce = chain -> chain.proceed(chain.request().newBuilder().url(chain.request().url()
                 .newBuilder().setQueryParameter("nonce", Integer.toString(++attempt[0])).build()).build());
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder().addNetworkInterceptor(nonce)
+        TestClient.setBuilder(two.trustingBuilder().addNetworkInterceptor(nonce)
                 .authenticator((route, response) ->
                         (response.priorResponse() != null) && (response.priorResponse().code() == 401) ? null
                                 : response.request().newBuilder().header("Authorization", "Basic retried").build()));
@@ -273,7 +275,7 @@ public class QueryOwnership400Test {
         two.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target.toString()));
         two.b.enqueue(new MockResponse().setResponseCode(401));
         two.b.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(two.a.url("/start")).build()).execute()) {
             assertEquals(200, response.code());
         }

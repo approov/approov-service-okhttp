@@ -90,6 +90,7 @@ public class ValidatedChainPinning370Test {
         server.enqueue(new MockResponse().setBody("ok"));
         server.start(InetAddress.getByName("localhost"), 0);
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @After
@@ -97,6 +98,7 @@ public class ValidatedChainPinning370Test {
         server.shutdown();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private HandshakeCertificates deviceTrust() {
@@ -112,7 +114,7 @@ public class ValidatedChainPinning370Test {
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": [\"" + pin + "\"]}}}}}");
         ApproovService.initialize(context, LocalHttpsFixture.CONFIG);
         HandshakeCertificates trust = deviceTrust();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
                 .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager()));
     }
 
@@ -138,7 +140,7 @@ public class ValidatedChainPinning370Test {
     @Test
     public void aPinOnTheValidatedLeafPasses() throws Exception {
         protectWithPin(interceptionLeaf);
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(server.url("/v1")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -147,7 +149,7 @@ public class ValidatedChainPinning370Test {
     @Test
     public void aPinnedCertificateAppendedToAnUnrelatedChainFails() throws Exception {
         protectWithPin(genuine);
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(server.url("/v1")).build()).execute()) {
             fail("the appended genuine certificate must not satisfy the pin, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {

@@ -42,6 +42,7 @@ public class RejectionMessage400Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
     }
 
@@ -49,6 +50,7 @@ public class RejectionMessage400Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     // a direct secure string fetch that the SDK rejects with the given response fields

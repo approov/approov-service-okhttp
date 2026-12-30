@@ -62,6 +62,7 @@ public class PinsNotRead400Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
@@ -81,18 +82,19 @@ public class PinsNotRead400Test {
             }
         });
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
     private Response send() throws Exception {
-        return ApproovService.getOkHttpClient().newCall(
+        return TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute();
     }
 

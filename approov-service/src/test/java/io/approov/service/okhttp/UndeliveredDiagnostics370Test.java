@@ -62,16 +62,18 @@ public class UndeliveredDiagnostics370Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private void send(String operation, String status) throws Exception {
@@ -81,7 +83,7 @@ public class UndeliveredDiagnostics370Test {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -154,7 +156,7 @@ public class UndeliveredDiagnostics370Test {
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.otherUrl("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -183,7 +185,7 @@ public class UndeliveredDiagnostics370Test {
                 + " \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.otherUrl("/data")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -219,11 +221,12 @@ public class UndeliveredDiagnostics370Test {
         TwoOriginFixture cleartext = new TwoOriginFixture(false, PLACEHOLDER, SECRET);
         try {
             ApproovService.reset();
+            TestClient.reset();
             cleartext.initialize();
             ApproovService.addSubstitutionHeader("Api-Key", null);
             cleartext.otherServer.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
-            try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+            try (Response response = TestClient.get().newCall(new Request.Builder()
                     .url(cleartext.otherUrl("/data")).header("Api-Key", PLACEHOLDER).build()).execute()) {
                 assertEquals(200, response.code());
             }

@@ -59,6 +59,7 @@ public class RequestBeforeInitialize370Test {
         fixture = new LocalHttpsFixture(false);
         fixture.initializeSdkElsewhere();
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
     }
 
@@ -66,6 +67,7 @@ public class RequestBeforeInitialize370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -86,7 +88,7 @@ public class RequestBeforeInitialize370Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     private static void assertUnprocessed(RecordedRequest recorded) {
@@ -99,7 +101,7 @@ public class RequestBeforeInitialize370Test {
     public void requestBeforeInitializeGoesOutUnprocessedWithNoSdkCall() throws Exception {
         configureProtection();
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         assertUnprocessed(sendWithPlaceholders(client));
 
         assertFalse(ApproovService.isApproovServiceEnabled());
@@ -112,7 +114,7 @@ public class RequestBeforeInitialize370Test {
         ApproovService.initialize(fixture.context, "");
         configureProtection();
 
-        assertUnprocessed(sendWithPlaceholders(ApproovService.getOkHttpClient()));
+        assertUnprocessed(sendWithPlaceholders(TestClient.get()));
 
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertFalse(ApproovService.isApproovProtectionEnabled());
@@ -121,8 +123,8 @@ public class RequestBeforeInitialize370Test {
 
     @Test
     public void clientObtainedBeforeInitializeIsProtectedOnceInitialized() throws Exception {
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        TestClient.setBuilder(fixture.trustingBuilder());
+        OkHttpClient client = TestClient.get();
         LocalHttpsFixture.assertNoApproovHeaders(sendWithPlaceholders(client));
 
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);

@@ -63,14 +63,16 @@ public class StrictBypassPinning370Test {
         assertEquals(Collections.singletonList(LocalHttpsFixture.WRONG_PIN),
                 Approov.getPins("public-key-sha256").get("localhost"));
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -85,7 +87,7 @@ public class StrictBypassPinning370Test {
 
     @Test
     public void connectsOnOsTrustBeforeInitializeWithoutReadingPins() throws Exception {
-        sendAndExpectDelivered(ApproovService.getOkHttpClient());
+        sendAndExpectDelivered(TestClient.get());
 
         assertEquals(1, fixture.server.getRequestCount());
         assertEquals(0, sdk.count("getPins"));
@@ -96,9 +98,9 @@ public class StrictBypassPinning370Test {
     public void connectsOnOsTrustInBypassModeWithoutReadingPins() throws Exception {
         ApproovService.initialize(fixture.context, "");
         assertFalse(ApproovService.isApproovProtectionEnabled());
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
 
-        sendAndExpectDelivered(ApproovService.getOkHttpClient());
+        sendAndExpectDelivered(TestClient.get());
 
         assertEquals(1, fixture.server.getRequestCount());
         assertEquals(Collections.<String>emptyList(), sdk.snapshot());
@@ -106,7 +108,7 @@ public class StrictBypassPinning370Test {
 
     @Test
     public void thePinnerHoldsNoPinsWhileProtectionIsNotEnabled() throws Exception {
-        ApproovService.getOkHttpClient();
+        TestClient.get();
         ApproovService.rebuildPins();
         assertTrue(ApproovService.getCertificatePinner().getPins().isEmpty());
         ApproovService.initialize(fixture.context, "");
@@ -117,7 +119,7 @@ public class StrictBypassPinning370Test {
 
     @Test
     public void enforcesThePinsOnceProtected() throws Exception {
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         sendAndExpectDelivered(client);
 
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);

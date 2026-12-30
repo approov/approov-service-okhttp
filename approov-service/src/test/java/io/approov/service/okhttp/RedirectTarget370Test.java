@@ -84,12 +84,13 @@ public class RedirectTarget370Test {
                     + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         }
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -97,6 +98,7 @@ public class RedirectTarget370Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -117,7 +119,7 @@ public class RedirectTarget370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", echo));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(firstRequest()).execute()) {
+        try (Response response = TestClient.get().newCall(firstRequest()).execute()) {
             assertEquals(200, response.code());
             // the target URL is the server's: neither the followed URL nor the Location
             // the app is shown is rewritten
@@ -151,7 +153,7 @@ public class RedirectTarget370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(firstRequest()).execute()) {
+        try (Response response = TestClient.get().newCall(firstRequest()).execute()) {
             assertEquals(200, response.code());
             assertEquals("the target URL is the server's", target, response.request().url());
         }
@@ -190,7 +192,7 @@ public class RedirectTarget370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(firstRequest()).execute()) {
+        try (Response response = TestClient.get().newCall(firstRequest()).execute()) {
             assertEquals(200, response.code());
             assertEquals("the target URL is the server's", target, response.request().url());
         }
@@ -217,12 +219,12 @@ public class RedirectTarget370Test {
         // first attempt is the text that the app wrote, so its query is substituted again, as is the header
         Request post = firstRequest().newBuilder().post(RequestBody.create("{}", MediaType.parse("application/json")))
                 .build();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(303)
                 .setHeader("Location", post.url().toString()));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(post).execute()) {
+        try (Response response = TestClient.get().newCall(post).execute()) {
             assertEquals(200, response.code());
         }
 

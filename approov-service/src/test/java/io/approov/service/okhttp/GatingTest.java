@@ -13,6 +13,7 @@ public class GatingTest {
     @After
     public void resetApproovServiceState() {
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @Test
@@ -30,14 +31,14 @@ public class GatingTest {
     public void testGetOkHttpClientBeforeInitialization() {
         // the client is available before initialize and its
         // requests go out without Approov processing until protection is enabled
-        assertNotNull(ApproovService.getOkHttpClient());
-        assertSame(ApproovService.getOkHttpClient(), ApproovService.getOkHttpClient());
+        assertNotNull(TestClient.get());
+        assertSame(TestClient.get(), TestClient.get());
     }
 
     @Test
     public void testGetOkHttpClientWithEmptyConfig() {
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
-        assertNotNull(ApproovService.getOkHttpClient());
+        assertNotNull(TestClient.get());
     }
 
     @Test

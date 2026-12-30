@@ -61,6 +61,7 @@ public class ResponseRequest400Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
         TestSigning.install();
         ApproovService.addSubstitutionHeader("Api-Key", null);
@@ -72,6 +73,7 @@ public class ResponseRequest400Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         deleteTree(cacheDir);
     }
 
@@ -103,7 +105,7 @@ public class ResponseRequest400Test {
     public void aCachedResponseHoldsNothingThatThePackageAdded() throws Exception {
         Cache cache = new Cache(cacheDir, 1024 * 1024);
         AtomicReference<Request> seenByApp = new AtomicReference<>();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder()
+        TestClient.setBuilder(fixture.trustingBuilder()
                 .cache(cache)
                 .addNetworkInterceptor(chain -> {
                     Response response = chain.proceed(chain.request());
@@ -117,7 +119,7 @@ public class ResponseRequest400Test {
         HttpUrl url = fixture.protectedServer.url("/c").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
         Request request = new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build();
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals("cached", response.body().string());
             Request network = response.networkResponse().request();
             assertEquals(PLACEHOLDER, network.header("Api-Key"));
@@ -159,7 +161,7 @@ public class ResponseRequest400Test {
         }
 
         // the cached entry matches the request of the app, so the second call is served from the cache
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals("cached", response.body().string());
             assertNull("served from the cache", response.networkResponse());
         }

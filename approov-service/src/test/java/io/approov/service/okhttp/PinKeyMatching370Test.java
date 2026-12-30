@@ -68,12 +68,14 @@ public class PinKeyMatching370Test {
     @Before
     public void setUp() {
         ApproovService.reset();
+        TestClient.reset();
         certificate = new HeldCertificate.Builder().commonName(HOST).addSubjectAlternativeName(HOST).build();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.reset();
     }
 
@@ -104,6 +106,7 @@ public class PinKeyMatching370Test {
     public void aMixedCasePinKeyPinsItsLowerCaseHost() throws Exception {
         assertEquals(200, check(protect("\"" + MIXED_KEY + "\": [\"" + pin() + "\"]"), HOST));
         ApproovService.reset();
+        TestClient.reset();
         ApproovPins wrong = protect("\"" + MIXED_KEY + "\": [\"" + LocalHttpsFixture.WRONG_PIN + "\"]");
         assertThrows("the mixed-case key pins the host", SSLPeerUnverifiedException.class, () -> check(wrong, HOST));
         assertThrows(SSLPeerUnverifiedException.class, () -> check(wrong, "Api.Example.Com"));

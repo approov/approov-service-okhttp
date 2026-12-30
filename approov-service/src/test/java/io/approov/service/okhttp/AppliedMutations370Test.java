@@ -51,14 +51,16 @@ public class AppliedMutations370Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @Test
@@ -66,7 +68,7 @@ public class AppliedMutations370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", fixture.otherUrl("/landing")));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/start")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -79,7 +81,7 @@ public class AppliedMutations370Test {
     @Test
     public void theTokenHeaderIsSigned() throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.protectedServer.url("/start")).build()).execute()) {
             assertEquals(200, response.code());
         }

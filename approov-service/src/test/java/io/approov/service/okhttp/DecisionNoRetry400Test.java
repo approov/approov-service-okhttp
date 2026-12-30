@@ -46,9 +46,10 @@ public class DecisionNoRetry400Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
     }
 
@@ -56,6 +57,7 @@ public class DecisionNoRetry400Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -65,7 +67,7 @@ public class DecisionNoRetry400Test {
             AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                     + " \"response\": {\"status\": \"" + status + "\"}}");
             int fetches = sdk.count("fetchApproovTokenAndWait");
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
                 fail(status + ": the request must fail, got " + response.code());
             } catch (ApproovFetchStatusException expected) {

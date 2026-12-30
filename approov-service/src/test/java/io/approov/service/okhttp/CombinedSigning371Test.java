@@ -55,6 +55,7 @@ public class CombinedSigning371Test {
     private void start() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         TestSigning.install();
@@ -65,6 +66,7 @@ public class CombinedSigning371Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -76,10 +78,10 @@ public class CombinedSigning371Test {
     // received them
     private List<RecordedRequest> sendRedirected() throws Exception {
         start();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/start")).execute()) {
             assertEquals(200, response.code());
         }
         List<RecordedRequest> recorded = Arrays.asList(fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS),
@@ -104,9 +106,9 @@ public class CombinedSigning371Test {
     // received it
     private RecordedRequest sendHeld() throws Exception {
         start();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(holdFirstAttempt()));
+        TestClient.setBuilder(fixture.trustingBuilder().addNetworkInterceptor(holdFirstAttempt()));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/data")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/data")).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -149,10 +151,10 @@ public class CombinedSigning371Test {
     @Test
     public void aHeldRequestThatIsRedirectedIsSignedOncePerAttempt() throws Exception {
         start();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(holdFirstAttempt()));
+        TestClient.setBuilder(fixture.trustingBuilder().addNetworkInterceptor(holdFirstAttempt()));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/start")).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest held = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -169,9 +171,9 @@ public class CombinedSigning371Test {
     @Test
     public void signingUsesBothTheInstallAndTheAccountSignature() throws Exception {
         start();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/data")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/data")).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);

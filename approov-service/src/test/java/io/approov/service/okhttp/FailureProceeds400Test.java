@@ -56,8 +56,9 @@ public class FailureProceeds400Test {
     private void startTwo() throws Exception {
         two = new TwoProtectedOrigins();
         ApproovService.reset();
+        TestClient.reset();
         two.initialize();
-        ApproovService.setOkHttpClientBuilder(two.trustingBuilder());
+        TestClient.setBuilder(two.trustingBuilder());
     }
 
     @After
@@ -67,6 +68,7 @@ public class FailureProceeds400Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private static RecordedRequest send(OkHttpClient client, HttpUrl url, okhttp3.mockwebserver.MockWebServer server)
@@ -85,7 +87,7 @@ public class FailureProceeds400Test {
         startTwo();
         for (String status : FAILURES) {
             TwoProtectedOrigins.nextStatus("fetchApproovToken", status);
-            RecordedRequest recorded = send(ApproovService.getOkHttpClient(), two.a.url("/p"), two.a);
+            RecordedRequest recorded = send(TestClient.get(), two.a.url("/p"), two.a);
             assertNull(status + ": no token header", recorded.getHeader("Approov-Token"));
             assertEquals(status, status, recorded.getHeader("Approov-Status"));
         }
@@ -95,11 +97,12 @@ public class FailureProceeds400Test {
     public void aFailureForAHostThatIsNotListedGoesOutUntouched() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         for (String status : new String[] {"INTERNAL_ERROR", "NO_NETWORK"}) {
             TwoProtectedOrigins.nextStatus("fetchApproovToken", status);
-            RecordedRequest recorded = send(ApproovService.getOkHttpClient(), fixture.otherUrl("/p"),
+            RecordedRequest recorded = send(TestClient.get(), fixture.otherUrl("/p"),
                     fixture.otherServer);
             LocalHttpsFixture.assertNoApproovHeaders(recorded);
         }
@@ -110,7 +113,7 @@ public class FailureProceeds400Test {
         startTwo();
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                 + " \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"ARCFAILEDONE\"}}");
-        RecordedRequest recorded = send(ApproovService.getOkHttpClient(), two.a.url("/p"), two.a);
+        RecordedRequest recorded = send(TestClient.get(), two.a.url("/p"), two.a);
         assertEquals("INTERNAL_ERROR", recorded.getHeader("Approov-Status"));
         assertEquals("ARCFAILEDONE", ApproovService.getLastARC());
     }

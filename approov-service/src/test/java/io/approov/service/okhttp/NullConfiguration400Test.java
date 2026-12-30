@@ -39,11 +39,13 @@ public class NullConfiguration400Test {
     @Before
     public void setUp() {
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private static int errorLines(String text) {

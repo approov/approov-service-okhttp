@@ -80,12 +80,14 @@ public class InitializeContract370Test {
         AttesterProxyController.reset();
         Approov.initialize(context, CONFIG, "auto", null);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -360,10 +362,10 @@ public class InitializeContract370Test {
         ApproovService.addExclusionURLRegex("^https://excluded\\.example\\.com/");
         ApproovService.setRequestDecider(DECISION);
         ApproovService.setMessageSigningEnabled(false);
-        ApproovService.setOkHttpClientBuilder(builder);
+        TestClient.setBuilder(builder);
         ApproovService.recordLastARC(resultWithArc("CONFIGUREDARC"));
         ApproovService.setLoggingLevel(ApproovLogLevel.ERROR);
-        configuredClient = ApproovService.getOkHttpClient();
+        configuredClient = TestClient.get();
     }
 
     // the configuration outside the substitution and exclusion maps, which every assertion shares
@@ -375,8 +377,8 @@ public class InitializeContract370Test {
         assertEquals("Authorization", ApproovService.getBindingHeader());
         assertSame("the request decider is kept", DECISION, ApproovService.getRequestDecider());
         assertFalse("message signing stays off", ApproovService.isMessageSigningEnabled());
-        assertSame("the cached client is kept", configuredClient, ApproovService.getOkHttpClient());
-        assertEquals("the builder set before is the one used", 4321, ApproovService.getOkHttpClient().callTimeoutMillis());
+        assertSame("the cached client is kept", configuredClient, TestClient.get());
+        assertEquals("the builder set before is the one used", 4321, TestClient.get().callTimeoutMillis());
         assertEquals("CONFIGUREDARC", ApproovService.getLastARC());
         assertEquals(ApproovLogLevel.ERROR, ApproovLog.getLevel());
     }
@@ -392,7 +394,7 @@ public class InitializeContract370Test {
     // every setting configureEverything made is kept, and the cached client is rebuilt from the kept builder, as
     // when protection is first enabled
     private void assertConfiguredWithRebuiltClients() {
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         assertNotSame("the cached client is rebuilt", configuredClient, client);
         configuredClient = client;
         assertConfiguredEverything();

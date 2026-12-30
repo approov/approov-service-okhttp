@@ -52,15 +52,17 @@ public class ExclusionPinning400Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -73,7 +75,7 @@ public class ExclusionPinning400Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addExclusionURLRegex("/excluded$");
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/excluded")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/excluded")).execute()) {
             assertEquals(200, response.code());
         }
         RecordedRequest recorded = fixture.server.takeRequest(5, TimeUnit.SECONDS);
@@ -87,7 +89,7 @@ public class ExclusionPinning400Test {
     @Test
     public void theSameRequestWithoutTheExclusionFailsThePinCheck() throws Exception {
         fixture.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/excluded")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/excluded")).execute()) {
             fail("the pin check must fail, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
             // as expected
@@ -102,12 +104,12 @@ public class ExclusionPinning400Test {
         ApproovService.addExclusionURLRegex("/start$");
         fixture.server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/later"));
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             ApproovService.addExclusionURLRegex("/later$");
             return response;
         }));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request("/start")).execute()) {
+        try (Response response = TestClient.get().newCall(request("/start")).execute()) {
             assertEquals("the excluded redirect is sent without the pin check", 200, response.code());
         }
         assertEquals("both attempts were sent", 2, fixture.server.getRequestCount());

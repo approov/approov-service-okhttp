@@ -67,6 +67,7 @@ public class MissingSignatureLogging371Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new Sdk());
         fixture.initialize();
         ApproovLog.setLevel(ApproovLogLevel.DEBUG);
@@ -79,6 +80,7 @@ public class MissingSignatureLogging371Test {
         fixture.shutdown();
         ApproovLog.setLevel(ApproovLogLevel.INFO);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         ApproovMessageSigning.resetMissingSignatureLogsForTesting();
         ShadowLog.reset();

@@ -56,6 +56,7 @@ public class LogRedaction370Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         fixture.initialize();
@@ -67,6 +68,7 @@ public class LogRedaction370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private HttpUrl protectedUrl() {
@@ -85,11 +87,11 @@ public class LogRedaction370Test {
 
     @Test
     public void aCrossOriginRedirectIsLoggedWithoutTheSecret() throws Exception {
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302)
                 .setHeader("Location", fixture.otherUrl("/landing")));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(protectedUrl()).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -102,12 +104,12 @@ public class LogRedaction370Test {
 
     @Test
     public void anAuthenticatorRetryIsLoggedWithoutTheSecret() throws Exception {
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().authenticator((route, response) ->
+        TestClient.setBuilder(fixture.trustingBuilder().authenticator((route, response) ->
                 (response.priorResponse() != null) ? null
                         : response.request().newBuilder().header("Authorization", "Bearer renewed").build()));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(protectedUrl()).build()).execute()) {
             assertEquals(200, response.code());
         }
