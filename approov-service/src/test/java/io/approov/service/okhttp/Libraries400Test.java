@@ -32,10 +32,14 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Headers;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.ResponseBody;
 import okhttp3.internal.platform.Jdk9Platform;
 import okhttp3.internal.platform.Platform;
@@ -44,51 +48,56 @@ import okhttp3.mockwebserver.RecordedRequest;
 import okio.Buffer;
 import retrofit2.Retrofit;
 import retrofit2.http.GET;
+import retrofit2.http.Header;
 
 /**
  * Libraries that take an OkHttpClient send their requests through the Approov network interceptor that the app adds
  * to that client: a Retrofit call, and a Wire gRPC call over HTTP/2. Each call is sent before initialize, without a
- * token, and after it, with a token, through the same client.
+ * token, and after it, with a token, through the same client. A placeholder that Retrofit sets from a Header parameter
+ * arrives as the secure string after initialize.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
 public class Libraries400Test {
+    private static final String PLACEHOLDER = "api-key-placeholder";
+    private static final String SECRET = "real-api-key-value";
+
+    // the fixture of the Retrofit test, with secure strings
+    private TwoOriginFixture fixture;
+
+    // the fixture of the gRPC test, whose server negotiates HTTP/2 on both OkHttp versions
     private LocalHttpsFixture local;
-    private OkHttpClient client;
 
     // a Retrofit service with one call
     interface Echo {
         @GET("echo")
-        retrofit2.Call<ResponseBody> echo();
+        retrofit2.Call<ResponseBody> echo(@Header("Api-Key") String apiKey);
     }
 
     @Before
-    public void setUp() throws Exception {
-        local = new LocalHttpsFixture(false);
+    public void setUp() {
         ApproovService.reset();
         TestClient.reset();
-        client = local.trustingBuilder().addNetworkInterceptor(ApproovService.networkInterceptor()).build();
     }
 
     @After
     public void tearDown() throws Exception {
-        local.shutdown();
+        if (fixture != null)
+            fixture.shutdown();
+        if (local != null)
+            local.shutdown();
         ApproovService.reset();
         TestClient.reset();
     }
 
-    // enables Approov protection for the requests sent after it
-    private void initialize() {
-        ApproovService.initialize(local.context, LocalHttpsFixture.CONFIG);
-    }
 
     // sends one Retrofit call and returns the request that the server received
     private RecordedRequest sendRetrofit(Echo echo) throws Exception {
-        local.server.enqueue(new MockResponse().setBody("ok"));
-        retrofit2.Response<ResponseBody> response = echo.echo().execute();
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        retrofit2.Response<ResponseBody> response = echo.echo(PLACEHOLDER).execute();
         assertEquals(200, response.code());
         assertEquals("ok", response.body().string());
-        RecordedRequest recorded = local.server.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest recorded = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull(recorded);
         assertEquals("/echo", recorded.getPath());
         return recorded;
@@ -96,15 +105,23 @@ public class Libraries400Test {
 
     @Test
     public void aRetrofitCallGoesThroughTheInterceptor() throws Exception {
+        fixture = new TwoOriginFixture(false, PLACEHOLDER, SECRET);
+        ApproovService.addSubstitutionHeader("Api-Key", null);
+        OkHttpClient client = fixture.trustingBuilder()
+                .addNetworkInterceptor(ApproovService.networkInterceptor()).build();
         Echo echo = new Retrofit.Builder()
-                .baseUrl(local.server.url("/"))
+                .baseUrl(fixture.protectedServer.url("/"))
                 .client(client)
                 .build()
                 .create(Echo.class);
 
-        assertNull("no token before initialize", sendRetrofit(echo).getHeader("Approov-Token"));
-        initialize();
-        assertNotNull("a token after initialize", sendRetrofit(echo).getHeader("Approov-Token"));
+        RecordedRequest before = sendRetrofit(echo);
+        assertNull("no token before initialize", before.getHeader("Approov-Token"));
+        assertEquals("the placeholder before initialize", PLACEHOLDER, before.getHeader("Api-Key"));
+        fixture.initialize();
+        RecordedRequest after = sendRetrofit(echo);
+        assertNotNull("a token after initialize", after.getHeader("Approov-Token"));
+        assertEquals("the secure string after initialize", SECRET, after.getHeader("Api-Key"));
     }
 
     // sends one Wire gRPC call and returns the request that the server received
@@ -119,33 +136,40 @@ public class Libraries400Test {
         RecordedRequest recorded = local.server.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull(recorded);
         assertEquals("/test.Echo/Echo", recorded.getPath());
-        assertEquals("HTTP/2", recorded.getRequestLine().substring(recorded.getRequestLine().lastIndexOf(' ') + 1));
         return recorded;
     }
 
     @Test
     public void aWireGrpcCallGoesThroughTheInterceptor() throws Exception {
-        // under Robolectric OkHttp takes its Android platform, which offers no ALPN on the JVM, so the connection
-        // would fall back to HTTP/1.1; gRPC needs HTTP/2, so this test uses the JVM platform of OkHttp
+        // under Robolectric OkHttp takes its Android platform, which does not negotiate HTTP/2 on the JVM; gRPC needs
+        // HTTP/2, so this test uses the JVM platform of OkHttp
+        local = new LocalHttpsFixture(false);
         Platform platform = Platform.Companion.get();
         Platform.Companion.resetForTests(new Jdk9Platform());
         try {
-            sendGrpcBeforeAndAfterInitialize();
+            // an app network interceptor before the Approov one records the protocol of each attempt
+            List<Protocol> protocols = new CopyOnWriteArrayList<>();
+            OkHttpClient grpcClient = local.trustingBuilder()
+                    .addNetworkInterceptor(chain -> {
+                        protocols.add(chain.connection().protocol());
+                        return chain.proceed(chain.request());
+                    })
+                    .addNetworkInterceptor(ApproovService.networkInterceptor())
+                    .build();
+            GrpcClient grpc = new GrpcClient.Builder()
+                    .client(grpcClient)
+                    .baseUrl(local.server.url("/"))
+                    .build();
+            GrpcMethod<String, String> method =
+                    new GrpcMethod<>("/test.Echo/Echo", ProtoAdapter.STRING_VALUE, ProtoAdapter.STRING_VALUE);
+
+            assertNull("no token before initialize", sendGrpc(grpc.newCall(method)).getHeader("Approov-Token"));
+            assertEquals("the call is sent over HTTP/2", Arrays.asList(Protocol.HTTP_2), protocols);
+            ApproovService.initialize(local.context, LocalHttpsFixture.CONFIG);
+            assertNotNull("a token after initialize", sendGrpc(grpc.newCall(method)).getHeader("Approov-Token"));
+            assertEquals("each call is sent over HTTP/2", Arrays.asList(Protocol.HTTP_2, Protocol.HTTP_2), protocols);
         } finally {
             Platform.Companion.resetForTests(platform);
         }
-    }
-
-    private void sendGrpcBeforeAndAfterInitialize() throws Exception {
-        GrpcClient grpc = new GrpcClient.Builder()
-                .client(client)
-                .baseUrl(local.server.url("/"))
-                .build();
-        GrpcMethod<String, String> method =
-                new GrpcMethod<>("/test.Echo/Echo", ProtoAdapter.STRING_VALUE, ProtoAdapter.STRING_VALUE);
-
-        assertNull("no token before initialize", sendGrpc(grpc.newCall(method)).getHeader("Approov-Token"));
-        initialize();
-        assertNotNull("a token after initialize", sendGrpc(grpc.newCall(method)).getHeader("Approov-Token"));
     }
 }
