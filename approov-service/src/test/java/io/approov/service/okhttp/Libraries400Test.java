@@ -53,8 +53,8 @@ import retrofit2.http.Header;
 /**
  * Libraries that take an OkHttpClient send their requests through the Approov network interceptor that the app adds
  * to that client: a Retrofit call, and a Wire gRPC call over HTTP/2. Each call is sent before initialize, without a
- * token, and after it, with a token, through the same client. A placeholder that Retrofit sets from a Header parameter
- * arrives as the secure string after initialize.
+ * token or signature, and after it, with a token and both signatures, which verify, through the same client. A
+ * placeholder that Retrofit sets from a Header parameter arrives as the secure string after initialize.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -118,10 +118,12 @@ public class Libraries400Test {
         RecordedRequest before = sendRetrofit(echo);
         assertNull("no token before initialize", before.getHeader("Approov-Token"));
         assertEquals("the placeholder before initialize", PLACEHOLDER, before.getHeader("Api-Key"));
+        assertNull("no signature before initialize", before.getHeader("Signature"));
         fixture.initialize();
         RecordedRequest after = sendRetrofit(echo);
         assertNotNull("a token after initialize", after.getHeader("Approov-Token"));
         assertEquals("the secure string after initialize", SECRET, after.getHeader("Api-Key"));
+        SignatureCheck.assertBothSignaturesVerify("the Retrofit call", after, fixture.protectedServer.url("/echo"));
     }
 
     // sends one Wire gRPC call and returns the request that the server received
@@ -163,10 +165,15 @@ public class Libraries400Test {
             GrpcMethod<String, String> method =
                     new GrpcMethod<>("/test.Echo/Echo", ProtoAdapter.STRING_VALUE, ProtoAdapter.STRING_VALUE);
 
-            assertNull("no token before initialize", sendGrpc(grpc.newCall(method)).getHeader("Approov-Token"));
+            RecordedRequest before = sendGrpc(grpc.newCall(method));
+            assertNull("no token before initialize", before.getHeader("Approov-Token"));
+            assertNull("no signature before initialize", before.getHeader("Signature"));
             assertEquals("the call is sent over HTTP/2", Arrays.asList(Protocol.HTTP_2), protocols);
             ApproovService.initialize(local.context, LocalHttpsFixture.CONFIG);
-            assertNotNull("a token after initialize", sendGrpc(grpc.newCall(method)).getHeader("Approov-Token"));
+            RecordedRequest after = sendGrpc(grpc.newCall(method));
+            assertNotNull("a token after initialize", after.getHeader("Approov-Token"));
+            SignatureCheck.assertBothSignaturesVerify("the gRPC call", after, local.server.url("/test.Echo/Echo"));
+            assertNull("the gRPC body gets no Content-Digest", after.getHeader("Content-Digest"));
             assertEquals("each call is sent over HTTP/2", Arrays.asList(Protocol.HTTP_2, Protocol.HTTP_2), protocols);
         } finally {
             Platform.Companion.resetForTests(platform);
