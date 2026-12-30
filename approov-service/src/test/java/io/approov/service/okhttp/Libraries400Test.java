@@ -31,12 +31,14 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.ConscryptMode;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Headers;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.ResponseBody;
@@ -57,6 +59,8 @@ import retrofit2.http.Header;
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
+// the JDK TLS negotiates HTTP/2 on each platform, where the Conscrypt TLS of Robolectric does not
+@ConscryptMode(ConscryptMode.Mode.OFF)
 public class Libraries400Test {
     private static final String PLACEHOLDER = "api-key-placeholder";
     private static final String SECRET = "real-api-key-value";
@@ -129,12 +133,10 @@ public class Libraries400Test {
     private RecordedRequest sendGrpc(GrpcCall<String, String> call) throws Exception {
         byte[] message = ProtoAdapter.STRING_VALUE.encode("pong");
         Buffer body = new Buffer().writeByte(0).writeInt(message.length).write(message);
-        // grpc-status is a response header, not a trailer: in CI, Wire sometimes read the response before the trailer
-        // of the mock server, and this test checks the request, not how the status is sent
         local.server.enqueue(new MockResponse()
                 .setHeader("Content-Type", "application/grpc")
-                .setHeader("grpc-status", "0")
-                .setBody(body));
+                .setBody(body)
+                .setTrailers(Headers.of("grpc-status", "0")));
         assertEquals("pong", call.executeBlocking("ping"));
         RecordedRequest recorded = local.server.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull(recorded);
