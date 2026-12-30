@@ -28,11 +28,24 @@ public class GatingTest {
     }
 
     @Test
-    public void testGetOkHttpClientBeforeInitialization() {
-        // the client is available before initialize and its
-        // requests go out without Approov processing until protection is enabled
-        assertNotNull(TestClient.get());
-        assertSame(TestClient.get(), TestClient.get());
+    public void testNetworkInterceptorBeforeInitialization() {
+        // the interceptor is available before initialize, with one warning, and its requests go out without
+        // Approov processing until protection is enabled
+        org.robolectric.shadows.ShadowLog.reset();
+        assertNotNull(ApproovService.networkInterceptor());
+        int warnings = 0;
+        for (org.robolectric.shadows.ShadowLog.LogItem item : org.robolectric.shadows.ShadowLog.getLogs()) {
+            if ((item.type == android.util.Log.WARN) && item.msg.contains("networkInterceptor"))
+                warnings++;
+        }
+        assertEquals("one warning", 1, warnings);
+
+        // no warning after initialize
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
+        org.robolectric.shadows.ShadowLog.reset();
+        assertNotNull(ApproovService.networkInterceptor());
+        for (org.robolectric.shadows.ShadowLog.LogItem item : org.robolectric.shadows.ShadowLog.getLogs())
+            assertFalse(item.msg, (item.type == android.util.Log.WARN) && item.msg.contains("networkInterceptor"));
     }
 
     @Test

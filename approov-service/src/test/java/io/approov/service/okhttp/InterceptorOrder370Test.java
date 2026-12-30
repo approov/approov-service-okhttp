@@ -44,8 +44,8 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * Approov's one network interceptor is appended after the app's own network
- * interceptors (added through setOkHttpClientBuilder), so that it runs last,
+ * Approov's one network interceptor is added after the app's own network
+ * interceptors, so that it runs last,
  * immediately before transmission. Approov adds no application interceptor.
  * OkHttp builds each redirect or retry from the request above the network layer,
  * so an app network interceptor never sees an Approov token, and the wire to an

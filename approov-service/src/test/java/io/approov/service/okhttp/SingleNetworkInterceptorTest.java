@@ -586,7 +586,7 @@ public class SingleNetworkInterceptorTest {
     // ---- the interceptor for a client that the app builds ----
 
     @Test
-    public void theFactoryInterceptorProtectsAnAppBuiltClient() throws Exception {
+    public void theNetworkInterceptorProtectsAnAppBuiltClient() throws Exception {
         startLocal(false, b -> b);
         local.server.enqueue(new MockResponse().setBody("ok"));
         OkHttpClient client = local.trustingBuilder().addNetworkInterceptor(ApproovService.networkInterceptor()).build();
@@ -602,7 +602,7 @@ public class SingleNetworkInterceptorTest {
     }
 
     @Test
-    public void theFactoryInterceptorChecksThePinsOfAnAppBuiltClient() throws Exception {
+    public void theNetworkInterceptorChecksThePinsOfAnAppBuiltClient() throws Exception {
         startLocal(true, b -> b);
         local.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
         OkHttpClient client = local.trustingBuilder().addNetworkInterceptor(ApproovService.networkInterceptor()).build();
@@ -616,7 +616,7 @@ public class SingleNetworkInterceptorTest {
     }
 
     @Test
-    public void theFactoryInterceptorAddedAsAnApplicationInterceptorFailsTheRequest() throws Exception {
+    public void theNetworkInterceptorAddedAsAnApplicationInterceptorFailsTheRequest() throws Exception {
         startLocal(false, b -> b);
         local.server.enqueue(new MockResponse().setBody("must-not-be-sent"));
         OkHttpClient client = local.trustingBuilder().addInterceptor(ApproovService.networkInterceptor()).build();
@@ -630,27 +630,46 @@ public class SingleNetworkInterceptorTest {
     }
 
     @Test
-    public void getOkHttpClientRemovesAnAppAddedApproovInterceptor() throws Exception {
-        startLocal(false, b -> b
-                .addInterceptor(ApproovService.networkInterceptor())
-                .addNetworkInterceptor(ApproovService.networkInterceptor()));
+    public void anInterceptorAddedBeforeInitializeProtectsTheRequestsAfterIt() throws Exception {
+        local = new LocalHttpsFixture(false);
+        ApproovService.reset();
+        TestClient.reset();
+        sdk = RecordingSdk.install(new HookSdk());
+        OkHttpClient client = local.trustingBuilder().addNetworkInterceptor(ApproovService.networkInterceptor()).build();
 
-        OkHttpClient client = TestClient.get();
+        local.server.enqueue(new MockResponse().setBody("before"));
+        try (Response response = client.newCall(new Request.Builder().url(local.server.url("/before")).build())
+                .execute()) {
+            assertEquals(200, response.code());
+        }
+        assertNull("no token before initialize",
+                local.server.takeRequest(5, TimeUnit.SECONDS).getHeader("Approov-Token"));
 
-        int applicationCount = 0;
-        for (okhttp3.Interceptor interceptor : client.interceptors()) {
-            if (interceptor instanceof ApproovInterceptor)
-                applicationCount++;
+        ApproovService.initialize(local.context, LocalHttpsFixture.CONFIG);
+        TestSigning.install();
+        local.server.enqueue(new MockResponse().setBody("after"));
+        try (Response response = client.newCall(new Request.Builder().url(local.server.url("/after")).build())
+                .execute()) {
+            assertEquals(200, response.code());
         }
-        assertEquals("no Approov interceptor is an application interceptor", 0, applicationCount);
-        int networkCount = 0;
-        for (okhttp3.Interceptor interceptor : client.networkInterceptors()) {
-            if (interceptor instanceof ApproovInterceptor)
-                networkCount++;
+        assertNotNull("a token after initialize",
+                local.server.takeRequest(5, TimeUnit.SECONDS).getHeader("Approov-Token"));
+    }
+
+    @Test
+    public void oneInterceptorWorksInMoreThanOneClient() throws Exception {
+        startLocal(false, b -> b);
+        okhttp3.Interceptor interceptor = ApproovService.networkInterceptor();
+        OkHttpClient first = local.trustingBuilder().addNetworkInterceptor(interceptor).build();
+        OkHttpClient second = local.trustingBuilder().addNetworkInterceptor(interceptor).build();
+        for (OkHttpClient client : new OkHttpClient[] {first, second, first}) {
+            local.server.enqueue(new MockResponse().setBody("ok"));
+            try (Response response = client.newCall(new Request.Builder().url(local.server.url("/own")).build())
+                    .execute()) {
+                assertEquals(200, response.code());
+            }
+            assertNotNull("a token is sent", local.server.takeRequest(5, TimeUnit.SECONDS).getHeader("Approov-Token"));
         }
-        assertEquals("one Approov network interceptor", 1, networkCount);
-        List<okhttp3.Interceptor> network = client.networkInterceptors();
-        assertTrue("it is the last network interceptor", network.get(network.size() - 1) instanceof ApproovInterceptor);
     }
 
     // ---- an ordinary request that carries an Upgrade header ----

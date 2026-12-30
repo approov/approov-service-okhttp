@@ -79,14 +79,14 @@ public class PublicSurface370Test {
     // the public methods of ApproovService, by name
     private static final String[] SERVICE_METHODS = {
         "addExclusionURLRegex", "addSubstitutionHeader", "addSubstitutionQueryParam", "fetchCustomJWT",
-        "fetchSecureString", "fetchToken", "getDeviceID", "getExclusionURLRegexs", "getLastARC", "getOkHttpClient",
+        "fetchSecureString", "fetchToken", "getDeviceID", "getExclusionURLRegexs", "getLastARC",
         "getServerAdjustedCurrentTimeMS", "getStatusHeader", "getSubstitutionHeaders",
         "getSubstitutionQueryParams", "getTokenHeader", "getTokenPrefix", "getTraceIDHeader", "initialize",
         "isApproovEnabled", "isApproovProtectionEnabled", "isApproovServiceEnabled", "isInitialized",
         "isMessageSigningEnabled", "networkInterceptor", "removeExclusionURLRegex", "removeSubstitutionHeader",
         "removeSubstitutionQueryParam", "setBindingHeader", "setDataHashInToken", "setDevKey",
         "setInstallAttributes", "setInstallAttrsInToken", "setLoggingLevel", "setMessageSigningEnabled",
-        "setOkHttpClientBuilder", "setRequestDecider", "setStatusHeader", "setTokenHeader", "setTraceIDHeader",
+        "setRequestDecider", "setStatusHeader", "setTokenHeader", "setTraceIDHeader",
     };
 
     // public methods of earlier versions that ApproovService no longer has
@@ -95,7 +95,7 @@ public class PublicSurface370Test {
         "getUseApproovStatusIfNoToken", "getAccountMessageSignature", "getInstallMessageSignature",
         "setProceedOnNetworkFail", "getProceedOnNetworkFail", "setStaleProtectionRefreshPeriod",
         "enableMessageSigning", "disableMessageSigning", "putMessageSigningHostFactory", "setRequestPolicy",
-        "getRequestPolicy",
+        "getRequestPolicy", "getOkHttpClient", "setOkHttpClientBuilder",
     };
 
     @After

@@ -20,7 +20,6 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -42,9 +41,7 @@ import org.robolectric.annotation.Config;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
-import okhttp3.OkHttpClient;
 
 /**
  * The initialize contract. The package stores and compares no account ID: it
@@ -70,7 +67,6 @@ public class InitializeContract370Test {
     private RecordingSdk sdk;
     // a request decider of the app, kept by every initialize
     private static final ApproovRequestDecider DECISION = outcome -> ApproovDecision.PROCEED;
-    private final OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(4321, TimeUnit.MILLISECONDS);
 
     @Before
     public void setUp() {
@@ -176,7 +172,7 @@ public class InitializeContract370Test {
         ApproovService.initialize(context, CONFIG, null);
 
         assertTrue(ApproovService.isApproovProtectionEnabled());
-        assertConfiguredWithRebuiltClients();
+        assertConfiguredEverything();
     }
 
     @Test
@@ -198,7 +194,7 @@ public class InitializeContract370Test {
         ApproovService.initialize(context, CONFIG);
 
         assertTrue(ApproovService.isApproovProtectionEnabled());
-        assertConfiguredWithRebuiltClients();
+        assertConfiguredEverything();
     }
 
     @Test
@@ -350,7 +346,6 @@ public class InitializeContract370Test {
     // ---- helpers ----
 
     // the client in place after configureEverything
-    private OkHttpClient configuredClient;
 
     private void configureEverything() {
         ApproovService.setTokenHeader("X-Approov", "Bearer ");
@@ -362,10 +357,8 @@ public class InitializeContract370Test {
         ApproovService.addExclusionURLRegex("^https://excluded\\.example\\.com/");
         ApproovService.setRequestDecider(DECISION);
         ApproovService.setMessageSigningEnabled(false);
-        TestClient.setBuilder(builder);
         ApproovService.recordLastARC(resultWithArc("CONFIGUREDARC"));
         ApproovService.setLoggingLevel(ApproovLogLevel.ERROR);
-        configuredClient = TestClient.get();
     }
 
     // the configuration outside the substitution and exclusion maps, which every assertion shares
@@ -377,8 +370,6 @@ public class InitializeContract370Test {
         assertEquals("Authorization", ApproovService.getBindingHeader());
         assertSame("the request decider is kept", DECISION, ApproovService.getRequestDecider());
         assertFalse("message signing stays off", ApproovService.isMessageSigningEnabled());
-        assertSame("the cached client is kept", configuredClient, TestClient.get());
-        assertEquals("the builder set before is the one used", 4321, TestClient.get().callTimeoutMillis());
         assertEquals("CONFIGUREDARC", ApproovService.getLastARC());
         assertEquals(ApproovLogLevel.ERROR, ApproovLog.getLevel());
     }
@@ -389,15 +380,6 @@ public class InitializeContract370Test {
         assertEquals(Collections.singleton("api_key"), ApproovService.getSubstitutionQueryParams().keySet());
         assertEquals(Collections.singleton("^https://excluded\\.example\\.com/"),
                 ApproovService.getExclusionURLRegexs().keySet());
-    }
-
-    // every setting configureEverything made is kept, and the cached client is rebuilt from the kept builder, as
-    // when protection is first enabled
-    private void assertConfiguredWithRebuiltClients() {
-        OkHttpClient client = TestClient.get();
-        assertNotSame("the cached client is rebuilt", configuredClient, client);
-        configuredClient = client;
-        assertConfiguredEverything();
     }
 
     // a fetch result carrying an ARC, built as the SDK builds it

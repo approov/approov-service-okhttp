@@ -109,7 +109,7 @@ public class LoggingLevel370Test {
     // initialization), a debug line, then an information line (bypass mode
     // initialization)
     private void logOneLineAtEachLevel() {
-        TestClient.get();
+        ApproovService.networkInterceptor();
         assertThrows(ApproovException.class, ApproovService::getDeviceID);
         ApproovService.setTokenHeader("Probe-Token", "");
         ApproovService.initialize(fixture.context, "");

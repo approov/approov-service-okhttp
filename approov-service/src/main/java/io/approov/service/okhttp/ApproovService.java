@@ -49,7 +49,6 @@ import okhttp3.Handshake;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
-import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -74,9 +73,6 @@ public class ApproovService {
     // default prefix to be added before the Approov token by default
     private static final String APPROOV_TOKEN_PREFIX = "";
 
-    // name for the default builder
-    private static final String DEFAULT_BUILDER_NAME = "_default";
-
     // true once any initialize has succeeded, including bypass mode with an empty Approov config string
     private static boolean approovServiceEnabled = false;
 
@@ -88,12 +84,6 @@ public class ApproovService {
 
     // the Approov pins shared by every client, created on first use
     private static ApproovPins approovPins = null;
-
-    // builders to be used for new OkHttp clients where each can be named
-    private static Map<String, OkHttpClient.Builder> okHttpBuilders = new HashMap<>();
-
-    // cached OkHttpClients to use for each of the named builders
-    private static Map<String, OkHttpClient> okHttpClients = new HashMap<>();
 
     // header to be used to send Approov tokens
     private static String approovTokenHeader = APPROOV_TOKEN_HEADER;
@@ -303,9 +293,9 @@ public class ApproovService {
      * string and comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
      * state untouched. An empty Approov config string enables the service in bypass mode, without Approov
      * protection, and is ignored once protection is enabled. initialize never resets the configuration: the
-     * headers, substitutions, exclusions, the request decider, message signing, the logging level and the OkHttp
-     * client builders set before or after it are kept. When protection is first enabled, the pins and the cached
-     * clients are rebuilt.
+     * headers, substitutions, exclusions, the request decider, message signing and the logging level set before or
+     * after it are kept. When protection is first enabled, the pins are rebuilt, and the network interceptors that the
+     * app added before protect each request from then on.
      *
      * @param context is the Application context
      * @param config is your Approov config string, or an empty string for bypass mode with no SDK initialization
@@ -375,8 +365,6 @@ public class ApproovService {
             ApproovLog.d(TAG,
                     "initialize: Approov SDK already initialized with the same Approov config string and comment");
         if (!protectionWasEnabled) {
-            // the cached clients are rebuilt when protection is first enabled, from the builders that are kept
-            okHttpClients = new HashMap<>();
             try {
                 Approov.setUserProperty("approov-service-okhttp/" + BuildConfig.APPROOV_SERVICE_VERSION);
             } catch (RuntimeException e) {
@@ -406,8 +394,8 @@ public class ApproovService {
 
     /**
      * Determines if the ApproovService is enabled, which is true once any initialize has succeeded,
-     * including bypass mode with an empty Approov config string. Before that, requests made through the OkHttpClient
-     * are sent without Approov processing.
+     * including bypass mode with an empty Approov config string. Before that, requests through a client with the
+     * Approov network interceptor are sent without Approov processing.
      *
      * @return true if the service has been enabled by a successful initialize, false otherwise
      */
@@ -456,8 +444,6 @@ public class ApproovService {
         approovProtectionEnabled = false;
         lastARC = "";
         approovPins = null;
-        okHttpBuilders = new HashMap<>();
-        okHttpClients = new HashMap<>();
         approovTokenHeader = APPROOV_TOKEN_HEADER;
         approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
         approovStatusHeader = APPROOV_STATUS_HEADER;
@@ -1497,109 +1483,22 @@ public class ApproovService {
     }
 
     /**
-     * Sets the OkHttpClient.Builder to be used for constructing the Approov OkHttpClient for a
-     * named builder. This allows custom configurations to be set, with additional interceptors and
-     * properties. This clears the appropriate cached OkHttp client so should only be called when an
-     * actual builder change is required.
-     *
-     * @param builderName is the name of the builder to set
-     * @param builder is the OkHttpClient.Builder to be used as a basis for the Approov OkHttpClient
-     */
-    public static synchronized void setOkHttpClientBuilder(String builderName, OkHttpClient.Builder builder) {
-        ApproovLog.d(TAG, "OkHttp client builder set for " + builderName);
-        OkHttpClient.Builder oldBuilder = okHttpBuilders.put(builderName, builder);
-        if (oldBuilder != builder)
-            // force a rebuild of the client if the builder has changed
-            okHttpClients.remove(builderName);
-    }
-
-    /**
-     * Sets the OkHttpClient.Builder to be used for constructing the default Approov OkHttpClient.
-     * This allows a default custom configuration to be set, with additional interceptors and properties.
-     *
-     * @param builder is the OkHttpClient.Builder to be used as a basis for the Approov OkHttpClient
-     */
-    public static synchronized void setOkHttpClientBuilder(OkHttpClient.Builder builder) {
-        setOkHttpClientBuilder(DEFAULT_BUILDER_NAME, builder);
-    }
-
-    /**
-     * Gets the OkHttpClient that enables the Approov service for the named builder. This adds
-     * the Approov token in a header to requests, and also pins the connections. The OkHttpClient
-     * is constructed lazily on demand but is cached if there are no changes. Use "setOkHttpClientBuilder"
-     * to provide any special properties.
-     *
-     * @param builderName is the name for the builder
-     * @return OkHttpClient to be used with Approov
-     */
-    public static synchronized OkHttpClient getOkHttpClient(String builderName) {
-        OkHttpClient okHttpClient = okHttpClients.get(builderName);
-        if (okHttpClient == null) {
-            // get the builder and warn if none was available
-            OkHttpClient.Builder okHttpBuilder = okHttpBuilders.get(builderName);
-            if (okHttpBuilder == null) {
-                ApproovLog.d(TAG, "No builder available for " + builderName);
-                okHttpBuilder = new OkHttpClient.Builder();
-            }
-
-            // the client is built from a copy, so that the app's own builder never holds the Approov interceptor
-            OkHttpClient.Builder builder = okHttpBuilder.build().newBuilder();
-
-            // remove any ApproovInterceptor that the app added to its builder, so that only the one added below
-            // processes the requests
-            for (List<Interceptor> interceptors : Arrays.asList(builder.interceptors(),
-                    builder.networkInterceptors())) {
-                Iterator<Interceptor> iter = interceptors.iterator();
-                while (iter.hasNext()) {
-                    if (iter.next() instanceof ApproovInterceptor)
-                        iter.remove();
-                }
-            }
-
-            // the Approov interceptor is always added, even before initialization and in bypass mode, as it
-            // decides per request whether Approov protection is enabled, so that a client obtained early
-            // is never cached unprotected
-            if (!isApproovServiceEnabled())
-                ApproovLog.w(TAG, "Building Approov OkHttpClient for " + builderName
-                        + ": not protected until initialized");
-            else
-                ApproovLog.d(TAG, "Building new Approov OkHttpClient for " + builderName);
-
-            // the Approov interceptor is the last network interceptor, so it runs after the app's own network
-            // interceptors, on each attempt immediately before the request is sent
-            builder.addNetworkInterceptor(new ApproovInterceptor());
-            okHttpClient = builder.build();
-
-            // cache the client for future usages
-            okHttpClients.put(builderName, okHttpClient);
-        }
-        return okHttpClient;
-    }
-
-    /**
-     * Gets the default OkHttpClient that enables the Approov service. This adds the Approov token
-     * in a header to requests, and also pins the connections. The OkHttpClient is constructed
-     * lazily on demand but is cached if there are no changes. Use "setOkHttpClientBuilder" to
-     * provide any special properties.
-     *
-     * @return OkHttpClient to be used with Approov
-     */
-    public static synchronized OkHttpClient getOkHttpClient() {
-        return getOkHttpClient(DEFAULT_BUILDER_NAME);
-    }
-
-    /**
-     * Gets a new Approov interceptor for an OkHttpClient that the app builds itself. Add it once, with
-     * addNetworkInterceptor, as the last network interceptor of the builder, so that it processes each network
-     * attempt immediately before it is sent. It adds the Approov token and any secure strings and message
-     * signature, and checks the pins. A request fails with an ApproovException if the interceptor is added with
-     * addInterceptor. OkHttp does not run network interceptors for a WebSocket upgrade or for a response served
-     * fully from its cache, so those get no Approov processing. A client from getOkHttpClient already has the
-     * interceptor.
+     * Gets a new Approov network interceptor, which is the only way to protect the requests of an OkHttpClient. Add
+     * it to each client that the app builds, once, with addNetworkInterceptor, as the last network interceptor, so
+     * that it processes each network attempt immediately before it is sent. It adds the Approov token and any secure
+     * strings and message signature, and checks the pins. It works in more than one client. It can be added before
+     * initialize, and requests after initialize are then protected. A client that has the interceptor more than
+     * once, as a client from newBuilder() of a protected client that adds it again, fails each request with an
+     * ApproovException. A request also fails with an ApproovException if the interceptor is added with
+     * addInterceptor. A network interceptor that runs after it sees the token and the secure strings, and a change
+     * that it makes can break the signature. OkHttp does not run network interceptors for a WebSocket upgrade or for
+     * a response served fully from its cache, so those get no Approov processing.
      *
      * @return the Approov network interceptor
      */
     public static Interceptor networkInterceptor() {
+        if (!isApproovServiceEnabled())
+            ApproovLog.w(TAG, "networkInterceptor: requests are not protected until initialized");
         return new ApproovInterceptor();
     }
 }
@@ -1683,6 +1582,11 @@ class ApproovInterceptor implements Interceptor {
         }
     }
 
+    // the call whose network attempt an Approov interceptor on this thread is processing, so that a second Approov
+    // interceptor in the same chain finds it; the attempts of one call, and the calls of other clients that an app
+    // interceptor makes on this thread, never match it
+    private static final ThreadLocal<Call> CURRENT_CALL = new ThreadLocal<>();
+
     @Override
     public Response intercept(Chain chain) throws IOException {
         // a network interceptor always runs on a connection, so an interceptor added with addInterceptor is a
@@ -1691,6 +1595,33 @@ class ApproovInterceptor implements Interceptor {
             ApproovLog.e(TAG, "Approov interceptor added as an application interceptor: use addNetworkInterceptor");
             throw new ApproovException("Approov interceptor added as an application interceptor: use addNetworkInterceptor");
         }
+
+        // an Approov interceptor that runs inside the chain of another one for the same attempt means that the client
+        // has more than one, which would protect the attempt twice, so the request fails and is never sent
+        Call call = chain.call();
+        if ((call != null) && (CURRENT_CALL.get() == call)) {
+            String message = "Approov interceptor: this OkHttpClient has more than one Approov interceptor, "
+                    + "add networkInterceptor() once";
+            ApproovLog.e(TAG, message);
+            throw new ApproovException(message);
+        }
+        Call previous = CURRENT_CALL.get();
+        CURRENT_CALL.set(call);
+        try {
+            return processAttempt(chain);
+        } finally {
+            CURRENT_CALL.set(previous);
+        }
+    }
+
+    /**
+     * Processes one network attempt, after the checks of the interceptor configuration.
+     *
+     * @param chain is the network chain of the attempt
+     * @return the response
+     * @throws IOException if the attempt fails
+     */
+    private Response processAttempt(Chain chain) throws IOException {
 
         // before initialization and in bypass mode the request is sent without any Approov processing
         Request request = chain.request();

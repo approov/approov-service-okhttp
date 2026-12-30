@@ -19,7 +19,6 @@ package io.approov.service.okhttp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -161,7 +160,7 @@ public class InitializeKeepsConfiguration400Test {
     }
 
     @Test
-    public void configurationSurvivesAnUpgradeFromBypassModeAndTheClientsAreRebuilt() throws Exception {
+    public void configurationSurvivesAnUpgradeFromBypassModeAndTheClientBuiltBeforeIsProtected() throws Exception {
         ApproovService.initialize(fixture.context, "");
         configure();
         OkHttpClient bypassClient = TestClient.get();
@@ -169,7 +168,7 @@ public class InitializeKeepsConfiguration400Test {
         fixture.initialize();
         assertTrue(ApproovService.isApproovProtectionEnabled());
         assertConfigured("after the upgrade");
-        assertNotSame("the cached client is rebuilt", bypassClient, TestClient.get());
+        assertSame("the client built in bypass mode is the one used", bypassClient, TestClient.get());
         assertRequestConfigured();
     }
 }
