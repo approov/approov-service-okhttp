@@ -147,11 +147,13 @@ public class Libraries400Test {
     @Test
     public void aWireGrpcCallGoesThroughTheInterceptor() throws Exception {
         // under Robolectric OkHttp takes its Android platform, which does not negotiate HTTP/2 on the JVM; gRPC needs
-        // HTTP/2, so this test uses the JVM platform of OkHttp
-        local = new LocalHttpsFixture(false);
+        // HTTP/2, so this test uses the JVM platform of OkHttp. The fixture is created after the switch, because the
+        // TLS of its server also comes from the platform, and a platform that an earlier test class left would give
+        // the server a TLS that does not agree with the client on HTTP/2
         Platform platform = Platform.Companion.get();
         Platform.Companion.resetForTests(new Jdk9Platform());
         try {
+            local = new LocalHttpsFixture(false);
             // an app network interceptor before the Approov one records the protocol of each attempt
             List<Protocol> protocols = new CopyOnWriteArrayList<>();
             OkHttpClient grpcClient = local.trustingBuilder()
