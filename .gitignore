@@ -57,3 +57,6 @@ Pods/
 comments.json
 *.txt
 *.pdf
+.maven/bundle/
+.maven/SHA256SUMS
+__pycache__/

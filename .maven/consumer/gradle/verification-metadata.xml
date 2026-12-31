@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+      <verify-signatures>true</verify-signatures>
+      <key-servers enabled="true">
+         <key-server uri="https://keyserver.ubuntu.com"/>
+         <key-server uri="https://keys.openpgp.org"/>
+      </key-servers>
+      <trusted-artifacts>
+         <trust group="^(?!io\.approov($|\.)).*" regex="true" reason="only the package of this repository is under test"/>
+         <trust group="io.approov" name="approov-android-sdk" reason="the release of the SDK verifies it"/>
+      </trusted-artifacts>
+      <trusted-keys>
+         <!-- Gradle compares the key that made the signature, which is the signing subkey -->
+         <trusted-key id="A30ED46405D5B6877828C1BF118CCD575A44D1E0" group="^io\.approov($|\..*)" regex="true"/>
+      </trusted-keys>
+   </configuration>
+   <components/>
+</verification-metadata>

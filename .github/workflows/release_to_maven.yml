@@ -1,151 +1,240 @@
 name: Release to Maven
 
+# Builds and signs the package once, publishes it to a test folder of maven.approov.io, downloads it again on a new
+# runner with Gradle and with Maven, builds an app with it, and only then publishes the same files as a release.
+#
+# A run started by hand on a branch stops after the test folder. Pushes to branches do not start a run while the
+# Approov SDK that this package depends on is not published. A release tag on main also publishes the release, when the repository
+# variable MAVEN_PRODUCTION_PUBLISH is "enabled". Released files are permanent.
+#
+# The environment maven-approov-io holds the credentials of the repository. It must allow each branch and tag below.
 on:
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: Existing release tag to publish (for example, 3.5.8)
-        required: true
-        type: string
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
   contents: read
 
+# one run at a time, because each release changes maven-metadata.xml
+concurrency:
+  group: maven-publish
+  cancel-in-progress: false
+
+env:
+  PACKAGE: io.approov:service.okhttp
+  URL: https://maven.approov.io
+  GRADLE_VERSION: '8.13'
+  GRADLE_SHA256: 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
+
 jobs:
-  release-to-maven:
+  build:
+    name: Build, sign and check
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      CURRENT_TAG: ${{ inputs.release_tag }}
-      MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
-      MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
-      PGP_KEY_ID: ${{ secrets.PGP_KEY_ID }}
-      GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      root: ${{ steps.version.outputs.root }}
     steps:
-      - name: Require main branch
-        run: |
-          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
-            echo "::error::Release to Maven must be run from the main branch. Selected ref: ${{ github.ref }}"
-            exit 1
-          fi
-
-      - name: Checkout Repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Verify release tag and CHANGELOG
+      # a branch has no version of its own, so it rehearses with the newest release tag
+      - name: Version
+        id: version
         run: |
-          TAG="$CURRENT_TAG"
-
-          if [[ ! "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release tag '$TAG' must use the x.y.z format"
-            exit 1
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::Tag $version is not on main"
+              exit 1
+            fi
+            changelog="$(grep -m1 -oE '^## \[[^]]+\]' CHANGELOG.md | tr -d '#[] ')"
+            if [[ "$changelog" != "$version" ]]; then
+              echo "::error::The top entry of CHANGELOG.md is $changelog, not $version"
+              exit 1
+            fi
+          else
+            version="$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*')"
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "root=test/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/" >> "$GITHUB_OUTPUT"
 
-          CHANGELOG_VERSION=$(grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+') || true
-          if [ -z "$CHANGELOG_VERSION" ]; then
-            echo "::error::Could not find a version header (## [x.y.z]) in CHANGELOG.md"
-            exit 1
-          fi
-          if [ "$CHANGELOG_VERSION" != "$TAG" ]; then
-            echo "::error::CHANGELOG.md top entry ($CHANGELOG_VERSION) does not match release tag ($TAG)"
-            exit 1
-          fi
-
-          TAG_COMMIT=$(git rev-parse --verify "refs/tags/$TAG^{commit}" 2>/dev/null) || {
-            echo "::error::Release tag '$TAG' does not exist in the repository"
-            exit 1
-          }
-          if ! git merge-base --is-ancestor "$TAG_COMMIT" "$GITHUB_SHA"; then
-            echo "::error::Release tag '$TAG' does not point to a commit on main"
-            exit 1
-          fi
-
-          TAG_CHANGELOG_VERSION=$(git show "$TAG_COMMIT:CHANGELOG.md" | grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+') || true
-          if [ "$TAG_CHANGELOG_VERSION" != "$TAG" ]; then
-            echo "::error::CHANGELOG.md at tag '$TAG' does not have '$TAG' as its top release"
-            exit 1
-          fi
-
-          echo "Release tag $TAG is valid and matches CHANGELOG.md on main and at the tagged commit."
-
-      - name: Checkout release tag
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.release_tag }}
-          fetch-depth: 0
-
-      - name: Set Up Java
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Install Android SDK
+      # a release must depend on the Approov SDK that it was built for
+      - name: Build the AAR
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q unzip curl
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          curl --fail --silent --show-error -o android-sdk.zip \
-            https://dl.google.com/android/repository/commandlinetools-linux-9123335_latest.zip
-          unzip -q android-sdk.zip -d "$ANDROID_HOME/cmdline-tools"
-          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/tools"
-          rm android-sdk.zip
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/cmdline-tools/tools/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          ./gradlew verifyReleaseSdkVersion -PapproovServiceVersion="$VERSION"
+          ./gradlew assembleRelease verifyReleaseAar verifyPublishedPom -PapproovServiceVersion="$VERSION"
 
-      - name: Accept Android SDK Licenses
-        run: yes | sdkmanager --licenses || true
-
-      - name: Install Required SDK Packages
-        run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-
-      - name: Install GPG
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q gnupg
-
-      - name: Import GPG Private Key
+      - name: Import the signing key
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-        run: |
-          printf '%s' "$GPG_PRIVATE_KEY" > private.key
-          gpg --batch --import private.key
-          rm private.key
+        run: printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
 
-      - name: Trust GPG Key
-        run: |
-          KEY_ID=$(gpg --list-keys --with-colons | awk -F: '$1 == "pub" { print $5; exit }')
-          if [ -z "$KEY_ID" ]; then
-            echo "::error::No imported GPG public key was found"
-            exit 1
-          fi
-          printf 'trust\n5\ny\nquit\n' | gpg --batch --yes --command-fd 0 --edit-key "$KEY_ID"
+      - name: Build and sign
+        env:
+          PGP_KEY_ID: ${{ secrets.PGP_KEY_ID }}
+          GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: .maven/build-and-sign.sh "$VERSION"
 
-      # development and tests may run on an older Approov SDK, but a release must depend on the SDK it was built for
-      - name: Verify Approov SDK dependency
-        run: ./gradlew verifyReleaseSdkVersion -PapproovServiceVersion="$CURRENT_TAG"
+      - name: Check the bundle
+        run: python3 .maven/maven_repo.py check .maven/bundle --manifest .maven/SHA256SUMS
 
-      - name: Build AAR
-        run: ./gradlew assembleRelease -PapproovServiceVersion="$CURRENT_TAG"
+      - name: Check that bad bundles are refused
+        run: python3 .maven/test_maven_repo.py .maven/bundle
 
-      - name: Verify AAR contents and published POM
-        run: ./gradlew verifyReleaseAar verifyPublishedPom -PapproovServiceVersion="$CURRENT_TAG"
-
-      - name: Create Package
-        working-directory: .maven
-        run: ./build-and-sign.sh
-
-      - name: Publish Package
-        working-directory: .maven
-        run: ./maven-publish.sh
-
-      - name: Upload Artifact
-        if: always()
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
-          name: maven-release-${{ inputs.release_tag }}
-          path: .maven/service.okhttp-${{ inputs.release_tag }}.zip
+          name: maven-bundle
+          path: |
+            .maven/bundle
+            .maven/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
+
+  publish-test:
+    name: Publish to a test folder
+    needs: build
+    environment: maven-approov-io
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: maven-bundle
+          path: .maven
+      - name: Upload
+        env:
+          MAVEN_PRODUCTION_S3_ENDPOINT: ${{ secrets.MAVEN_PRODUCTION_S3_ENDPOINT }}
+          MAVEN_PRODUCTION_S3_BUCKET: ${{ secrets.MAVEN_PRODUCTION_S3_BUCKET }}
+          MAVEN_PRODUCTION_ACCESS_KEY_ID: ${{ secrets.MAVEN_PRODUCTION_ACCESS_KEY_ID }}
+          MAVEN_PRODUCTION_SECRET_ACCESS_KEY: ${{ secrets.MAVEN_PRODUCTION_SECRET_ACCESS_KEY }}
+          ROOT: ${{ needs.build.outputs.root }}
+        run: python3 .maven/maven_repo.py upload .maven/bundle --manifest .maven/SHA256SUMS --root "$ROOT"
+
+  # a new runner without upload credentials or caches. The package can only come from the repository
+  verify-test:
+    name: Download, verify and use the package
+    needs: [build, publish-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ROOT: ${{ needs.build.outputs.root }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps: &verify
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: maven-bundle
+          path: expected
+      - name: Keep only the expected checksums
+        run: mv expected/SHA256SUMS . && rm -r expected
+      - name: Download and verify every file
+        run: python3 .maven/maven_repo.py verify SHA256SUMS --url "$URL" --root "$ROOT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Get Gradle
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "GRADLE=$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" >> "$GITHUB_ENV"
+      - name: Build an app with Gradle
+        run: |
+          [[ "$ROOT" == production ]] && base="$URL" || base="$URL/$ROOT"
+          .maven/consume.sh "$base" "$PACKAGE:$VERSION" SHA256SUMS
+      - name: Get the package with Maven
+        run: |
+          [[ "$ROOT" == production ]] && base="$URL" || base="$URL/$ROOT"
+          repository="$(mktemp -d)"
+          # Maven Central also has released versions. Turn it off for packages, but keep it for the Maven plugins
+          cat > "$RUNNER_TEMP/settings.xml" <<'EOF'
+          <settings>
+            <profiles>
+              <profile>
+                <id>no-central</id>
+                <repositories>
+                  <repository>
+                    <id>central</id>
+                    <url>https://repo.maven.apache.org/maven2</url>
+                    <releases><enabled>false</enabled></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                  </repository>
+                </repositories>
+              </profile>
+            </profiles>
+            <activeProfiles><activeProfile>no-central</activeProfile></activeProfiles>
+          </settings>
+          EOF
+          mvn --batch-mode --strict-checksums --settings "$RUNNER_TEMP/settings.xml" -Dmaven.repo.local="$repository" \
+            org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dtransitive=false \
+            -DremoteRepositories="approov::default::$base" -Dartifact="$PACKAGE:$VERSION:aar"
+          # some Maven versions add a hash to the repository name
+          grep -E '\.aar>approov(-[0-9a-f]+)?=' "$repository/io/approov/service.okhttp/$VERSION/_remote.repositories"
+
+  remove-test:
+    name: Remove the test copy
+    needs: [build, publish-test, verify-test]
+    if: always() && needs.publish-test.result != 'skipped'
+    environment: maven-approov-io
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: maven-bundle
+          path: .maven
+      - name: Remove
+        env:
+          MAVEN_PRODUCTION_S3_ENDPOINT: ${{ secrets.MAVEN_PRODUCTION_S3_ENDPOINT }}
+          MAVEN_PRODUCTION_S3_BUCKET: ${{ secrets.MAVEN_PRODUCTION_S3_BUCKET }}
+          MAVEN_PRODUCTION_ACCESS_KEY_ID: ${{ secrets.MAVEN_PRODUCTION_ACCESS_KEY_ID }}
+          MAVEN_PRODUCTION_SECRET_ACCESS_KEY: ${{ secrets.MAVEN_PRODUCTION_SECRET_ACCESS_KEY }}
+          ROOT: ${{ needs.build.outputs.root }}
+        run: python3 .maven/maven_repo.py remove .maven/SHA256SUMS --root "$ROOT"
+
+  publish-production:
+    name: Publish to maven.approov.io
+    needs: [build, verify-test]
+    if: github.ref_type == 'tag' && vars.MAVEN_PRODUCTION_PUBLISH == 'enabled'
+    environment: maven-approov-io
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: maven-bundle
+          path: .maven
+      - name: Upload
+        env:
+          MAVEN_PRODUCTION_S3_ENDPOINT: ${{ secrets.MAVEN_PRODUCTION_S3_ENDPOINT }}
+          MAVEN_PRODUCTION_S3_BUCKET: ${{ secrets.MAVEN_PRODUCTION_S3_BUCKET }}
+          MAVEN_PRODUCTION_ACCESS_KEY_ID: ${{ secrets.MAVEN_PRODUCTION_ACCESS_KEY_ID }}
+          MAVEN_PRODUCTION_SECRET_ACCESS_KEY: ${{ secrets.MAVEN_PRODUCTION_SECRET_ACCESS_KEY }}
+          MAVEN_PRODUCTION_PUBLISH: ${{ vars.MAVEN_PRODUCTION_PUBLISH }}
+        run: python3 .maven/maven_repo.py upload .maven/bundle --manifest .maven/SHA256SUMS --root production
+
+  verify-production:
+    name: Verify maven.approov.io
+    needs: [build, publish-production]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ROOT: production
+      VERSION: ${{ needs.build.outputs.version }}
+    steps: *verify

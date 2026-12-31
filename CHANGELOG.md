@@ -9,6 +9,7 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 4.0.0 is a major release. Read the migration list below before you upgrade.
 
 ### Migration
+- The package and the Approov SDK are now in the Approov Maven repository, `https://maven.approov.io`, not on Maven Central. Add the repository to your project. See [Adding the dependency](README.md#adding-the-dependency).
 - `setServiceMutator`, `ApproovServiceMutator.CLOSE_FAILURE` and `ApproovServiceMutator.ALWAYS_PROCEED` are removed. A mutator of your own has no replacement: to skip a request, add an exclusion. To stop a request in the app, set a request decider with `setRequestDecider`.
 - The package no longer fails a request for a fetch status by default. To stop a request for each status that the 3.7.x default stopped, set this request decider:
 

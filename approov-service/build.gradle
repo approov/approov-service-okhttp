@@ -6,7 +6,7 @@ plugins {
 }
 
 repositories {
-    mavenCentral()
+    mavenCentral { content { excludeGroupByRegex 'io\\.approov(\\..+)?' } }
     google()
 }
 
@@ -110,7 +110,7 @@ def relocatedTinkJar = tasks.register('relocatedTinkJar', com.github.jengelman.g
 }
 
 // With the Gradle property buildWithTestSdk set, the package is built against the test SDK project :approov-sdk in
-// place of the published Approov SDK, for a release line whose SDK is not on Maven Central yet. A release is never
+// place of the published Approov SDK, for a release line whose SDK is not on maven.approov.io yet. A release is never
 // built this way: verifyReleaseSdkVersion fails while the property is set.
 def buildWithTestSdk = project.hasProperty('buildWithTestSdk')
 if (buildWithTestSdk) {

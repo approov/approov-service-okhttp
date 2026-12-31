@@ -2,7 +2,7 @@
 
 ![Java](https://img.shields.io/badge/Java-8%2B-007396?logo=openjdk&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-minSdk%2023-3DDC84?logo=android&logoColor=white)
-![Maven Central](https://img.shields.io/maven-central/v/io.approov/service.okhttp?logo=apachemaven&logoColor=white&label=Maven%20Central)
+![Maven](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fmaven.approov.io%2Fio%2Fapproov%2Fservice.okhttp%2Fmaven-metadata.xml&logo=apachemaven&logoColor=white&label=Maven)
 ![Message Signing](https://img.shields.io/badge/Message%20Signing-RFC%209421-1f6feb)
 ![Build](https://github.com/approov/approov-service-okhttp/actions/workflows/build_and_test.yml/badge.svg)
 
@@ -31,7 +31,23 @@ The [Approov documentation for this package](https://docs.approov.io/app-integra
 
 ## ADDING THE DEPENDENCY
 
-Make sure `mavenCentral()` is in your repositories. Then add the package to your app's Gradle dependencies:
+The package and the Approov SDK are in the Approov Maven repository, not on Maven Central. Add the Approov repository to the `settings.gradle` file of your project. Keep `mavenCentral()` for the other dependencies:
+
+```groovy
+// settings.gradle
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.approov.io")
+            content { includeGroup("io.approov") }
+        }
+    }
+}
+```
+
+Then add the package to your app's Gradle dependencies:
 
 ```groovy
 implementation("io.approov:service.okhttp:4.0.0")

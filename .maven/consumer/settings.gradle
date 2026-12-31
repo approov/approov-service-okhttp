@@ -1,0 +1,39 @@
+// A minimal app that gets io.approov:service.okhttp only from the repository under test.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+def required = { String name ->
+    providers.environmentVariable(name).orNull ?: { throw new GradleException("${name} is not set") }()
+}
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = 'approov'
+                    url = required('APPROOV_MAVEN_URL')
+                }
+            }
+            filter {
+                includeModule('io.approov', 'service.okhttp')
+            }
+        }
+        // the Approov SDK that the package depends on, never from Maven Central
+        exclusiveContent {
+            forRepository {
+                maven { url = 'https://maven.approov.io' }
+            }
+            filter {
+                includeModule('io.approov', 'approov-android-sdk')
+            }
+        }
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'approov-consumer'
+include ':app'
