@@ -24,8 +24,8 @@ import static org.junit.Assert.fail;
 
 import android.util.Log;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -67,6 +67,7 @@ public class LogLevels370Test {
         // localhost carries a pin that its certificate does not match
         fixture = new LocalHttpsFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -74,6 +75,7 @@ public class LogLevels370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         ShadowLog.reset();
     }
@@ -110,23 +112,10 @@ public class LogLevels370Test {
         try {
             ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
 
-            // CLOSE_FAILURE aborts the request to the Approov API domain on BAD_URL, sending nothing
-            ShadowLog.reset();
-            try (Response response = ApproovService.getOkHttpClient().newCall(
-                    new Request.Builder().url(cleartext.url("/p")).build()).execute()) {
-                fail("CLOSE_FAILURE must abort a cleartext request to an Approov API domain, got "
-                        + response.code());
-            } catch (ApproovFetchStatusException expected) {
-                assertEquals(Approov.TokenFetchStatus.BAD_URL, expected.getTokenFetchStatus());
-            }
-            assertEquals(0, cleartext.getRequestCount());
-            assertNoPinningLine();
-
-            // ALWAYS_PROCEED sends it as written, with no Approov header and no pinning failure
-            ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+            // the request is sent as written, with no Approov header and no pinning failure
             cleartext.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(cleartext.url("/p")).build()).execute()) {
                 assertEquals(200, response.code());
             }
@@ -147,9 +136,9 @@ public class LogLevels370Test {
     @Test
     public void aPinMismatchIsAnError() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
             fail("a pin mismatch must fail, got " + response.code());
         } catch (SSLPeerUnverifiedException expected) {
@@ -161,30 +150,45 @@ public class LogLevels370Test {
     }
 
     @Test
-    public void pinsUnreadableInTheApiDomainCheckAreAnError() {
+    public void pinsUnreadableInTheApiDomainCheckGiveOneErrorLinePerRequest() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
+        TestClient.setBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
                 throw new IllegalStateException("pins unreadable in test");
             }
         });
+        // a failure status makes the package check if the host is an Approov API domain, which reads the pins
+        io.approov.mocksdk.testing.AttesterProxyController.setNextAttestationDirectiveJson(
+                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         ShadowLog.reset();
-        assertFalse(ApproovService.isApproovApiHost("localhost"));
-        assertEquals(Log.ERROR, levelOf("pins unreadable in test"));
+        fixture.server.enqueue(new MockResponse().setBody("ok"));
+        try (Response response = TestClient.get().newCall(
+                new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
+            assertEquals(200, response.code());
+        }
+        int errors = 0;
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            if ((item.type == Log.ERROR) && item.msg.contains("pins unreadable in test")) {
+                errors++;
+                assertTrue("the error line names the host: " + item.msg, item.msg.contains("localhost"));
+            }
+        }
+        assertEquals("one error line for the request", 1, errors);
     }
 
     @Test
-    public void pinsUnreadableForAConnectionAreAnError() throws Exception {
+    public void pinsUnreadableForAConnectionAreAnErrorAndTheConnectionUsesOsTrust() throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public Map<String, List<String>> getPins(String pinType) {
                 throw new IllegalStateException("pins unreadable in test");
             }
         });
-        // the pins fail to rebuild, so the connection check reads them again, and fails
+        // the pins fail to rebuild, so the connection check reads them again, and uses OS trust
         try {
             ApproovService.rebuildPins();
             fail("the pins must not be readable");
@@ -192,18 +196,18 @@ public class LogLevels370Test {
             // every connection check now reads the pins again
         }
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        fixture.server.enqueue(new MockResponse().setBody("ok"));
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/p")).build()).execute()) {
-            fail("a connection whose pins cannot be read must fail, got " + response.code());
-        } catch (IOException expected) {
-            // the connection fails closed
+            assertEquals(200, response.code());
         }
-        boolean error = false;
+        int errors = 0;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
-            if (item.msg.contains("localhost") && item.msg.contains("pins unreadable in test"))
-                error |= (item.type == Log.ERROR);
+            if (item.msg.contains("localhost") && item.msg.contains("pins unreadable in test")
+                    && (item.type == Log.ERROR))
+                errors++;
         }
-        assertTrue("no error naming the host and the cause", error);
-        assertEquals(0, fixture.server.getRequestCount());
+        assertEquals("one error naming the host and the cause", 1, errors);
+        assertEquals(1, fixture.server.getRequestCount());
     }
 }

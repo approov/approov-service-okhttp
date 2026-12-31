@@ -19,15 +19,17 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -37,13 +39,15 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 /**
- * The direct methods report a failure by throwing the layer's Approov exception
- * with the SDK status available on it: every exception they
- * throw for a fetch status is an ApproovFetchStatusException whose
+ * The direct methods report a failure by throwing the package's Approov exception
+ * with the SDK status available on it, whatever the request decider: every
+ * status other than SUCCESS throws an ApproovFetchStatusException whose
  * getTokenFetchStatus() is that status. The network statuses throw
- * ApproovNetworkException, REJECTED from a secure string, custom JWT or precheck
- * throws ApproovRejectionException with the ARC and reasons, and every other
- * status ApproovFetchStatusException, as in the other Approov Android packages.
+ * ApproovNetworkException, REJECTED throws ApproovRejectionException with the
+ * ARC and reasons, and every other status ApproovFetchStatusException, as in the
+ * other Approov Android packages. The message names the operation and the status.
+ * A token fetch never returns REJECTED, so only the secure string and custom JWT
+ * fetches are checked for it.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -64,12 +68,14 @@ public class ErrorStatus370Test {
                 + "\"protectedDomains\": [\"api.example.com\"],"
                 + "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}}}}");
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, CONFIG);
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.reset();
     }
 
@@ -85,39 +91,55 @@ public class ErrorStatus370Test {
             assertEquals(what, expected, e.getClass());
             assertSame(what, Approov.TokenFetchStatus.valueOf(status),
                     ((ApproovFetchStatusException) e).getTokenFetchStatus());
-            if (e instanceof ApproovRejectionException)
+            if (e instanceof ApproovRejectionException) {
                 assertEquals(what, "ARC-" + status, ((ApproovRejectionException) e).getARC());
+                assertTrue(what, e.getMessage().startsWith(method + ": " + status + ": ARC-" + status));
+            } else {
+                assertEquals(what, method + ": " + status, e.getMessage());
+            }
         }
     }
 
-    private void assertStatuses(String operation, String method, DirectCall call, Class<?> rejected) {
-        for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED"})
+    private void assertStatuses(String operation, String method, DirectCall call) {
+        for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"})
             assertThrowsWithStatus(operation, method, call, status, ApproovNetworkException.class);
-        assertThrowsWithStatus(operation, method, call, "REJECTED", rejected);
-        for (String status : new String[] {"INTERNAL_ERROR", "DISABLED", "BAD_URL"})
+        // a token fetch never returns REJECTED, which comes only from a secure string or a custom JWT
+        if (!"fetchToken".equals(method))
+            assertThrowsWithStatus(operation, method, call, "REJECTED", ApproovRejectionException.class);
+        for (String status : new String[] {"INTERNAL_ERROR", "DISABLED", "BAD_URL", "NO_APPROOV_SERVICE"})
             assertThrowsWithStatus(operation, method, call, status, ApproovFetchStatusException.class);
     }
 
     @Test
     public void fetchTokenCarriesTheStatus() {
-        assertStatuses("fetchApproovToken", "fetchToken", () -> ApproovService.fetchToken(URL),
-                ApproovFetchStatusException.class);
+        assertStatuses("fetchApproovToken", "fetchToken", () -> ApproovService.fetchToken(URL));
     }
 
     @Test
     public void fetchSecureStringCarriesTheStatus() {
-        assertStatuses("fetchSecureString", "fetchSecureString",
-                () -> ApproovService.fetchSecureString("the-key", null), ApproovRejectionException.class);
+        assertStatuses("fetchSecureString", "fetchSecureString lookup for the-key",
+                () -> ApproovService.fetchSecureString("the-key", null));
+    }
+
+    @Test
+    public void fetchSecureStringDefinitionCarriesTheStatus() {
+        assertStatuses("fetchSecureString", "fetchSecureString definition for the-key",
+                () -> ApproovService.fetchSecureString("the-key", "new-secret"));
+    }
+
+    @Test
+    public void fetchSecureStringReturnsNullOnAnUnknownKey() throws Exception {
+        // no secure string is defined for the key, which is not a failure, for a lookup and for a definition
+        for (String newDef : new String[] {null, "new-secret"}) {
+            AttesterProxyController.setNextAttestationDirectiveJson(
+                    "{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"UNKNOWN_KEY\"}}");
+            assertNull(String.valueOf(newDef), ApproovService.fetchSecureString("the-key", newDef));
+        }
     }
 
     @Test
     public void fetchCustomJWTCarriesTheStatus() {
         assertStatuses("fetchCustomJWT", "fetchCustomJWT",
-                () -> ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"), ApproovRejectionException.class);
-    }
-
-    @Test
-    public void precheckCarriesTheStatus() {
-        assertStatuses("fetchSecureString", "precheck", ApproovService::precheck, ApproovRejectionException.class);
+                () -> ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"));
     }
 }

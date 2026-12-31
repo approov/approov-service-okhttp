@@ -20,11 +20,11 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 import org.junit.After;
 import org.junit.Before;
@@ -49,8 +49,9 @@ import okio.ByteString;
 /**
  * The body digest is hashed as the body is written, without a copy of the body
  * in memory. A body that fails while the digest is calculated leaves the request
- * signed without a Content-Digest, unless the digest is configured as required,
- * when the request fails and nothing is sent.
+ * signed without a Content-Digest. A body that can be read twice gets a digest,
+ * also when its length is unknown. A one shot body or a duplex body gets no
+ * digest, and the request is signed without it.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -97,25 +98,22 @@ public class BodyDigestStreaming370Test {
         // localhost is an Approov API domain whose certificate the client trusts
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
-    }
-
-    private static void installDigest(boolean required) {
-        TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setBodyDigestConfig(ApproovDefaultMessageSigning.DIGEST_SHA256, required));
+        TestClient.reset();
     }
 
     private RecordedRequest post(RequestBody body) throws Exception {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder().url(fixture.protectedServer.url("/upload")).post(body).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
         return fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
@@ -123,7 +121,7 @@ public class BodyDigestStreaming370Test {
 
     @Test
     public void theDigestIsHashedWithoutACopyOfTheBody() throws Exception {
-        installDigest(false);
+        TestSigning.install();
         FirstWriteBody body = new FirstWriteBody(null);
         RecordedRequest recorded = post(body);
         assertNotEquals("the body was copied into a buffer to be hashed", "okio.Buffer", body.firstSink);
@@ -134,7 +132,7 @@ public class BodyDigestStreaming370Test {
 
     @Test
     public void aBodyThatFailsWhileHashedIsSignedWithoutADigest() throws Exception {
-        installDigest(false);
+        TestSigning.install();
         for (Exception failure : new Exception[] {new IllegalStateException("stream closed"),
                 new IOException("stream closed")}) {
             RecordedRequest recorded = post(new FirstWriteBody(failure));
@@ -145,22 +143,132 @@ public class BodyDigestStreaming370Test {
         }
     }
 
-    @Test
-    public void aRequiredDigestOfABodyThatFailsWhileHashedFailsTheRequest() throws Exception {
-        installDigest(true);
-        for (Exception failure : new Exception[] {new IllegalStateException("stream closed"),
-                new IOException("stream closed")}) {
-            Request request = new Request.Builder().url(fixture.protectedServer.url("/upload"))
-                    .post(new FirstWriteBody(failure)).build();
-            try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
-                fail(failure + ": a required digest that cannot be generated must fail, got " + response.code());
-            } catch (ApproovException e) {
-                assertEquals(failure.toString(), "Message signing: required body digest not generated",
-                        e.getMessage());
-                assertTrue(failure + ": cause " + e.getCause(),
-                        e.getCause() instanceof ApproovDefaultMessageSigning.RequiredBodyDigestException);
-            }
+    // a body that the package must not write for a digest: it fails if it is written more than once
+    private static final class WrittenOnceBody extends RequestBody {
+        private final boolean oneShot;
+        private final long length;
+        volatile int writes;
+
+        WrittenOnceBody(boolean oneShot, long length) {
+            this.oneShot = oneShot;
+            this.length = length;
         }
-        assertEquals("a failed request never reaches the network", 0, fixture.protectedServer.getRequestCount());
+
+        @Override
+        public MediaType contentType() {
+            return MediaType.get("application/json");
+        }
+
+        @Override
+        public long contentLength() {
+            return length;
+        }
+
+        @Override
+        public boolean isOneShot() {
+            return oneShot;
+        }
+
+        @Override
+        public void writeTo(BufferedSink sink) throws IOException {
+            if (++writes > 1)
+                throw new IOException("the body was written more than once");
+            sink.write(DATA);
+        }
+    }
+
+    // the request is signed with both signatures, without a digest, and the body is written once only
+    private static void assertSignedWithoutADigest(String what, WrittenOnceBody body, RecordedRequest recorded) {
+        assertNotNull(what + ": the request reached the server", recorded);
+        assertEquals(what + ": the body is written once only, to be sent", 1, body.writes);
+        assertNull(what + ": no digest", recorded.getHeader("Content-Digest"));
+        String input = recorded.getHeader("Signature-Input");
+        assertNotNull(what + ": the request is still signed", input);
+        assertTrue(what + ": both signatures: " + input, input.startsWith("install=(") && input.contains("account=("));
+        assertFalse(what + ": the digest is not a covered component", input.contains("content-digest"));
+        assertEquals(what + ": the body is sent unchanged", ByteString.of(DATA), recorded.getBody().readByteString());
+    }
+
+    @Test
+    public void aOneShotBodyIsSignedWithoutADigest() throws Exception {
+        TestSigning.install();
+        WrittenOnceBody body = new WrittenOnceBody(true, DATA.length);
+        assertSignedWithoutADigest("one shot", body, post(body));
+    }
+
+    // a body of unknown length that can be written more than once, as each write gives the same bytes
+    private static final class RepeatableBody extends RequestBody {
+        int writes;
+
+        @Override
+        public MediaType contentType() {
+            return MediaType.get("application/json");
+        }
+
+        @Override
+        public long contentLength() {
+            return -1;
+        }
+
+        @Override
+        public void writeTo(BufferedSink sink) throws IOException {
+            writes++;
+            sink.write(DATA);
+        }
+    }
+
+    @Test
+    public void aRepeatableBodyOfUnknownLengthIsSignedWithADigest() throws Exception {
+        TestSigning.install();
+        RepeatableBody body = new RepeatableBody();
+        RecordedRequest recorded = post(body);
+        assertNotNull("the request reached the server", recorded);
+        assertEquals("the digest of the body", "sha-256=:" + ByteString.of(DATA).sha256().base64() + ":",
+                recorded.getHeader("Content-Digest"));
+        String input = recorded.getHeader("Signature-Input");
+        assertNotNull("the request is signed", input);
+        assertTrue("the digest is a covered component: " + input, input.contains("\"content-digest\""));
+        assertEquals("the body is written to be hashed and to be sent", 2, body.writes);
+        assertEquals("the body is sent unchanged", ByteString.of(DATA), recorded.getBody().readByteString());
+        // the framing depends on the protocol that the TLS server negotiates: chunked on HTTP/1.1, and on HTTP/2,
+        // whose recorded headers carry the pseudo-header :scheme, data frames with no Content-Length
+        if (recorded.getHeader(":scheme") != null) {
+            assertNull("HTTP/2 sends no Content-Length for a body of unknown length",
+                    recorded.getHeader("Content-Length"));
+        } else {
+            assertEquals("HTTP/1.1 sends a body of unknown length chunked", "chunked",
+                    recorded.getHeader("Transfer-Encoding"));
+        }
+    }
+
+    @Test
+    public void aDuplexBodyGetsNoDigestAndIsNotWrittenToBeHashed() throws Exception {
+        int[] writes = {0};
+        RequestBody duplex = new RequestBody() {
+            @Override
+            public MediaType contentType() {
+                return MediaType.get("application/json");
+            }
+
+            @Override
+            public long contentLength() {
+                return DATA.length;
+            }
+
+            @Override
+            public boolean isDuplex() {
+                return true;
+            }
+
+            @Override
+            public void writeTo(BufferedSink sink) {
+                writes[0]++;
+            }
+        };
+        Request request = new Request.Builder().url("https://example.com/upload").post(duplex).build();
+        assertFalse("no digest", ApproovMessageSigning.generateBodyDigest(
+                new ApproovMessageSigning.OkHttpComponentProvider(request),
+                new io.approov.util.okhttp.sig.SignatureParameters()));
+        assertEquals("the body is not written", 0, writes[0]);
     }
 }

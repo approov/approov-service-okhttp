@@ -25,8 +25,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -34,6 +34,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,21 +45,19 @@ import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import javax.net.ssl.SSLPeerUnverifiedException;
-
 import okhttp3.Request;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * A RuntimeException thrown by the Approov SDK never escapes the request path or
- * a direct method as a RuntimeException. On the request path (the token,
- * freshness and pinning interceptors, binding, substitutions and the pin
- * rebuild) it surfaces as an ApproovException, an IOException, with the SDK's
+ * a direct method as a RuntimeException. On the request path (the network
+ * interceptor, binding, substitutions and the
+ * configuration update) it surfaces as an ApproovException, an IOException, with the SDK's
  * exception as its cause: execute() throws it and an enqueued call receives it in
  * onFailure, with nothing rethrown on the dispatcher thread. Pins that cannot be
- * read for a connection check are a pinning failure, an SSLPeerUnverifiedException
- * naming the host with the SDK's exception as its cause.
+ * read for a connection check leave the connection to OS trust, with one error line
+ * that names the host and the cause.
  * A failure of a message signing SDK call is inside the signing fail-open:
  * the request proceeds without that signature. The direct
  * methods throw an ApproovException with the SDK's exception as its cause.
@@ -83,6 +82,8 @@ public class SdkRuntimeException370Test {
         private volatile int fromCall;
         private final AtomicInteger callsSinceArmed = new AtomicInteger();
         volatile RuntimeException lastThrown;
+        // makes the SDK give no account signature, as for an account without an account signing key
+        volatile boolean noAccountSignature;
 
         void fail(String method, Supplier<RuntimeException> failure, int fromCall) {
             this.failure = failure;
@@ -145,7 +146,9 @@ public class SdkRuntimeException370Test {
 
         @Override
         public String getAccountMessageSignature(String message) {
-            return trip("getAccountMessageSignature") ? null : super.getAccountMessageSignature(message);
+            if (trip("getAccountMessageSignature") || noAccountSignature)
+                return null;
+            return super.getAccountMessageSignature(message);
         }
 
         @Override
@@ -191,10 +194,11 @@ public class SdkRuntimeException370Test {
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": []}},"
                 + "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}}}}");
         ApproovService.reset();
+        TestClient.reset();
         sdk = new FailingSdk();
         RecordingSdk.install(sdk);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         probe = new RequestPathProbe(fixture);
     }
 
@@ -203,6 +207,7 @@ public class SdkRuntimeException370Test {
         probe.close();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -272,16 +277,47 @@ public class SdkRuntimeException370Test {
                 .url(fixture.server.url("/p")).header("Authorization", "Bearer user").build());
     }
 
+    /**
+     * For every RuntimeException kind and for a null result, synchronously and enqueued: makes every getPins call
+     * fail, runs the arranged request and asserts that it is delivered with OS trust, and that one error line names
+     * the host and the cause.
+     */
+    private void assertPinsNotReadUseOsTrust(Arrangement arrangement) throws Exception {
+        List<Supplier<RuntimeException>> failures = new ArrayList<>(FAILURES);
+        failures.add(null);
+        for (Supplier<RuntimeException> failure : failures) {
+            for (boolean enqueued : new boolean[] {true, false}) {
+                int before = fixture.server.getRequestCount();
+                fixture.server.enqueue(new MockResponse().setBody("ok"));
+                Request request = arrangement.arrange();
+                ShadowLog.reset();
+                sdk.fail("getPins", failure, 1);
+                RequestPathProbe.Outcome outcome = probe.run(request, enqueued);
+                RuntimeException thrown = sdk.lastThrown;
+                sdk.clear();
+                String what = ((failure == null) ? "null pins" : String.valueOf(thrown))
+                        + (enqueued ? " enqueue" : " execute");
+                RequestPathProbe.assertOk(what, outcome);
+                assertEquals(what + ": delivered", 1, fixture.server.getRequestCount() - before);
+                RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
+                assertNotNull(what + ": the token is sent", recorded.getHeader("Approov-Token"));
+                List<String> lines = new ArrayList<>();
+                for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+                    if ((item.type == android.util.Log.ERROR) && item.msg.contains("pins not read for localhost"))
+                        lines.add(item.msg);
+                }
+                assertEquals(what + ": one error line: " + lines, 1, lines.size());
+                String cause = (failure == null) ? "returned no pins" : thrown.getMessage();
+                assertTrue(what + ": the cause is named: " + lines.get(0), lines.get(0).contains(cause));
+            }
+        }
+    }
+
     @Test
-    public void pinRebuildOnConnectionCheckFailureIsAPinningFailure() throws Exception {
+    public void pinsThatCannotBeReadForAConnectionCheckUseOsTrust() throws Exception {
         // localhost has no pins, so every connection check asks the SDK for them
         assertTrue(ApproovService.getCertificatePinner().getPins().isEmpty());
-        assertRequestPathFailure("getPins", 1, 0, SSLPeerUnverifiedException.class, () -> get("/p"));
-        sdk.fail("getPins", FAILURES.get(0), 1);
-        RequestPathProbe.Outcome outcome = probe.run(get("/p"), false);
-        sdk.clear();
-        assertEquals("Approov pinning: pins unavailable for localhost", RequestPathProbe.assertFailure("message",
-                outcome, SSLPeerUnverifiedException.class).getMessage());
+        assertPinsNotReadUseOsTrust(() -> get("/p"));
     }
 
     @Test
@@ -294,8 +330,8 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    public void forcedPinRebuildFailureIsAnIOException() throws Exception {
-        assertRequestPathFailure("getPins", 1, 0, () -> {
+    public void aForcedPinRebuildThatCannotReadThePinsUsesOsTrust() throws Exception {
+        assertPinsNotReadUseOsTrust(() -> {
             AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
                     + " \"response\": {\"status\": \"SUCCESS\", \"forceApplyPins\": true}}");
             return get("/p");
@@ -304,8 +340,8 @@ public class SdkRuntimeException370Test {
 
     @Test
     public void reprotectionOfARedirectFailureIsAnIOException() throws Exception {
-        // the redirect followup is reprotected at the network layer by the freshness
-        // interceptor, whose token fetch is the second one of the call
+        // the redirect followup is protected again by the network interceptor, whose
+        // token fetch is the second one of the call
         assertRequestPathFailure("fetchApproovTokenAndWait", 2, 1, () -> {
             fixture.server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
             return get("/start");
@@ -313,26 +349,20 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    public void staleProtectionRefreshFailureIsAnIOException() throws Exception {
-        // a request held after its protection was applied, as by a device doze, is
-        // refreshed at the network layer by the freshness interceptor
+    public void oneNetworkAttemptMakesOneTokenFetch() throws Exception {
+        // a failure armed for the second token fetch is never reached
         for (Supplier<RuntimeException> failure : FAILURES) {
-            Request protectedRequest = ApproovTokenInterceptor.applyProtection(get("/p"),
-                    ApproovService.getServiceMutator(), true, true, false);
-            assertNotNull(protectedRequest.tag(ApproovRequestFreshness.class));
-            // the request is held well beyond the refresh period
-            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(60));
-            sdk.fail("fetchApproovTokenAndWait", failure, 1);
-            try {
-                new ApproovFreshnessInterceptor().intercept(new ProceedChain(protectedRequest));
-                fail("a stale refresh whose token fetch fails must throw");
-            } catch (ApproovException e) {
-                assertNotNull("the refresh never reached the SDK", sdk.lastThrown);
-                assertSame(sdk.lastThrown, e.getCause());
-            } catch (RuntimeException e) {
-                throw new AssertionError("the stale refresh leaked " + e, e);
-            } finally {
+            for (boolean enqueued : new boolean[] {true, false}) {
+                int before = fixture.server.getRequestCount();
+                sdk.fail("fetchApproovTokenAndWait", failure, 2);
+                fixture.server.enqueue(new MockResponse().setBody("ok"));
+                RequestPathProbe.Outcome outcome = probe.run(get("/p"), enqueued);
+                RuntimeException thrown = sdk.lastThrown;
                 sdk.clear();
+                assertNull("the failure was reached: " + outcome, thrown);
+                assertNull("the request failed: " + outcome, outcome.failure);
+                assertEquals(1, fixture.server.getRequestCount() - before);
+                fixture.server.takeRequest(1, TimeUnit.SECONDS);
             }
         }
     }
@@ -349,17 +379,15 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    public void nullPinsAreAPinningFailure() throws Exception {
+    public void nullPinsUseOsTrust() throws Exception {
         for (boolean enqueued : new boolean[] {true, false}) {
+            fixture.server.enqueue(new MockResponse().setBody("ok"));
             sdk.returnNull("getPins");
             RequestPathProbe.Outcome outcome = probe.run(get("/p"), enqueued);
             sdk.clear();
-            SSLPeerUnverifiedException e = RequestPathProbe.assertFailure("null pins", outcome,
-                    SSLPeerUnverifiedException.class);
-            assertEquals("Approov pinning: pins unavailable for localhost", e.getMessage());
-            assertNotNull("the cause is kept", e.getCause());
+            RequestPathProbe.assertOk("null pins", outcome);
+            assertNotNull(fixture.server.takeRequest(1, TimeUnit.SECONDS));
         }
-        assertEquals(0, fixture.server.getRequestCount());
     }
 
     // ==================================================================================
@@ -377,9 +405,8 @@ public class SdkRuntimeException370Test {
     }
 
     private void assertSigningFailOpen(String method, List<String> expectedMembers) throws Exception {
-        // both signatures, so that the failure of one leaves the other (the default is the install signature only)
-        TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setUseInstallAndAccountMessageSigning());
+        // the package signs with both signatures, so that the failure of one leaves the other
+        TestSigning.install();
         for (Supplier<RuntimeException> failure : FAILURES) {
             for (boolean enqueued : new boolean[] {true, false}) {
                 fixture.server.enqueue(new MockResponse().setBody("ok"));
@@ -399,47 +426,36 @@ public class SdkRuntimeException370Test {
     @Test
     public void installSignatureFailureProceedsWithTheAccountSignature() throws Exception {
         List<String> account = new ArrayList<>();
-        account.add(ApproovDefaultMessageSigning.SIG_ID_ACCOUNT);
+        account.add(ApproovMessageSigning.SIG_ID_ACCOUNT);
         assertSigningFailOpen("getInstallMessageSignature", account);
     }
 
     @Test
     public void accountSignatureFailureProceedsWithTheInstallSignature() throws Exception {
         List<String> install = new ArrayList<>();
-        install.add(ApproovDefaultMessageSigning.SIG_ID_INSTALL);
+        install.add(ApproovMessageSigning.SIG_ID_INSTALL);
         assertSigningFailOpen("getAccountMessageSignature", install);
     }
 
     @Test
     public void signatureFailureWithOnlyThatSignatureProceedsUnsigned() throws Exception {
-        TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setUseInstallMessageSigning());
+        // the SDK gives no account signature, so the install signature is the only one the package can add
+        TestSigning.install();
+        sdk.noAccountSignature = true;
         for (Supplier<RuntimeException> failure : FAILURES) {
             for (boolean enqueued : new boolean[] {true, false}) {
                 fixture.server.enqueue(new MockResponse().setBody("ok"));
                 sdk.fail("getInstallMessageSignature", failure, 1);
                 RequestPathProbe.Outcome outcome = probe.run(get("/p"), enqueued);
                 sdk.clear();
-                RequestPathProbe.assertOk("unsigned " + enqueued, outcome);
+                String what = "unsigned " + enqueued + " " + sdk.lastThrown;
+                assertNotNull(what + ": the SDK was never reached", sdk.lastThrown);
+                RequestPathProbe.assertOk(what, outcome);
                 RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
                 assertNull(recorded.getHeader("Signature"));
                 assertNull(recorded.getHeader("Signature-Input"));
                 assertNotNull("the token header is still sent", recorded.getHeader("Approov-Token"));
             }
-        }
-    }
-
-    @Test
-    public void factoryWithNoAlgorithmProceedsUnsigned() throws Exception {
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory =
-                ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory();
-        factory.useInstallMessageSigning = false;
-        factory.useAccountMessageSigning = false;
-        TestSigning.install(factory);
-        for (boolean enqueued : new boolean[] {true, false}) {
-            fixture.server.enqueue(new MockResponse().setBody("ok"));
-            RequestPathProbe.assertOk("no algorithm " + enqueued, probe.run(get("/p"), enqueued));
-            assertNull(fixture.server.takeRequest(1, TimeUnit.SECONDS).getHeader("Signature"));
         }
     }
 
@@ -469,21 +485,17 @@ public class SdkRuntimeException370Test {
     }
 
     @Test
-    @SuppressWarnings("deprecation")
     public void directMethodsNeverLeakASdkRuntimeException() {
         assertDirectFailure("setDevKey", "setDevKey", () -> ApproovService.setDevKey("dev-key"));
-        assertDirectFailure("precheck", "fetchSecureStringAndWait", ApproovService::precheck);
         assertDirectFailure("getDeviceID", "getDeviceID", ApproovService::getDeviceID);
         assertDirectFailure("setDataHashInToken", "setDataHashInToken",
                 () -> ApproovService.setDataHashInToken("data"));
         assertDirectFailure("fetchToken", "fetchApproovTokenAndWait",
                 () -> ApproovService.fetchToken(fixture.server.url("/p").toString()));
-        assertDirectFailure("getMessageSignature", "getAccountMessageSignature",
-                () -> ApproovService.getMessageSignature("message"));
-        assertDirectFailure("getAccountMessageSignature", "getAccountMessageSignature",
-                () -> ApproovService.getAccountMessageSignature("message"));
-        assertDirectFailure("getInstallMessageSignature", "getInstallMessageSignature",
-                () -> ApproovService.getInstallMessageSignature("message"));
+        assertDirectFailure("accountMessageSignature", "getAccountMessageSignature",
+                () -> ApproovService.accountMessageSignature("message"));
+        assertDirectFailure("installMessageSignature", "getInstallMessageSignature",
+                () -> ApproovService.installMessageSignature("message"));
         assertDirectFailure("fetchSecureString", "fetchSecureStringAndWait",
                 () -> ApproovService.fetchSecureString("the-key", null));
         assertDirectFailure("fetchCustomJWT", "fetchCustomJWTAndWait",
@@ -497,7 +509,6 @@ public class SdkRuntimeException370Test {
         String[][] cases = {
             {"fetchToken", "fetchApproovTokenAndWait"},
             {"fetchSecureString", "fetchSecureStringAndWait"},
-            {"precheck", "fetchSecureStringAndWait"},
             {"fetchCustomJWT", "fetchCustomJWTAndWait"},
         };
         for (String[] c : cases) {
@@ -506,7 +517,6 @@ public class SdkRuntimeException370Test {
                 switch (c[0]) {
                     case "fetchToken": ApproovService.fetchToken(fixture.server.url("/p").toString()); break;
                     case "fetchSecureString": ApproovService.fetchSecureString("the-key", null); break;
-                    case "precheck": ApproovService.precheck(); break;
                     default: ApproovService.fetchCustomJWT("{}"); break;
                 }
                 fail(c[0] + " must throw on a null result");
@@ -517,67 +527,6 @@ public class SdkRuntimeException370Test {
             } finally {
                 sdk.clear();
             }
-        }
-    }
-
-    // a network chain that proceeds without a connection, for driving the freshness
-    // interceptor directly
-    private static final class ProceedChain implements okhttp3.Interceptor.Chain {
-        private final Request request;
-
-        ProceedChain(Request request) {
-            this.request = request;
-        }
-
-        @Override
-        public Request request() {
-            return request;
-        }
-
-        @Override
-        public okhttp3.Response proceed(Request request) {
-            return new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
-                    .code(200).message("OK").build();
-        }
-
-        @Override
-        public okhttp3.Connection connection() {
-            return null;
-        }
-
-        @Override
-        public okhttp3.Call call() {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public int connectTimeoutMillis() {
-            return 0;
-        }
-
-        @Override
-        public okhttp3.Interceptor.Chain withConnectTimeout(int timeout, TimeUnit unit) {
-            return this;
-        }
-
-        @Override
-        public int readTimeoutMillis() {
-            return 0;
-        }
-
-        @Override
-        public okhttp3.Interceptor.Chain withReadTimeout(int timeout, TimeUnit unit) {
-            return this;
-        }
-
-        @Override
-        public int writeTimeoutMillis() {
-            return 0;
-        }
-
-        @Override
-        public okhttp3.Interceptor.Chain withWriteTimeout(int timeout, TimeUnit unit) {
-            return this;
         }
     }
 }

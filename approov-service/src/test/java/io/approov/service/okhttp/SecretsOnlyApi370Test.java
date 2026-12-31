@@ -25,7 +25,8 @@ import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
 
 import org.junit.After;
 import org.junit.Before;
@@ -55,7 +56,7 @@ import okhttp3.tls.HeldCertificate;
  * domain added with {@code approov api -add <domain> -noApproovToken}, which the
  * SDK reports as UNPROTECTED_URL ("the domain is pinned but no Approov token is
  * required"). Its requests get their secure strings substituted and its
- * connections pinned, and carry no token or trace header and no
+ * connections pinned, and carry no token, trace or status header and no
  * signatures, with signing enabled. A wrong pin, on the host or through the
  * {@code *} entry, fails the connection before anything is sent. Control: a host
  * not added to Approov gets nothing and is not pinned.
@@ -96,6 +97,7 @@ public class SecretsOnlyApi370Test {
         server.shutdown();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     /**
@@ -121,12 +123,13 @@ public class SecretsOnlyApi370Test {
                 + "\"pins\": {\"public-key-sha256\": {" + pins + "}},"
                 + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         ApproovService.reset();
+        TestClient.reset();
         // the SDK was reset above, so that it takes this scenario's pins
         ApproovService.initialize(context, CONFIG);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
                 .sslSocketFactory(clientHandshake.sslSocketFactory(), clientHandshake.trustManager()));
     }
 
@@ -137,7 +140,7 @@ public class SecretsOnlyApi370Test {
 
     private RecordedRequest sendAndTake() throws Exception {
         server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
+        try (Response response = TestClient.get().newCall(request()).execute()) {
             assertEquals(200, response.code());
         }
         return server.takeRequest(5, TimeUnit.SECONDS);
@@ -145,7 +148,7 @@ public class SecretsOnlyApi370Test {
 
     private void assertPinningFails() throws Exception {
         server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(request()).execute()) {
+        try (Response response = TestClient.get().newCall(request()).execute()) {
             fail("a wrong pin must fail the connection, got " + response.code());
         } catch (SSLPeerUnverifiedException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("localhost"));
@@ -156,6 +159,10 @@ public class SecretsOnlyApi370Test {
     @Test
     public void theSecretIsSubstitutedOnAPinnedConnectionWithNoApproovHeaders() throws Exception {
         start("[\"" + serverPin + "\"]", null, true);
+        // UNPROTECTED_URL is not a failure, so a request decider that stops every failure lets it proceed
+        ApproovService.setRequestDecider(outcome -> (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
+                || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL)
+                ? ApproovDecision.PROCEED : ApproovDecision.FAIL);
         RecordedRequest recorded = sendAndTake();
         assertEquals("secret in the header", SECRET, recorded.getHeader("Api-Key"));
         assertEquals("secret in the query", SECRET, recorded.getRequestUrl().queryParameter("key"));
@@ -163,10 +170,10 @@ public class SecretsOnlyApi370Test {
     }
 
     @Test
-    public void underAlwaysProceedToo() throws Exception {
+    public void withMessageSigningOnToo() throws Exception {
         start("[\"" + serverPin + "\"]", null, true);
-        // message signing with the ALWAYS_PROCEED token decision
-        TestSigning.installAlwaysProceed();
+        // message signing on
+        TestSigning.install();
         RecordedRequest recorded = sendAndTake();
         assertEquals(SECRET, recorded.getHeader("Api-Key"));
         assertEquals(SECRET, recorded.getRequestUrl().queryParameter("key"));

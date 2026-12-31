@@ -18,6 +18,7 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -33,6 +34,7 @@ import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -42,15 +44,15 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * A network attempt that OkHttp or the app rebuilt (a redirect, an Authenticator retry, or a URL changed by an
- * app interceptor added after the Approov one) calls the processed request callback of the mutator again,
- * whatever supportsProtectionRefresh returns, so a header the callback renamed is kept on the wire. The stale
- * protection refresh still calls the callback again only if the mutator supports a refresh.
+ * Each network attempt (a redirect or an Authenticator retry) is processed again with a token fetch of its own,
+ * for its own URL, so the configured token header is on the wire and signed on every attempt. A URL changed by an
+ * app interceptor is changed before the network attempt, so the request is processed once, for the changed URL. A
+ * request held before it is sent is processed once, at send time.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
-public class RebuiltAttemptMutator372Test {
-    // the header the mutator moves the Approov token to
+public class RebuiltAttempt400Test {
+    // the header the app puts the Approov token on
     private static final String RENAMED = "Attestation";
 
     private TwoOriginFixture fixture;
@@ -59,9 +61,11 @@ public class RebuiltAttemptMutator372Test {
     private void start() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        ApproovService.setTokenHeader(RENAMED, null);
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -69,23 +73,8 @@ public class RebuiltAttemptMutator372Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
-    }
-
-    // an app mutator that moves the Approov token to another header and counts the calls to its processed
-    // request callback; it does not override supportsProtectionRefresh, so the interface default (false) applies
-    static final class RenamingMutator implements ApproovServiceMutator {
-        final AtomicInteger processed = new AtomicInteger();
-
-        @Override
-        public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
-            processed.incrementAndGet();
-            String token = request.header("Approov-Token");
-            if (token == null)
-                return request;
-            changes.setTokenHeaderKey(RENAMED);
-            return request.newBuilder().removeHeader("Approov-Token").header(RENAMED, token).build();
-        }
     }
 
     private Request request(String path) {
@@ -106,53 +95,63 @@ public class RebuiltAttemptMutator372Test {
         return recorded;
     }
 
-    // checks that the token is under the renamed header only
+    // checks that the token is under the configured header only, and that the request is signed over it
     private static void assertRenamed(String what, RecordedRequest recorded) {
-        assertNotNull(what + " carries the token under the renamed header", recorded.getHeader(RENAMED));
+        assertNotNull(what + " carries the token under the configured header", recorded.getHeader(RENAMED));
         assertNull(what + " carries no Approov-Token header", recorded.getHeader("Approov-Token"));
+        String input = recorded.getHeader("Signature-Input");
+        assertNotNull(what + " is signed", input);
+        assertTrue(what + ": the signature covers the configured header: " + input,
+                input.contains("\"attestation\""));
+    }
+
+    // the number of token fetches made for the URL
+    private int fetchesFor(HttpUrl url) {
+        int n = 0;
+        for (String call : sdk.snapshot()) {
+            if (call.equals("fetchApproovTokenAndWait:" + url))
+                n++;
+        }
+        return n;
     }
 
     @Test
     public void aPlainGetAndPostKeepTheRenamedHeader() throws Exception {
         start();
-        RenamingMutator mutator = new RenamingMutator();
-        ApproovService.setServiceMutator(mutator);
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/get"));
+        send(TestClient.get(), request("/get"));
         assertRenamed("the GET", take());
-        assertEquals("the callback runs once for the GET", 1, mutator.processed.get());
+        assertEquals("one token fetch for the GET", 1, sdk.count("fetchApproovTokenAndWait"));
 
         Request post = new Request.Builder().url(fixture.protectedServer.url("/post"))
                 .post(RequestBody.create("{}", MediaType.get("application/json"))).build();
-        send(ApproovService.getOkHttpClient(), post);
+        send(TestClient.get(), post);
         assertRenamed("the POST", take());
-        assertEquals("the callback runs once for the POST", 2, mutator.processed.get());
+        assertEquals("one token fetch for the POST", 2, sdk.count("fetchApproovTokenAndWait"));
     }
 
     @Test
-    public void aSameOriginRedirectCallsTheCallbackAgain() throws Exception {
+    public void aSameOriginRedirectIsProcessedAgain() throws Exception {
         start();
-        RenamingMutator mutator = new RenamingMutator();
-        ApproovService.setServiceMutator(mutator);
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/start"));
+        send(TestClient.get(), request("/start"));
         assertRenamed("the first request", take());
         RecordedRequest redirect = take();
         assertEquals("/next", redirect.getPath());
         assertRenamed("the redirect", redirect);
-        assertEquals("the callback runs for each attempt", 2, mutator.processed.get());
+        assertEquals("a token fetch for each attempt", 2, sdk.count("fetchApproovTokenAndWait"));
+        assertEquals("the redirect fetches its token for its own URL", 1,
+                fetchesFor(fixture.protectedServer.url("/next")));
     }
 
     @Test
-    public void anAuthenticatorRetryCallsTheCallbackAgain() throws Exception {
+    public void anAuthenticatorRetryIsProcessedAgain() throws Exception {
         start();
-        RenamingMutator mutator = new RenamingMutator();
-        ApproovService.setServiceMutator(mutator);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().authenticator((route, response) -> {
+        TestClient.setBuilder(fixture.trustingBuilder().authenticator((route, response) -> {
             if (response.request().header("Authorization") != null)
                 return null;
             return response.request().newBuilder().header("Authorization", "Bearer retry").build();
@@ -160,21 +159,21 @@ public class RebuiltAttemptMutator372Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/data"));
+        send(TestClient.get(), request("/data"));
         assertRenamed("the first request", take());
         RecordedRequest retry = take();
         assertEquals("control: the retry carries the new credential", "Bearer retry",
                 retry.getHeader("Authorization"));
         assertRenamed("the retry", retry);
-        assertEquals("the callback runs for each attempt", 2, mutator.processed.get());
+        assertTrue("the retry signature covers the new credential: " + retry.getHeader("Signature-Input"),
+                retry.getHeader("Signature-Input").contains("\"authorization\""));
+        assertEquals("a token fetch for each attempt", 2, fetchesFor(fixture.protectedServer.url("/data")));
     }
 
     @Test
-    public void aUrlChangedByALaterAppInterceptorCallsTheCallbackAgain() throws Exception {
+    public void aUrlChangedByALaterAppInterceptorIsProcessedOnce() throws Exception {
         start();
-        RenamingMutator mutator = new RenamingMutator();
-        ApproovService.setServiceMutator(mutator);
-        OkHttpClient client = ApproovService.getOkHttpClient().newBuilder()
+        OkHttpClient client = TestClient.get().newBuilder()
                 .addInterceptor(chain -> chain.proceed(chain.request().newBuilder()
                         .url(fixture.protectedServer.url("/changed")).build()))
                 .build();
@@ -184,50 +183,70 @@ public class RebuiltAttemptMutator372Test {
         RecordedRequest recorded = take();
         assertEquals("control: the interceptor changed the URL", "/changed", recorded.getPath());
         assertRenamed("the changed request", recorded);
-        assertEquals("the callback runs on the first pass and on the rebuilt attempt", 2,
-                mutator.processed.get());
+        assertEquals("one token fetch, for the one network attempt", 1, sdk.count("fetchApproovTokenAndWait"));
+        assertEquals("the token is fetched for the changed URL", 1,
+                fetchesFor(fixture.protectedServer.url("/changed")));
     }
 
     @Test
-    public void aStaleRequestIsSentUnchangedForAMutatorThatDoesNotSupportARefresh() throws Exception {
+    public void aHeldRequestIsProcessedOnceAtSendTime() throws Exception {
         start();
-        RenamingMutator mutator = new RenamingMutator();
-        ApproovService.setServiceMutator(mutator);
-        ApproovService.setStaleProtectionRefreshPeriod(500);
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(fixture.trustingBuilder().addNetworkInterceptor(chain -> {
             if (attempts.getAndIncrement() == 0)
-                ShadowSystemClock.advanceBy(Duration.ofSeconds(2));
+                ShadowSystemClock.advanceBy(Duration.ofMillis(3500));
             return chain.proceed(chain.request());
         }));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/data"));
+        send(TestClient.get(), request("/data"));
         assertRenamed("the held request", take());
-        assertEquals("the stale refresh does not call the callback again", 1, mutator.processed.get());
-        assertEquals("the stale refresh fetches no new token", 1, sdk.count("fetchApproovTokenAndWait"));
+        assertEquals("one token fetch", 1, sdk.count("fetchApproovTokenAndWait"));
     }
 
     @Test
-    public void aSameOriginRedirectUnderCombinedDecisionsIsRenamedAndSigned() throws Exception {
+    public void aSameOriginRedirectIsRenamedAndSignedWithBothMembers() throws Exception {
         start();
-        RenamingMutator decisions = new RenamingMutator();
-        ApproovService.setServiceMutator(ApproovDefaultMessageSigning.combined(decisions));
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/next"));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        send(ApproovService.getOkHttpClient(), request("/start"));
+        send(TestClient.get(), request("/start"));
         take();
         RecordedRequest redirect = take();
         assertEquals("/next", redirect.getPath());
         assertRenamed("the redirect", redirect);
-        assertEquals("the callback of the decisions runs for each attempt", 2, decisions.processed.get());
         String signature = redirect.getHeader("Signature");
         assertNotNull("the redirect is signed", signature);
-        assertTrue(signature, signature.contains("install=:") && signature.contains("account=:"));
+        assertTrue(signature, signature.startsWith("install=:") && signature.contains(", account=:"));
         String signatureInput = redirect.getHeader("Signature-Input");
-        assertNotNull(signatureInput);
-        assertTrue("the signature covers the renamed header: " + signatureInput,
-                signatureInput.contains("\"attestation\""));
+        assertTrue(signatureInput, signatureInput.startsWith("install=(") && signatureInput.contains(", account=("));
+    }
+
+    @Test
+    public void aRedirectToAnotherProtectedOriginCarriesItsOwnToken() throws Exception {
+        TwoProtectedOrigins origins = new TwoProtectedOrigins();
+        try {
+            ApproovService.reset();
+            TestClient.reset();
+            sdk = RecordingSdk.install();
+            origins.initialize();
+            TestClient.setBuilder(origins.trustingBuilder());
+            HttpUrl target = origins.bUrl("/landing");
+            origins.a.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
+            origins.b.enqueue(new MockResponse().setBody("ok"));
+
+            send(TestClient.get(), new Request.Builder().url(origins.a.url("/start")).build());
+            RecordedRequest first = origins.a.takeRequest(5, TimeUnit.SECONDS);
+            RecordedRequest second = origins.b.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull("the redirect reached origin b", second);
+            assertEquals("the redirect fetches its token for its own URL", 1, fetchesFor(target));
+            assertEquals("SUCCESS", second.getHeader("Approov-Status"));
+            assertNotNull(second.getHeader("Approov-Token"));
+            assertNotEquals("each origin gets a token of its own", first.getHeader("Approov-Token"),
+                    second.getHeader("Approov-Token"));
+            assertNotNull("the redirect is signed", second.getHeader("Signature"));
+        } finally {
+            origins.shutdown();
+        }
     }
 }

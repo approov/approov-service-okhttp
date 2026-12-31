@@ -6,7 +6,7 @@ plugins {
 }
 
 repositories {
-    mavenCentral()
+    mavenCentral { content { excludeGroupByRegex 'io\\.approov(\\..+)?' } }
     google()
 }
 
@@ -24,7 +24,7 @@ android {
 
     buildFeatures {
         // AGP 8 disables BuildConfig generation by default; we need it to expose
-        // the service-layer version to runtime code (see APPROOV_SERVICE_VERSION below).
+        // the version of the package to runtime code (see APPROOV_SERVICE_VERSION below).
         buildConfig true
     }
 
@@ -33,7 +33,7 @@ android {
         targetSdkVersion 34
         consumerProguardFiles 'consumer-rules.pro'
 
-        // The published service-layer version, fed by CI from the release git tag
+        // The published version of the package, fed by CI from the release git tag
         // (-PapproovServiceVersion=X.Y.Z). Local/test builds get "dev". This is the
         // single source of truth for the version baked into the compiled AAR.
         def serviceVersion = (project.findProperty('approovServiceVersion') ?: 'dev')
@@ -79,9 +79,9 @@ configurations {
     }
 
     // Tink converts the SDK's DER install signature to raw r||s. It is bundled
-    // inside the AAR, relocated with its runtime dependencies under this layer's
-    // own prefix io.approov.util.okhttp, so apps that ship their own Tink,
-    // protobuf or Gson, or another Approov layer with its own relocated copy,
+    // inside the AAR, relocated with its runtime dependencies under the Java
+    // package prefix io.approov.util.okhttp of this package, so apps that ship their own Tink,
+    // protobuf or Gson, or another Approov package with its own relocated copy,
     // never see duplicate classes. The published POM therefore carries no Tink
     // dependency. The version is pinned to the other Approov Android packages' because
     // EllipticCurves sits in Tink's subtle package, which has no API stability
@@ -109,9 +109,25 @@ def relocatedTinkJar = tasks.register('relocatedTinkJar', com.github.jengelman.g
     exclude '**/module-info.class'
 }
 
+// With the Gradle property buildWithTestSdk set, the package is built against the test SDK project :approov-sdk in
+// place of the published Approov SDK, for a release line whose SDK is not on maven.approov.io yet. A release is never
+// built this way: verifyReleaseSdkVersion fails while the property is set.
+def buildWithTestSdk = project.hasProperty('buildWithTestSdk')
+if (buildWithTestSdk) {
+    if (findProject(':approov-sdk') == null)
+        throw new GradleException("buildWithTestSdk is set, but the test SDK project :approov-sdk is not there. " +
+                "Put the test SDK in the folder that settings.gradle names, or remove the property to build " +
+                "against the published Approov SDK.")
+    configurations.configureEach {
+        resolutionStrategy.dependencySubstitution {
+            substitute module('io.approov:approov-android-sdk') using project(':approov-sdk')
+        }
+    }
+}
+
 dependencies {
     implementation "com.squareup.okhttp3:okhttp:${okhttpVersion}"
-    implementation 'io.approov:approov-android-sdk:3.7.0'
+    implementation 'io.approov:approov-android-sdk:4.0.0'
     relocatedTink('com.google.crypto.tink:tink-android:1.23.0') {
         // androidx.annotation is a regular dependency of this library below
         exclude group: 'androidx.annotation'
@@ -132,12 +148,16 @@ dependencies {
     // local HTTPS server for the request-before-initialize and bypass pinning tests
     testImplementation "com.squareup.okhttp3:mockwebserver:${okhttpTestVersion}"
     testImplementation 'androidx.test:core:1.6.1'
+    // libraries that take an OkHttpClient, for the tests of a client with the Approov network interceptor only;
+    // the package itself does not depend on them, and the OkHttp version above is kept for the tests
+    testImplementation 'com.squareup.retrofit2:retrofit:3.0.0'
+    testImplementation 'com.squareup.wire:wire-grpc-client-jvm:4.9.9'
 }
 
 def releaseAar = layout.buildDirectory.file('outputs/aar/approov-service-release.aar')
 tasks.register('verifyReleaseAar') {
     group = 'verification'
-    description = 'Inspects the release AAR for required content and for bundled libraries that are not relocated under this layer.'
+    description = 'Inspects the release AAR for required content and for bundled libraries that are not relocated under the Java packages of this package.'
     dependsOn 'bundleReleaseAar'
     inputs.file(releaseAar)
     doLast {
@@ -154,24 +174,26 @@ tasks.register('verifyReleaseAar') {
             // Tink must stay shrinkable: no rule may keep its classes wholesale
             assert !(rules =~ /-keep[a-z]*\s+class\s+io\.approov\.util\.okhttp\.tink/):
                     'consumer rules keep relocated Tink classes'
+            // the Approov SDK AAR has its own consumer rules, so the package does not repeat them
+            assert !rules.contains('io.approov.sdk'): 'consumer rules name the Approov SDK'
 
             def required = [
                     'io/approov/service/okhttp/ApproovService.class',
-                    'io/approov/service/okhttp/ApproovDefaultMessageSigning.class',
+                    'io/approov/service/okhttp/ApproovMessageSigning.class',
                     'io/approov/util/okhttp/tink/subtle/EllipticCurves.class',
                     'io/approov/util/okhttp/http/sfv/Parser.class',
                     'io/approov/util/okhttp/sig/SignatureBaseBuilder.class'
             ] as Set
-            // anything bundled must be relocated under this layer's own prefix so that
-            // it cannot collide with an app's own copy or with another Approov layer
+            // anything bundled must be relocated under the Java package prefix of this package, so that
+            // it cannot collide with an app's own copy or with another Approov package
             def forbidden = [
                     'org/bouncycastle/': 'BouncyCastle',
                     'io/approov/internal/': 'the former BouncyCastle relocation',
                     'com/google/': 'unrelocated Google (Tink, protobuf, Gson, Error Prone)',
                     'javax/annotation/': 'unrelocated JSR-305',
                     'okhttp3/': 'OkHttp (a dependency, never bundled)',
-                    'com/criticalblue/': 'the Approov SDK (a dependency, never bundled)',
-                    // the pre-relocation names that other Approov Android layers ship
+                    'io/approov/sdk/': 'the Approov SDK (a dependency, never bundled)',
+                    // the pre-relocation names that other Approov Android packages ship
                     'io/approov/util/http/': 'colliding Structured Fields',
                     'io/approov/util/sig/': 'colliding message-signature',
                     'io/approov/util/universal/': 'another Approov Android package\'s relocated classes'
@@ -188,7 +210,7 @@ tasks.register('verifyReleaseAar') {
                         }
                         if (entry.name.endsWith('.class')) {
                             assert entry.name.startsWith('io/approov/service/okhttp/') || entry.name.startsWith('io/approov/util/okhttp/'):
-                                    "AAR ${jar.name} bundles class ${entry.name} outside this layer's packages"
+                                    "AAR ${jar.name} bundles class ${entry.name} outside the Java packages of this package"
                         }
                     }
                 } finally {
@@ -227,7 +249,7 @@ tasks.register('verifyPublishedPom') {
     }
 }
 
-// the Approov SDK version this layer depends on, read from its declared dependency
+// the Approov SDK version this package depends on, read from its declared dependency
 def approovSdkDependencyVersion = configurations.implementation.dependencies
         .find { (it.group == 'io.approov') && (it.name == 'approov-android-sdk') }?.version
 
@@ -240,6 +262,9 @@ tasks.register('verifyReleaseSdkVersion') {
     def gradleSdkVersion = approovSdkDependencyVersion
     inputs.file(pomFile)
     doLast {
+        if (buildWithTestSdk)
+            throw new GradleException("verifyReleaseSdkVersion: buildWithTestSdk is set, so the package is built " +
+                    "against the test SDK and cannot be released. Remove the property.")
         if (!(releaseVersion ==~ /\d+\.\d+\.\d+/))
             throw new GradleException("verifyReleaseSdkVersion: release version must be x.y.z " +
                     "(-PapproovServiceVersion), got ${releaseVersion}")
@@ -263,6 +288,14 @@ tasks.register('verifyReleaseSdkVersion') {
         if ((major > 3) || ((major == 3) && (minor >= 7))) {
             sdkVersions.each { where, version ->
                 if (version ==~ /3\.5(\..*)?/)
+                    throw new GradleException("verifyReleaseSdkVersion: release ${releaseVersion} depends on " +
+                            "Approov SDK ${version} in ${where}, older than this release line is built for")
+            }
+        }
+        // a 4.x or later release imports the SDK from io.approov.sdk, which only the SDK 4.x and later have
+        if (major >= 4) {
+            sdkVersions.each { where, version ->
+                if ((version.tokenize('.')[0] as int) < 4)
                     throw new GradleException("verifyReleaseSdkVersion: release ${releaseVersion} depends on " +
                             "Approov SDK ${version} in ${where}, older than this release line is built for")
             }

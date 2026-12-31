@@ -17,7 +17,7 @@
 
 package io.approov.service.okhttp;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 // ApproovFetchStatusException is thrown if an Approov fetch returns a status other than success.
 public class ApproovFetchStatusException extends ApproovException {

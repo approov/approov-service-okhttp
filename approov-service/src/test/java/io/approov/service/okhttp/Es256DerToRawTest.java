@@ -24,7 +24,7 @@ import java.util.Random;
  * Pins the conversion of the SDK's ASN.1 DER ES256 install signature into the
  * raw 64 byte r||s form RFC 9421 requires. A differential harness, shared with
  * the other Approov Android packages: golden
- * vectors produced by the previous BouncyCastle path (this layer's own
+ * vectors produced by the previous BouncyCastle path (this package's own
  * ASN1Integer path gave the same output for all of them), a seeded run of real
  * JDK P-256 signatures checked against the JDK's P1363 verifier, and the
  * malformed DER vectors.
@@ -49,7 +49,7 @@ public class Es256DerToRawTest {
 
     private static byte[] convertOrNull(byte[] der) {
         try {
-            return ApproovDefaultMessageSigning.es256DerToRaw(der);
+            return ApproovMessageSigning.es256DerToRaw(der);
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -94,7 +94,7 @@ public class Es256DerToRawTest {
                 String[] parts = line.split(" ");
                 byte[] der = hex(parts[0]);
                 byte[] expected = hex(parts[1]);
-                assertArrayEquals("vector " + count + ": " + parts[0], expected, ApproovDefaultMessageSigning.es256DerToRaw(der));
+                assertArrayEquals("vector " + count + ": " + parts[0], expected, ApproovMessageSigning.es256DerToRaw(der));
                 count++;
             }
         }
@@ -121,7 +121,7 @@ public class Es256DerToRawTest {
             byte[] der = derSigner.sign();
             rLengths[der[3] & 0xff]++;
 
-            byte[] raw = ApproovDefaultMessageSigning.es256DerToRaw(der);
+            byte[] raw = ApproovMessageSigning.es256DerToRaw(der);
             assertEquals(64, raw.length);
             p1363Verifier.initVerify(keyPair.getPublic());
             p1363Verifier.update(message);
@@ -154,7 +154,7 @@ public class Es256DerToRawTest {
                 {"zero r", "3006 020100 020101", referenceRaw(BigInteger.ZERO, BigInteger.ONE)},
         };
         for (Object[] v : vectors) {
-            assertArrayEquals((String) v[0], (byte[]) v[2], ApproovDefaultMessageSigning.es256DerToRaw(hex((String) v[1])));
+            assertArrayEquals((String) v[0], (byte[]) v[2], ApproovMessageSigning.es256DerToRaw(hex((String) v[1])));
         }
     }
 

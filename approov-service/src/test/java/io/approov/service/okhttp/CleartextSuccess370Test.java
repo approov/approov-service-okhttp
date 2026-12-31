@@ -19,9 +19,12 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
 
 import org.junit.After;
 import org.junit.Before;
@@ -44,11 +47,11 @@ import okhttp3.mockwebserver.RecordedRequest;
 /**
  * A request sent over plain http goes out as the app wrote it, with its
  * placeholders and no Approov header, even when its token fetch returns SUCCESS,
- * under every mutator: CLOSE_FAILURE, ALWAYS_PROCEED, DEFAULT and a custom mutator
- * that accepts every substitution. No secure string is fetched and the
- * substitution hooks are not consulted. The mini SDK answers BAD_URL for every http URL, so
- * the SDK hook fetches the token for the https form of the URL, standing in for
- * an SDK that answers SUCCESS for a cleartext URL.
+ * with message signing on or off, whatever the status. No secure string is
+ * fetched, and the request decider of the app is never called for it. The mini
+ * SDK answers BAD_URL for every http URL, so the SDK hook
+ * fetches the token for the https form of the URL, standing in for an SDK that
+ * answers SUCCESS for a cleartext URL.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -60,43 +63,14 @@ public class CleartextSuccess370Test {
     private MockWebServer cleartext;
     private RecordingSdk sdk;
 
-    // the number of substitution hook calls made to the accepting mutator
-    private final AtomicInteger substitutionHooks = new AtomicInteger();
-
-    // a custom mutator that proceeds on every token fetch and accepts every substitution
-    private final ApproovServiceMutator acceptEverything = new ApproovServiceMutator() {
-        @Override
-        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url) {
-            return true;
-        }
-
-        @Override
-        public boolean handleInterceptorHeaderSubstitutionResult(Approov.TokenFetchResult approovResults,
-                String header) {
-            substitutionHooks.incrementAndGet();
-            return true;
-        }
-
-        @Override
-        public boolean handleInterceptorQueryParamSubstitutionResult(Approov.TokenFetchResult approovResults,
-                String queryKey) {
-            substitutionHooks.incrementAndGet();
-            return true;
-        }
-
-        @Override
-        public String toString() {
-            return "accept every substitution";
-        }
-    };
-
     @Before
     public void setUp() throws Exception {
-        // localhost is an Approov API domain; the pinning interceptor never blocks a cleartext connection
+        // localhost is an Approov API domain; the pin check never blocks a cleartext connection
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         cleartext = new MockWebServer();
         cleartext.start(InetAddress.getByName("localhost"), 0);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
         sdk = new RecordingSdk() {
             @Override
@@ -107,7 +81,7 @@ public class CleartextSuccess370Test {
         RecordingSdk.install(sdk);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -115,21 +89,20 @@ public class CleartextSuccess370Test {
         cleartext.shutdown();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
     @Test
-    public void aCleartextSuccessKeepsItsPlaceholdersUnderEveryMutator() throws Exception {
-        ApproovServiceMutator[] mutators = {ApproovServiceMutator.CLOSE_FAILURE,
-            ApproovServiceMutator.ALWAYS_PROCEED, ApproovServiceMutator.DEFAULT, acceptEverything};
-        for (ApproovServiceMutator mutator : mutators) {
-            ApproovService.setServiceMutator(mutator);
-            String what = String.valueOf(mutator);
+    public void aCleartextSuccessKeepsItsPlaceholders() throws Exception {
+        for (boolean signing : new boolean[] {true, false}) {
+            ApproovService.setMessageSigningEnabled(signing);
+            String what = "signing " + signing;
             cleartext.enqueue(new MockResponse().setBody("ok"));
             HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
             int secureStringFetches = sdk.count("fetchSecureStringAndWait");
             int tokenFetches = sdk.count("fetchApproovTokenAndWait");
-            try (Response response = ApproovService.getOkHttpClient().newCall(
+            try (Response response = TestClient.get().newCall(
                     new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
                 assertEquals(what, 200, response.code());
             }
@@ -141,8 +114,34 @@ public class CleartextSuccess370Test {
             assertFalse(what + ": secret on the wire", recorded.getRequestLine().contains(SECRET));
             assertEquals(what + ": secure string fetched", secureStringFetches,
                     sdk.count("fetchSecureStringAndWait"));
-            assertTrue(what + ": the token was not fetched", sdk.count("fetchApproovTokenAndWait") > tokenFetches);
+            assertTrue(what + ": the token was not fetched",
+                    sdk.count("fetchApproovTokenAndWait") > tokenFetches);
         }
-        assertEquals("substitution hooks consulted", 0, substitutionHooks.get());
+    }
+
+    @Test
+    public void aCleartextRequestToAListedHostIsSentAsWrittenAndNeverDecided() throws Exception {
+        // a request decider that stops every request it is asked about is never asked about a cleartext request
+        AtomicInteger decisions = new AtomicInteger();
+        ApproovService.setRequestDecider(outcome -> {
+            decisions.incrementAndGet();
+            return ApproovDecision.FAIL;
+        });
+        for (String status : new String[] {"SUCCESS", "NO_NETWORK", "INTERNAL_ERROR"}) {
+            if (!"SUCCESS".equals(status))
+                AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
+                        + " \"response\": {\"status\": \"" + status + "\"}}");
+            cleartext.enqueue(new MockResponse().setBody("ok"));
+            HttpUrl url = cleartext.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
+            try (Response response = TestClient.get().newCall(
+                    new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
+                assertEquals(status, 200, response.code());
+            }
+            RecordedRequest recorded = cleartext.takeRequest(5, TimeUnit.SECONDS);
+            LocalHttpsFixture.assertNoApproovHeaders(recorded);
+            assertEquals(status + ": the placeholder stays", PLACEHOLDER, recorded.getHeader("Api-Key"));
+        }
+        assertEquals("no secure string is fetched", 0, sdk.count("fetchSecureStringAndWait"));
+        assertEquals("the request decider is never called", 0, decisions.get());
     }
 }

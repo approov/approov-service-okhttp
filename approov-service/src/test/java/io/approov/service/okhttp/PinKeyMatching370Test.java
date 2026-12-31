@@ -22,7 +22,7 @@ import static org.junit.Assert.assertThrows;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -55,7 +55,7 @@ import okhttp3.tls.HeldCertificate;
  * domain, so the SDK can deliver a pin key such as "API.Example.COM" for requests
  * to api.example.com, which must be pinned by it. The pin keys reach OkHttp's
  * CertificatePinner, which compares the host
- * strings as given, so the layer normalizes both sides.
+ * strings as given, so the package normalizes both sides.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -68,49 +68,53 @@ public class PinKeyMatching370Test {
     @Before
     public void setUp() {
         ApproovService.reset();
+        TestClient.reset();
         certificate = new HeldCertificate.Builder().commonName(HOST).addSubjectAlternativeName(HOST).build();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.reset();
     }
 
     // protection enabled with the given entries in the SDK's public-key-sha256 pins
-    private ApproovPinningInterceptor protect(String pinEntries) {
+    private ApproovPins protect(String pinEntries) {
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"keys\", \"cases\": {\"keys\": {"
                 + "\"protectedDomains\": [\"" + HOST + "\"],"
                 + "\"pins\": {\"public-key-sha256\": {" + pinEntries + "}}}}}");
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), LocalHttpsFixture.CONFIG);
-        return new ApproovPinningInterceptor();
+        return new ApproovPins();
     }
 
     private String pin() {
         return CertificatePinner.pin(certificate.certificate()).substring("sha256/".length());
     }
 
-    private int check(ApproovPinningInterceptor interceptor, String host) throws Exception {
+    private int check(ApproovPins interceptor, String host) throws Exception {
         Handshake handshake = Handshake.get(TlsVersion.TLS_1_3, CipherSuite.TLS_AES_128_GCM_SHA256,
                 Collections.singletonList(certificate.certificate()), Collections.emptyList());
-        return interceptor.intercept(
-                new TestChain(new Request.Builder().url("https://" + host + "/v1/data").build(), handshake)).code();
+        TestChain chain = new TestChain(new Request.Builder().url("https://" + host + "/v1/data").build(), handshake);
+        interceptor.check(chain, chain.request());
+        return chain.proceed(chain.request()).code();
     }
 
     @Test
     public void aMixedCasePinKeyPinsItsLowerCaseHost() throws Exception {
         assertEquals(200, check(protect("\"" + MIXED_KEY + "\": [\"" + pin() + "\"]"), HOST));
         ApproovService.reset();
-        ApproovPinningInterceptor wrong = protect("\"" + MIXED_KEY + "\": [\"" + LocalHttpsFixture.WRONG_PIN + "\"]");
+        TestClient.reset();
+        ApproovPins wrong = protect("\"" + MIXED_KEY + "\": [\"" + LocalHttpsFixture.WRONG_PIN + "\"]");
         assertThrows("the mixed-case key pins the host", SSLPeerUnverifiedException.class, () -> check(wrong, HOST));
         assertThrows(SSLPeerUnverifiedException.class, () -> check(wrong, "Api.Example.Com"));
     }
 
     @Test
     public void aMixedCaseKeyWithNoPinsFallsBackToTheManagedTrustRoots() throws Exception {
-        ApproovPinningInterceptor interceptor = protect("\"" + MIXED_KEY + "\": [], \"*\": [\""
+        ApproovPins interceptor = protect("\"" + MIXED_KEY + "\": [], \"*\": [\""
                 + LocalHttpsFixture.WRONG_PIN + "\"]");
         assertThrows("pinned to the mismatching managed trust root", SSLPeerUnverifiedException.class,
                 () -> check(interceptor, HOST));
@@ -118,14 +122,14 @@ public class PinKeyMatching370Test {
 
     @Test
     public void aPinKeyWithATrailingDotPinsItsHost() throws Exception {
-        ApproovPinningInterceptor interceptor = protect("\"" + MIXED_KEY + ".\": [\""
+        ApproovPins interceptor = protect("\"" + MIXED_KEY + ".\": [\""
                 + LocalHttpsFixture.WRONG_PIN + "\"]");
         assertThrows("one trailing dot ignored", SSLPeerUnverifiedException.class, () -> check(interceptor, HOST));
     }
 
     @Test
     public void aHostWithATrailingDotIsPinnedByItsKey() throws Exception {
-        ApproovPinningInterceptor interceptor = protect("\"" + MIXED_KEY + "\": [\""
+        ApproovPins interceptor = protect("\"" + MIXED_KEY + "\": [\""
                 + LocalHttpsFixture.WRONG_PIN + "\"]");
         assertThrows("one trailing dot ignored", SSLPeerUnverifiedException.class,
                 () -> check(interceptor, HOST + "."));

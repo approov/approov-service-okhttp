@@ -21,7 +21,7 @@ import android.util.Log;
 
 import okhttp3.HttpUrl;
 
-// ApproovLog writes all the service layer logging, gated by the level set with ApproovService.setLoggingLevel
+// ApproovLog writes all the logging of the package, gated by the level set with ApproovService.setLoggingLevel
 final class ApproovLog {
     // the tag whose platform debug setting raises the level to DEBUG
     static final String SUPPORT_TAG = "ApproovService";

@@ -21,7 +21,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import org.junit.After;
 import org.junit.Before;
@@ -54,8 +54,8 @@ import okhttp3.mockwebserver.RecordedRequest;
  * including when two requests bind different values (an OAuth refresh with
  * requests carrying the old and the new token in flight). Setting the value and
  * fetching are one step for bound
- * requests, on the first attempt and on every reapplication (stale refresh,
- * redirect, authenticator retry); requests without a binding value still fetch
+ * requests, on the first attempt and on every reapplication (redirect,
+ * authenticator retry); requests without a binding value still fetch
  * concurrently.
  *
  * The SDK here is a hook whose fetch waits for both requests to set their value
@@ -75,6 +75,7 @@ public class TokenBindingAtomicity370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new RecordingSdk() {
             @Override
             public void setDataHashInToken(String data) {
@@ -109,13 +110,14 @@ public class TokenBindingAtomicity370Test {
             }
         });
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -174,23 +176,23 @@ public class TokenBindingAtomicity370Test {
     public void eachRequestCarriesATokenBoundToItsOwnValue() throws Exception {
         ApproovService.setBindingHeader("Authorization");
         gate = new CountDownLatch(2);
-        Map<String, String> tokens = sendConcurrently(ApproovService.getOkHttpClient(), "Bearer old", "Bearer new");
+        Map<String, String> tokens = sendConcurrently(TestClient.get(), "Bearer old", "Bearer new");
         assertEquals("pay=Bearer old", tokens.get("Bearer old"));
         assertEquals("pay=Bearer new", tokens.get("Bearer new"));
     }
 
     @Test
-    public void aStaleRefreshBindsAndFetchesAtomicallyToo() throws Exception {
+    public void aHeldRequestBindsAndFetchesAtomicallyToo() throws Exception {
         ApproovService.setBindingHeader("Authorization");
-        // every attempt is held past the refresh period, so the token on the wire
-        // is the one the network layer fetched again
+        // every attempt is held for 10 seconds, so the token on the wire
+        // is the one fetched at send time, after the hold
         Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
             return chain.proceed(chain.request());
         };
-        OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
+        OkHttpClient.Builder builder = TestClient.get().newBuilder();
         builder.networkInterceptors().add(0, hold);
-        gate = new CountDownLatch(4);
+        gate = new CountDownLatch(2);
         Map<String, String> tokens = sendConcurrently(builder.build(), "Bearer old", "Bearer new");
         assertEquals("pay=Bearer old", tokens.get("Bearer old"));
         assertEquals("pay=Bearer new", tokens.get("Bearer new"));
@@ -215,7 +217,7 @@ public class TokenBindingAtomicity370Test {
                 return success("unbound-" + bothInside.getCount());
             }
         });
-        sendConcurrently(ApproovService.getOkHttpClient(), null, null);
+        sendConcurrently(TestClient.get(), null, null);
         assertEquals("the unbound fetches overlapped", 0, bothInside.getCount());
     }
 
@@ -223,7 +225,7 @@ public class TokenBindingAtomicity370Test {
     public void control_boundRequestsAreSerialized() throws Exception {
         ApproovService.setBindingHeader("Authorization");
         gate = null;
-        sendConcurrently(ApproovService.getOkHttpClient(), "Bearer a", "Bearer b", "Bearer c");
+        sendConcurrently(TestClient.get(), "Bearer a", "Bearer b", "Bearer c");
         assertTrue("bound fetches overlapped: " + maxConcurrentFetches.get(), maxConcurrentFetches.get() <= 1);
     }
 }

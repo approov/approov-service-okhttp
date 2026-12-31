@@ -22,8 +22,8 @@ import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import java.net.InetAddress;
 
@@ -44,7 +44,7 @@ import static org.junit.Assert.assertNull;
 final class LocalHttpsFixture {
     static final String CONFIG = "#test-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
     static final String WRONG_PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-    // the headers the layer may add, and the removed status header so that it never reappears
+    // the headers the package may add to a request, none of which an untouched request carries
     static final String[] APPROOV_HEADERS = {
             "Approov-Token", "Approov-TraceID", "Approov-Status",
             "Signature", "Signature-Input", "Content-Digest"
@@ -76,9 +76,9 @@ final class LocalHttpsFixture {
     }
 
     /**
-     * Initializes the SDK directly, as another Approov layer or caller in the
+     * Initializes the SDK directly, as another Approov package or caller in the
      * process would, so that it is initialized and returns the scenario's pins
-     * while this layer may not be.
+     * while this package may not be.
      */
     void initializeSdkElsewhere() {
         Approov.initialize(context, CONFIG, "auto", null);

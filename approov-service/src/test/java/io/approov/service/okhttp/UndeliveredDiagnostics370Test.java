@@ -21,7 +21,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -41,7 +41,7 @@ import okhttp3.Response;
 import okhttp3.mockwebserver.MockResponse;
 
 /**
- * When the layer does not deliver a secure string (any secure
+ * When the package does not deliver a secure string (any secure
  * string status other than SUCCESS, or a channel that allows no secrets) or lets a
  * request proceed on a token fetch failure, it logs at DEBUG only: the header or
  * query parameter name (never a value, placeholder or secret), the fetch status,
@@ -62,17 +62,18 @@ public class UndeliveredDiagnostics370Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private void send(String operation, String status) throws Exception {
@@ -82,7 +83,7 @@ public class UndeliveredDiagnostics370Test {
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -124,22 +125,16 @@ public class UndeliveredDiagnostics370Test {
     @Test
     public void aTokenFailureIsLoggedAtDebugWithItsArcAndReasons() throws Exception {
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        send("fetchApproovToken", "REJECTED");
+        send("fetchApproovToken", "INTERNAL_ERROR");
         List<ShadowLog.LogItem> lines = diagnostics();
         // the request proceeding on the failure
-        assertDebugLine(lines, "Approov token fetch for localhost: REJECTED", ARC, REASONS,
-                "proceeding with an empty token header");
+        assertDebugLine(lines, "Approov token fetch for localhost: INTERNAL_ERROR", ARC, REASONS,
+                "proceeding without a token header");
         // the secure strings the failure channel does not deliver, by name
-        assertDebugLine(lines, "header Api-Key", "token fetch status REJECTED", ARC, REASONS);
-        assertDebugLine(lines, "query parameter key", "token fetch status REJECTED", ARC, REASONS);
+        assertDebugLine(lines, "header Api-Key", "token fetch status INTERNAL_ERROR", ARC, REASONS);
+        assertDebugLine(lines, "query parameter key", "token fetch status INTERNAL_ERROR", ARC, REASONS);
         for (ShadowLog.LogItem item : lines)
             assertEquals(item.msg, android.util.Log.DEBUG, item.type);
-
-        // with the status used in the token header the line says so
-        ApproovService.setUseApproovStatusIfNoToken(true);
-        send("fetchApproovToken", "REJECTED");
-        assertDebugLine(diagnostics(), "Approov token fetch for localhost: REJECTED", ARC, REASONS,
-                "proceeding with the status in the token header");
     }
 
     @Test
@@ -148,7 +143,7 @@ public class UndeliveredDiagnostics370Test {
         send("fetchSecureString", "REJECTED");
         List<ShadowLog.LogItem> lines = diagnostics();
         assertDebugLine(lines, "header Api-Key", "secure string fetch status REJECTED", ARC, REASONS,
-                "status sent in its place");
+                "placeholder left");
         for (ShadowLog.LogItem item : lines)
             assertEquals(item.msg, android.util.Log.DEBUG, item.type);
     }
@@ -161,7 +156,7 @@ public class UndeliveredDiagnostics370Test {
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.otherUrl("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build();
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).header("Api-Key", PLACEHOLDER).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -174,49 +169,42 @@ public class UndeliveredDiagnostics370Test {
 
     @Test
     public void aTokenFailureSentWithNoApproovHeaderIsLoggedAtDebug() throws Exception {
-        // a custom mutator that lets a failure proceed with no Approov header at all
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorFetchTokenResult(com.criticalblue.approovsdk.Approov.TokenFetchResult
-                    approovResults, String url) {
-                return approovResults.getStatus() == com.criticalblue.approovsdk.Approov.TokenFetchStatus.SUCCESS;
-            }
-        });
+        // a request whose URL the SDK reports as BAD_URL proceeds with no Approov header at all
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
-        send("fetchApproovToken", "REJECTED");
-        assertDebugLine(diagnostics(), "Approov token fetch for localhost: REJECTED", ARC, REASONS,
-                "proceeding with no Approov header");
+        send("fetchApproovToken", "BAD_URL");
+        assertDebugLine(diagnostics(), "Approov token fetch for localhost: BAD_URL", ARC, REASONS,
+                "proceeding untouched");
     }
 
     @Test
-    public void anAbortIgnoredForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
-        // CLOSE_FAILURE throws for REJECTED, which is ignored for a host that is not an Approov API domain
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
+    public void aFailureForAHostNotInThePinSetIsLoggedAtDebug() throws Exception {
+        // a request decider is not called for a failure for a host that is not an Approov API domain
+        ApproovService.setRequestDecider(outcome -> ApproovDecision.FAIL);
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\": \"fetchApproovToken\","
-                + " \"response\": {\"status\": \"REJECTED\"}}");
+                + " \"response\": {\"status\": \"INTERNAL_ERROR\"}}");
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
         ShadowLog.reset();
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.otherUrl("/data")).build()).execute()) {
             assertEquals(200, response.code());
         }
         boolean logged = false;
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
-            if (item.msg.equals("handleInterceptorFetchTokenResult: abort ignored for 127.0.0.1, "
-                    + "not an Approov API domain")) {
+            if (item.msg.startsWith("Approov token fetch for 127.0.0.1: INTERNAL_ERROR")
+                    && item.msg.endsWith("not an Approov API domain, proceeding untouched")) {
                 assertEquals("logged above DEBUG: " + item.msg, android.util.Log.DEBUG, item.type);
                 logged = true;
             }
         }
-        assertTrue("no DEBUG line for the ignored abort", logged);
+        assertTrue("no DEBUG line for the request sent untouched", logged);
     }
 
     @Test
     public void nothingIsLoggedAtInfo() throws Exception {
         // INFO is the default level
         ApproovService.setLoggingLevel(ApproovLogLevel.INFO);
-        send("fetchApproovToken", "REJECTED");
+        send("fetchApproovToken", "INTERNAL_ERROR");
         assertTrue("logged at INFO: " + messages(diagnostics()), diagnostics().isEmpty());
         assertNoLineNaming("Api-Key");
         send("fetchSecureString", "REJECTED");
@@ -233,12 +221,12 @@ public class UndeliveredDiagnostics370Test {
         TwoOriginFixture cleartext = new TwoOriginFixture(false, PLACEHOLDER, SECRET);
         try {
             ApproovService.reset();
+            TestClient.reset();
             cleartext.initialize();
             ApproovService.addSubstitutionHeader("Api-Key", null);
-            ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
             cleartext.otherServer.enqueue(new MockResponse().setBody("ok"));
             ShadowLog.reset();
-            try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder()
+            try (Response response = TestClient.get().newCall(new Request.Builder()
                     .url(cleartext.otherUrl("/data")).header("Api-Key", PLACEHOLDER).build()).execute()) {
                 assertEquals(200, response.code());
             }

@@ -48,7 +48,7 @@ import okhttp3.mockwebserver.MockResponse;
  * ApproovService.setLoggingLevel, matching the other Approov packages: ERROR writes
  * errors, WARNING adds warnings, INFO (the default) adds information and DEBUG
  * adds debug lines, the loggable token of each request among them. OFF writes
- * nothing from the layer, errors included. The level is configuration, so
+ * nothing from the package, errors included. The level is configuration, so
  * initialize never resets it. Debug logging enabled for the
  * ApproovService tag (adb shell setprop log.tag.ApproovService DEBUG, which
  * ShadowLog.setLoggable stands in for) raises any level but OFF to DEBUG, so
@@ -58,8 +58,8 @@ import okhttp3.mockwebserver.MockResponse;
 @Config(manifest = Config.NONE)
 public class LoggingLevel370Test {
     private static final Set<String> LAYER_TAGS = new HashSet<>(Arrays.asList(
-            "ApproovService", "ApproovTokenInterceptor", "ApproovFreshness",
-            "ApproovPinningInterceptor", "ApproovMsgSign"));
+            "ApproovService", "ApproovInterceptor",
+            "ApproovPins", "ApproovMsgSign"));
 
     // a distinctive line logged at each level, and the call that logs it
     private static final String ERROR_LINE = "getDeviceID: SDK not initialized";
@@ -76,6 +76,7 @@ public class LoggingLevel370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -83,6 +84,7 @@ public class LoggingLevel370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -107,7 +109,7 @@ public class LoggingLevel370Test {
     // initialization), a debug line, then an information line (bypass mode
     // initialization)
     private void logOneLineAtEachLevel() {
-        ApproovService.getOkHttpClient();
+        ApproovService.networkInterceptor();
         assertThrows(ApproovException.class, ApproovService::getDeviceID);
         ApproovService.setTokenHeader("Probe-Token", "");
         ApproovService.initialize(fixture.context, "");
@@ -125,7 +127,7 @@ public class LoggingLevel370Test {
     // returns the token lines logged for it
     private List<String> tokenLinesForAProtectedRequest(boolean debugTag) throws Exception {
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         fixture.server.enqueue(new MockResponse().setBody("ok"));
         HttpUrl url = fixture.server.url("/v1/items").newBuilder()
                 .username(USER).password("pw")
@@ -135,7 +137,7 @@ public class LoggingLevel370Test {
         ShadowLog.reset();
         if (debugTag)
             ShadowLog.setLoggable("ApproovService", Log.DEBUG);
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(url).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -154,6 +156,7 @@ public class LoggingLevel370Test {
     public void eachLevelLogsItsOwnLinesAndThoseOfTheLevelsBefore() {
         for (ApproovLogLevel level : ApproovLogLevel.values()) {
             ApproovService.reset();
+            TestClient.reset();
             ShadowLog.reset();
             ApproovService.setLoggingLevel(level);
             logOneLineAtEachLevel();
@@ -172,7 +175,7 @@ public class LoggingLevel370Test {
     public void offLogsNothingFromTheLayer() {
         ApproovService.setLoggingLevel(ApproovLogLevel.OFF);
         logOneLineAtEachLevel();
-        assertEquals("layer lines at OFF: " + layerLogs().size(), 0, layerLogs().size());
+        assertEquals("package lines at OFF: " + layerLogs().size(), 0, layerLogs().size());
     }
 
     @Test
@@ -195,6 +198,7 @@ public class LoggingLevel370Test {
     public void debugLoggingForTheTagEnablesDebugLinesAtAnyLevelButOff() throws Exception {
         for (ApproovLogLevel level : ApproovLogLevel.values()) {
             ApproovService.reset();
+            TestClient.reset();
             ShadowLog.reset();
             ShadowLog.setLoggable("ApproovService", Log.DEBUG);
             ApproovService.setLoggingLevel(level);
@@ -204,6 +208,7 @@ public class LoggingLevel370Test {
         }
         // and the loggable token, at the default level
         ApproovService.reset();
+        TestClient.reset();
         assertEquals(1, tokenLinesForAProtectedRequest(true).size());
     }
 
@@ -211,7 +216,7 @@ public class LoggingLevel370Test {
     public void debugLoggingForTheTagDoesNotOverrideOff() throws Exception {
         ApproovService.setLoggingLevel(ApproovLogLevel.OFF);
         assertEquals(new ArrayList<String>(), tokenLinesForAProtectedRequest(true));
-        assertEquals("layer lines at OFF", 0, layerLogs().size());
+        assertEquals("package lines at OFF", 0, layerLogs().size());
     }
 
     @Test
@@ -220,11 +225,12 @@ public class LoggingLevel370Test {
         ApproovService.setLoggingLevel(ApproovLogLevel.OFF);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         ApproovService.setTokenHeader("Probe-Token", "");
-        ApproovService.getOkHttpClient();
-        assertEquals("layer lines at OFF across initialize", 0, layerLogs().size());
+        TestClient.get();
+        assertEquals("package lines at OFF across initialize", 0, layerLogs().size());
 
         // DEBUG before initialize: debug lines still logged after it
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
@@ -233,9 +239,9 @@ public class LoggingLevel370Test {
     }
 
     @Test
-    public void aNullLevelIsRejectedAndLeavesTheLevelUnchanged() {
+    public void aNullLevelIsIgnoredAndLeavesTheLevelUnchanged() {
         ApproovService.setLoggingLevel(ApproovLogLevel.ERROR);
-        assertThrows(IllegalArgumentException.class, () -> ApproovService.setLoggingLevel(null));
+        ApproovService.setLoggingLevel(null);
         logOneLineAtEachLevel();
         assertLevelsLogged("ERROR kept", true, false, false, false);
     }

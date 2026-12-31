@@ -13,6 +13,7 @@ public class GatingTest {
     @After
     public void resetApproovServiceState() {
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @Test
@@ -27,17 +28,30 @@ public class GatingTest {
     }
 
     @Test
-    public void testGetOkHttpClientBeforeInitialization() {
-        // the client is available before initialize and its
-        // requests go out without Approov processing until protection is enabled
-        assertNotNull(ApproovService.getOkHttpClient());
-        assertSame(ApproovService.getOkHttpClient(), ApproovService.getOkHttpClient());
+    public void testNetworkInterceptorBeforeInitialization() {
+        // the interceptor is available before initialize, with one warning, and its requests go out without
+        // Approov processing until protection is enabled
+        org.robolectric.shadows.ShadowLog.reset();
+        assertNotNull(ApproovService.networkInterceptor());
+        int warnings = 0;
+        for (org.robolectric.shadows.ShadowLog.LogItem item : org.robolectric.shadows.ShadowLog.getLogs()) {
+            if ((item.type == android.util.Log.WARN) && item.msg.contains("networkInterceptor"))
+                warnings++;
+        }
+        assertEquals("one warning", 1, warnings);
+
+        // no warning after initialize
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
+        org.robolectric.shadows.ShadowLog.reset();
+        assertNotNull(ApproovService.networkInterceptor());
+        for (org.robolectric.shadows.ShadowLog.LogItem item : org.robolectric.shadows.ShadowLog.getLogs())
+            assertFalse(item.msg, (item.type == android.util.Log.WARN) && item.msg.contains("networkInterceptor"));
     }
 
     @Test
     public void testGetOkHttpClientWithEmptyConfig() {
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
-        assertNotNull(ApproovService.getOkHttpClient());
+        assertNotNull(TestClient.get());
     }
 
     @Test
@@ -49,17 +63,14 @@ public class GatingTest {
 
     @Test
     public void testGetMethodsBeforeInitialization() {
-        // the substitution and exclusion maps cannot be read before initialize, as initialize resets them
-        for (Runnable getter : new Runnable[] {ApproovService::getSubstitutionHeaders,
-                ApproovService::getSubstitutionQueryParams, ApproovService::getExclusionURLRegexs}) {
-            try {
-                getter.run();
-                fail("Expected IllegalStateException before initialize");
-            } catch (IllegalStateException e) {
-                assertEquals("ApproovService is not initialized", e.getMessage());
-            }
-        }
+        // the substitution and exclusion maps can be read before initialize, which keeps them
+        assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
+        assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
+        assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());
+        ApproovService.addExclusionURLRegex("^https://before\\.example\\.com/");
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
+        assertEquals("kept by initialize", 1, ApproovService.getExclusionURLRegexs().size());
+        ApproovService.removeExclusionURLRegex("^https://before\\.example\\.com/");
         assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
         assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
         assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());

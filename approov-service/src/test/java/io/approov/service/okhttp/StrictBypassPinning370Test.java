@@ -23,7 +23,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import org.junit.After;
 import org.junit.Before;
@@ -44,7 +44,7 @@ import okhttp3.mockwebserver.MockResponse;
 
 /**
  * Bypass mode is honoured strictly: while Approov protection is not enabled,
- * before initialize or in bypass mode, the layer applies no Approov pinning at
+ * before initialize or in bypass mode, the package applies no Approov pinning at
  * all and never asks the SDK for pins, even when another caller has initialized
  * the SDK and it returns pins for the host; only OS trust applies. Once
  * protection is enabled the pins are enforced.
@@ -63,14 +63,16 @@ public class StrictBypassPinning370Test {
         assertEquals(Collections.singletonList(LocalHttpsFixture.WRONG_PIN),
                 Approov.getPins("public-key-sha256").get("localhost"));
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -85,7 +87,7 @@ public class StrictBypassPinning370Test {
 
     @Test
     public void connectsOnOsTrustBeforeInitializeWithoutReadingPins() throws Exception {
-        sendAndExpectDelivered(ApproovService.getOkHttpClient());
+        sendAndExpectDelivered(TestClient.get());
 
         assertEquals(1, fixture.server.getRequestCount());
         assertEquals(0, sdk.count("getPins"));
@@ -96,10 +98,9 @@ public class StrictBypassPinning370Test {
     public void connectsOnOsTrustInBypassModeWithoutReadingPins() throws Exception {
         ApproovService.initialize(fixture.context, "");
         assertFalse(ApproovService.isApproovProtectionEnabled());
-        // bypass mode resets the configuration, so the builder is set again
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
 
-        sendAndExpectDelivered(ApproovService.getOkHttpClient());
+        sendAndExpectDelivered(TestClient.get());
 
         assertEquals(1, fixture.server.getRequestCount());
         assertEquals(Collections.<String>emptyList(), sdk.snapshot());
@@ -107,7 +108,7 @@ public class StrictBypassPinning370Test {
 
     @Test
     public void thePinnerHoldsNoPinsWhileProtectionIsNotEnabled() throws Exception {
-        ApproovService.getOkHttpClient();
+        TestClient.get();
         ApproovService.rebuildPins();
         assertTrue(ApproovService.getCertificatePinner().getPins().isEmpty());
         ApproovService.initialize(fixture.context, "");
@@ -118,7 +119,7 @@ public class StrictBypassPinning370Test {
 
     @Test
     public void enforcesThePinsOnceProtected() throws Exception {
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         sendAndExpectDelivered(client);
 
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);

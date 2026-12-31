@@ -20,9 +20,9 @@ package io.approov.service.okhttp;
 
 import android.content.Context;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.approovsdk.MiniSdkCallHook;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.sdk.MockSdkCallHook;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -30,14 +30,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A mini-sdk call hook that records every Approov SDK call the layer makes, as
+ * A mini-sdk call hook that records every Approov SDK call the package makes, as
  * "method" or "method:argument", and then lets the mini-sdk answer it, so that a
- * test can assert both what reached the SDK and how the layer behaved on its
+ * test can assert both what reached the SDK and how the package behaved on its
  * answer. A test overrides a method to answer a call itself; super runs the
  * mini-sdk with the arguments it is given. Install with install() and remove with
  * uninstall(), which every test class that installs one calls when it finishes.
  */
-class RecordingSdk implements MiniSdkCallHook {
+class RecordingSdk implements MockSdkCallHook {
     // the mini-sdk's handling of the call this thread is in
     private final ThreadLocal<Call> current = new ThreadLocal<>();
 

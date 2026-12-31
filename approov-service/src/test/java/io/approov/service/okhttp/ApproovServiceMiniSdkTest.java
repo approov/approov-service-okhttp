@@ -2,7 +2,7 @@ package io.approov.service.okhttp;
  
 import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 import okhttp3.CertificatePinner;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -29,14 +29,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
  
 import static org.junit.Assert.*;
 
 /**
- * Integration tests for the ApproovService OkHttp service layer, run against the
+ * Integration tests for the ApproovService OkHttp package, run against the
  * mini-SDK. Tests are grouped by area: initialization, request processing and
- * token behaviors, service mutators, pinning, message signing, and secure strings.
+ * token behaviors, the request decider, pinning, message signing, and secure strings.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -50,14 +50,16 @@ public class ApproovServiceMiniSdkTest {
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         // reset also clears what initialize keeps (the logging level, the pinning
-        // interceptor), so each test starts from a clean layer state
+        // interceptor), so each test starts from a clean package state
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, validInitialConfig);
     }
  
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -70,13 +72,13 @@ public class ApproovServiceMiniSdkTest {
      *
      * Re-initialize with the same config string should not fail (platform SDK returns false).
      * Re-initialize with a different config string should fail: the platform SDK throws
-     * IllegalStateException which is re-thrown by the service layer.
-     * A failure preserves the prior operating state: the service layer remains
+     * IllegalStateException which is re-thrown by the package.
+     * A failure preserves the prior operating state: the package remains
      * initialized and Approov-enabled.
      */
     @Test
     public void testInitializeIgnoresSameConfigAndRejectsDifferentConfig() {
-        // Re-init with same config: SDK returns false, service layer logs and continues
+        // Re-init with same config: SDK returns false, package logs and continues
         ApproovService.initialize(context, validInitialConfig);
 
         // Re-init with different config: platform SDK throws IllegalStateException
@@ -95,7 +97,7 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Empty Configuration (Valid Comment) / Empty Configuration (Empty Comment)
      *
-     * Initializing with an empty config should keep the service layer initialized
+     * Initializing with an empty config should keep the package initialized
      * while making the returned client behave like a plain OkHttp client with no
      * Approov mutations.
      */
@@ -106,11 +108,12 @@ public class ApproovServiceMiniSdkTest {
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("empty-config"),
             "\"protectedDomains\": [\"" + getTargetHost() + "\"]"));
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, "");
 
         assertTrue(ApproovService.isApproovServiceEnabled());
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder()
             .url(getTargetURL())
             .build();
@@ -136,9 +139,10 @@ public class ApproovServiceMiniSdkTest {
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("empty-then-valid"),
             "\"protectedDomains\": [\"" + getTargetHost() + "\"]"));
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(context, "");
 
-        OkHttpClient plainClient = ApproovService.getOkHttpClient();
+        OkHttpClient plainClient = TestClient.get();
         try (Response response = plainClient.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertTrue(response.isSuccessful());
             JSONObject reply = new JSONObject(response.body().string());
@@ -154,7 +158,7 @@ public class ApproovServiceMiniSdkTest {
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertTrue(ApproovService.isApproovProtectionEnabled());
 
-        OkHttpClient protectedClient = ApproovService.getOkHttpClient();
+        OkHttpClient protectedClient = TestClient.get();
         try (Response response = protectedClient.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertTrue(response.isSuccessful());
             JSONObject reply = new JSONObject(response.body().string());
@@ -165,17 +169,6 @@ public class ApproovServiceMiniSdkTest {
     // ==================================================================================
     // SECTION 2: Request Processing & Token Behaviors
     // ==================================================================================
-
-    /**
-     * Precheck Evaluation
-     *
-     * A call to precheck() should trigger a secure string fetch and evaluate
-     * UNKNOWN_KEY as a success path.
-     */
-    @Test
-    public void testPrecheckTreatsUnknownKeyAsSuccess() throws ApproovException {
-        ApproovService.precheck();
-    }
 
     /**
      * Supporting test
@@ -190,7 +183,7 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Protected Request Processing / Token Binding Hash
      *
-     * A protected request is processed and modified by the service layer.
+     * A protected request is processed and modified by the package.
      * The token's `pay` claim should contain the SHA256 hash of the binding header value.
      * Also tests header and query parameter substitution.
      */
@@ -214,7 +207,7 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionQueryParam("api_key");
         ApproovService.addSubstitutionQueryParam("p2");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder()
             .url(getTargetURL() + "?api_key=query-key&p2=multiple-2")
             .header("Authorization", "Bearer oauth-token")
@@ -264,20 +257,14 @@ public class ApproovServiceMiniSdkTest {
     /**
      * A header cannot be used for both token binding and secure-string
      * substitution because the token would bind the pre-substitution placeholder
-     * while the backend receives the substituted value.
+     * while the backend receives the substituted value. The first setting stays.
      */
     @Test
-    public void testBindingHeaderThenSubstitutionHeaderConflictIsRejected() {
+    public void testBindingHeaderThenSubstitutionHeaderConflictIsIgnored() {
         ApproovService.setBindingHeader("Authorization");
-
-        try {
-            ApproovService.addSubstitutionHeader("authorization", "Bearer ");
-            fail("Expected conflicting substitution header to be rejected");
-        } catch (IllegalArgumentException e) {
-            assertEquals("Header authorization cannot be used for both token binding and secure string substitution",
-                e.getMessage());
-        }
+        ApproovService.addSubstitutionHeader("authorization", "Bearer ");
         assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
+        assertEquals("Authorization", ApproovService.getBindingHeader());
     }
 
     /**
@@ -285,16 +272,9 @@ public class ApproovServiceMiniSdkTest {
      * casing.
      */
     @Test
-    public void testSubstitutionHeaderThenBindingHeaderConflictIsRejected() {
+    public void testSubstitutionHeaderThenBindingHeaderConflictIsIgnored() {
         ApproovService.addSubstitutionHeader("Authorization", "Bearer ");
-
-        try {
-            ApproovService.setBindingHeader("authorization");
-            fail("Expected conflicting binding header to be rejected");
-        } catch (IllegalArgumentException e) {
-            assertEquals("Header authorization cannot be used for both token binding and secure string substitution",
-                e.getMessage());
-        }
+        ApproovService.setBindingHeader("authorization");
         assertNull(ApproovService.getBindingHeader());
         assertEquals("Bearer ", ApproovService.getSubstitutionHeaders().get("Authorization"));
     }
@@ -322,12 +302,13 @@ public class ApproovServiceMiniSdkTest {
      * Missing Artifacts Fallback
      *
      * When the Approov service is unavailable (NO_APPROOV_SERVICE), the request
-     * proceeds with the token header carrying an empty token, and with the trace ID
-     * the SDK supplies with the failure. With setUseApproovStatusIfNoToken(true) the
-     * token header carries the status name instead.
+     * proceeds without the token header, with the trace ID
+     * the SDK supplies with the failure, and with the status header carrying the
+     * status name. With the status header turned off, only the status header is
+     * not sent.
      */
     @Test
-    public void testUpdateRequestNoApproovServiceProceedsWithEmptyTokenHeader() throws Exception {
+    public void testUpdateRequestNoApproovServiceProceedsWithoutTokenHeader() throws Exception {
         reinitializeServiceWithTargetHost("");
         setDirective("{" +
             "  \"operation\": \"fetchApproovToken\"," +
@@ -336,92 +317,87 @@ public class ApproovServiceMiniSdkTest {
             "    \"traceID\": \"trace-no-service\"" +
             "  }" +
             "}");
- 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            // NO_APPROOV_SERVICE proceeds with an empty token header and the trace ID of the failure
-            assertEquals("", getHeader(reply, "Approov-Token"));
+            // NO_APPROOV_SERVICE proceeds without the token header, with the trace ID and the status of the failure
+            assertNull(getHeader(reply, "Approov-Token"));
             assertEquals("trace-no-service", getHeader(reply, "Approov-TraceID"));
-            assertNull("there is no status header", getHeader(reply, "Approov-Status"));
+            assertEquals("NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
         }
 
-        ApproovService.setUseApproovStatusIfNoToken(true);
+        ApproovService.setStatusHeader(null);
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("NO_APPROOV_SERVICE", getHeader(reply, "Approov-Token"));
+            assertNull(getHeader(reply, "Approov-Token"));
             assertNotNull(getHeader(reply, "Approov-TraceID"));
+            assertNull("the status header is off", getHeader(reply, "Approov-Status"));
         }
     }
 
     // ==================================================================================
-    // ALWAYS_PROCEED and the token header on a failure
+    // A failure that goes ahead, and the token header
     // ==================================================================================
 
     /**
-     * Under ALWAYS_PROCEED every token fetch failure status proceeds with the token
-     * header carrying an empty token and with the trace ID the SDK supplies, and
-     * with setUseApproovStatusIfNoToken(true) the token header carries the SDK
-     * status name instead. BAD_URL proceeds with no Approov header at all.
+     * Without a request decider every token fetch failure status proceeds without the
+     * token header, with the trace ID the SDK supplies, and with
+     * the status header carrying the SDK status name. The status never goes in the
+     * token header. BAD_URL, UNKNOWN_URL and UNPROTECTED_URL proceed with no Approov
+     * header at all.
      */
     @Test
-    public void testEveryTokenFetchFailureProceedsWithEmptyTokenOrStatus() throws Exception {
-        String[] statuses = {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED", "NO_APPROOV_SERVICE",
-            "INTERNAL_ERROR", "REJECTED", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
-        for (boolean useStatus : new boolean[] {false, true}) {
-            for (String status : statuses) {
-                reinitializeServiceWithTargetHost("");
-                setDirective("{" +
-                    "  \"operation\": \"fetchApproovToken\"," +
-                    "  \"response\": {" +
-                    "    \"status\": \"" + status + "\"" +
-                    "  }" +
-                    "}");
-                // under ALWAYS_PROCEED every status proceeds
-                ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
-                ApproovService.setUseApproovStatusIfNoToken(useStatus);
-
-                OkHttpClient client = ApproovService.getOkHttpClient();
-                Request request = new Request.Builder().url(getTargetURL()).get().build();
-                try (Response response = client.newCall(request).execute()) {
-                    assertEquals(status, 200, response.code());
-                    JSONObject reply = new JSONObject(response.body().string());
-                    assertEquals(status + " " + useStatus, useStatus ? status : "", getHeader(reply, "Approov-Token"));
-                    assertNotNull(status, getHeader(reply, "Approov-TraceID"));
-                    assertNull(status, getHeader(reply, "Approov-Status"));
-                }
+    public void testEveryTokenFetchFailureProceedsWithoutTokenAndWithStatusHeader() throws Exception {
+        String[] statuses = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE",
+            "INTERNAL_ERROR", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
+        for (String status : statuses) {
+            reinitializeServiceWithTargetHost("");
+            setDirective("{" +
+                "  \"operation\": \"fetchApproovToken\"," +
+                "  \"response\": {" +
+                "    \"status\": \"" + status + "\"" +
+                "  }" +
+                "}");
+    
+            OkHttpClient client = TestClient.get();
+            Request request = new Request.Builder().url(getTargetURL()).get().build();
+            try (Response response = client.newCall(request).execute()) {
+                assertEquals(status, 200, response.code());
+                JSONObject reply = new JSONObject(response.body().string());
+                assertNull(status, getHeader(reply, "Approov-Token"));
+                assertNotNull(status, getHeader(reply, "Approov-TraceID"));
+                assertEquals(status, status, getHeader(reply, "Approov-Status"));
             }
         }
-        // ...while BAD_URL, UNKNOWN_URL and UNPROTECTED_URL send no Approov headers at all, with the flag too
+        // ...while BAD_URL, UNKNOWN_URL and UNPROTECTED_URL send no Approov headers at all
         for (String status : new String[] {"BAD_URL", "UNKNOWN_URL", "UNPROTECTED_URL"}) {
             JSONObject reply = sendWithTokenStatus(status);
             assertNull(status, getHeader(reply, "Approov-Token"));
             assertNull(status, getHeader(reply, "Approov-TraceID"));
+            assertNull(status, getHeader(reply, "Approov-Status"));
         }
     }
 
     /**
-     * A successful request carries the token, with any prefix, and the trace ID,
-     * replacing any token header value the app set itself; with
-     * setUseApproovStatusIfNoToken(true) it still carries the token, never the
-     * status.
+     * A successful request carries the token, with any prefix, the trace ID and
+     * the status header "SUCCESS", replacing any token header value the app set
+     * itself.
      */
     @Test
     public void testSuccessfulRequestCarriesTokenAndTraceID() throws Exception {
         reinitializeServiceWithTargetHost("");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL())
             .header("Approov-Token", "forged").get().build();
-        for (boolean useStatus : new boolean[] {false, true}) {
-            ApproovService.setUseApproovStatusIfNoToken(useStatus);
-            try (Response response = client.newCall(request).execute()) {
-                JSONObject reply = new JSONObject(response.body().string());
-                assertSuccessToken(String.valueOf(useStatus), reply);
-                assertNotEquals("forged", getHeader(reply, "Approov-Token"));
-                assertNotNull(getHeader(reply, "Approov-TraceID"));
-            }
+        try (Response response = client.newCall(request).execute()) {
+            JSONObject reply = new JSONObject(response.body().string());
+            assertSuccessToken(reply);
+            assertNotEquals("forged", getHeader(reply, "Approov-Token"));
+            assertNotNull(getHeader(reply, "Approov-TraceID"));
+            assertEquals("SUCCESS", getHeader(reply, "Approov-Status"));
         }
 
         // no Approov headers at all for a host not added to Approov (UNKNOWN_URL)
@@ -430,64 +406,76 @@ public class ApproovServiceMiniSdkTest {
             JSONObject reply = new JSONObject(response.body().string());
             assertNull(getHeader(reply, "Approov-Token"));
             assertNull(getHeader(reply, "Approov-TraceID"));
+            assertNull(getHeader(reply, "Approov-Status"));
         }
     }
 
     /**
-     * setUseApproovStatusIfNoToken is off by default; turned on, a failed fetch
-     * puts the status after the configured prefix in the configured token header,
-     * and turned off again the header carries only the prefix (an empty token).
+     * The status header is "Approov-Status" by default. A failed fetch puts the
+     * status in the status header and adds no configured token header, also with
+     * a prefix. The status header can be renamed, and set to
+     * null to turn it off.
      */
     @Test
-    public void testUseApproovStatusIfNoTokenOnAndOff() throws Exception {
+    public void testStatusHeaderOnAndOff() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
-        assertFalse(ApproovService.getUseApproovStatusIfNoToken());
+        assertEquals("Approov-Status", ApproovService.getStatusHeader());
         ApproovService.setTokenHeader("X-Approov", "Bearer ");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
-        // on
-        ApproovService.setUseApproovStatusIfNoToken(true);
-        assertTrue(ApproovService.getUseApproovStatusIfNoToken());
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
-        try (Response response = client.newCall(request).execute()) {
-            JSONObject reply = new JSONObject(response.body().string());
-            assertNull(getHeader(reply, "Approov-Token"));
-            assertEquals("Bearer NO_NETWORK", getHeader(reply, "X-Approov"));
-        }
-
-        // off: the prefix and an empty token (the trailing space of the prefix is not kept on the wire)
-        ApproovService.setUseApproovStatusIfNoToken(false);
-        assertFalse(ApproovService.getUseApproovStatusIfNoToken());
+        // the default status header, and no token header with the prefix
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
             assertNull(getHeader(reply, "Approov-Token"));
-            assertEquals("Bearer", getHeader(reply, "X-Approov"));
+            assertNull(getHeader(reply, "X-Approov"));
+            assertEquals("NO_NETWORK", getHeader(reply, "Approov-Status"));
+            assertNotNull(getHeader(reply, "Approov-TraceID"));
+        }
+
+        // a renamed status header
+        ApproovService.setStatusHeader("X-Approov-Status");
+        assertEquals("X-Approov-Status", ApproovService.getStatusHeader());
+        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
+        try (Response response = client.newCall(request).execute()) {
+            JSONObject reply = new JSONObject(response.body().string());
+            assertNull(getHeader(reply, "X-Approov"));
+            assertEquals("NO_NETWORK", getHeader(reply, "X-Approov-Status"));
+            assertNull(getHeader(reply, "Approov-Status"));
+        }
+
+        // off
+        ApproovService.setStatusHeader(null);
+        assertNull(ApproovService.getStatusHeader());
+        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
+        try (Response response = client.newCall(request).execute()) {
+            assertEquals(200, response.code());
+            JSONObject reply = new JSONObject(response.body().string());
+            assertNull(getHeader(reply, "X-Approov"));
+            assertNull(getHeader(reply, "Approov-Status"));
+            assertNull(getHeader(reply, "X-Approov-Status"));
             assertNotNull(getHeader(reply, "Approov-TraceID"));
         }
     }
 
     /**
      * A secure string failure after a successful token fetch
-     * proceeds instead of throwing. The header carries the secure string fetch
-     * status in place of its placeholder, the token is still
-     * sent: the token header reports the token fetch, never the secure string status.
+     * proceeds instead of throwing. The header keeps its placeholder and the
+     * token is still sent: the token header reports the token fetch.
      */
     @Test
-    public void testSecureStringHeaderRejectionProceedsWithStatus() throws Exception {
+    public void testSecureStringHeaderRejectionProceedsWithThePlaceholder() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("subst-rejected"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"header-key\": \"header-secret\"}"
         ));
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"REJECTED\"}}");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL())
             .header("Api-Key", "header-key").get().build();
         try (Response response = client.newCall(request).execute()) {
@@ -496,33 +484,31 @@ public class ApproovServiceMiniSdkTest {
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
             assertFalse(token.isEmpty());
-            assertEquals("REJECTED", getHeader(reply, "Api-Key"));
+            assertEquals("header-key", getHeader(reply, "Api-Key"));
             assertSuccessToken(reply);
         }
     }
 
     /**
-     * A secure string query parameter failure proceeds with the fetch
-     * status in place of the placeholder, and an unknown key
-     * is treated the same way.
+     * A secure string query parameter failure proceeds with the placeholder,
+     * and an unknown key is treated the same way.
      */
     @Test
-    public void testSecureStringQueryFailureProceedsWithStatus() throws Exception {
+    public void testSecureStringQueryFailureProceedsWithThePlaceholder() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("query-failed"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"query-key\": \"query-secret\"}"
         ));
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
         ApproovService.addSubstitutionQueryParam("api_key");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
 
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key").get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=NO_APPROOV_SERVICE"));
+            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=query-key"));
             assertSuccessToken(reply);
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
@@ -539,137 +525,103 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A custom mutator may decide to substitute for a non-SUCCESS secure
-     * string result, which carries no secure string. A substitute decision with no
-     * value is treated like a decision not to substitute: the fetch status follows
-     * the prefix (never the literal "null") and the request proceeds.
+     * A non-SUCCESS secure string result carries no secure string. The header
+     * keeps the placeholder after the prefix (never the literal "null"), the
+     * request proceeds with the token, and the secure string is fetched once.
      */
     @Test
-    public void testHeaderSubstituteDecisionWithNoValueCarriesStatus() throws Exception {
+    public void testHeaderSecureStringFailureKeepsThePlaceholderAfterPrefix() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("subst-header-no-value"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"header-key\": \"header-secret\"}"
         ));
-        AtomicInteger decisions = new AtomicInteger();
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorHeaderSubstitutionResult(Approov.TokenFetchResult approovResults,
-                    String header) {
-                assertEquals(Approov.TokenFetchStatus.REJECTED, approovResults.getStatus());
-                assertNull(approovResults.getSecureString());
-                decisions.incrementAndGet();
-                return true;
-            }
-        });
+        RecordingSdk sdk = RecordingSdk.install();
         ApproovService.addSubstitutionHeader("Api-Key", "Key ");
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"REJECTED\"}}");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL())
             .header("Api-Key", "Key header-key").get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("Key REJECTED", getHeader(reply, "Api-Key"));
+            assertEquals("Key header-key", getHeader(reply, "Api-Key"));
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
             assertFalse(token.isEmpty());
         }
-        assertEquals(1, decisions.get());
+        assertEquals(1, sdk.count("fetchSecureStringAndWait"));
     }
 
     /**
-     * A substitute decision for a query parameter with no secure string
-     * puts the fetch status in the URL and the request proceeds, rather than
-     * throwing a NullPointerException out of the interceptor.
+     * A query parameter whose secure string fetch fails keeps the placeholder
+     * in the URL and the request proceeds, rather than throwing a
+     * NullPointerException out of the interceptor.
      */
     @Test
-    public void testQuerySubstituteDecisionWithNoValueCarriesStatus() throws Exception {
+    public void testQuerySecureStringFailureKeepsThePlaceholderInTheURL() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("subst-query-no-value"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"query-key\": \"query-secret\"}"
         ));
-        AtomicInteger decisions = new AtomicInteger();
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorQueryParamSubstitutionResult(Approov.TokenFetchResult approovResults,
-                    String queryKey) {
-                assertEquals(Approov.TokenFetchStatus.REJECTED, approovResults.getStatus());
-                assertNull(approovResults.getSecureString());
-                decisions.incrementAndGet();
-                return true;
-            }
-        });
+        RecordingSdk sdk = RecordingSdk.install();
         ApproovService.addSubstitutionQueryParam("api_key");
         setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"REJECTED\"}}");
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key").get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=REJECTED"));
+            assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=query-key"));
             assertFalse(reply.getString("url").contains("api_key=null"));
             String token = getHeader(reply, "Approov-Token");
             assertNotNull(token);
             assertFalse(token.isEmpty());
         }
-        assertEquals(1, decisions.get());
+        assertEquals(1, sdk.count("fetchSecureStringAndWait"));
     }
 
     /**
-     * A request proceeding on a failed token fetch carries the token header with
-     * an empty token (or the status with setUseApproovStatusIfNoToken) and the
-     * trace ID, and with message signing installed it is signed, as in 3.5.8:
-     * signing is the processed request hook of the ApproovDefaultMessageSigning
-     * mutator, which signs every request carrying the token header, whatever its
-     * value, so the signature covers the empty token (or the status).
+     * A request proceeding on a failed token fetch carries the trace ID and the
+     * status header, but no token header, and while message signing is on it gets
+     * no signature, as the backend needs the claims of a token to verify one.
+     * NO_APPROOV_SERVICE proceeds like this with any request decider too.
      */
     @Test
-    public void testFailedTokenFetchCarriesEmptyTokenHeaderAndIsSigned() throws Exception {
+    public void testFailedTokenFetchCarriesNoTokenHeaderAndIsNotSigned() throws Exception {
         reinitializeServiceWithTargetHost("");
-        // the signing mutator's default decisions let NO_APPROOV_SERVICE proceed
         TestSigning.install();
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
-        try (Response response = client.newCall(request).execute()) {
-            JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
-            assertNotNull(getHeader(reply, "Approov-TraceID"));
-            assertInstallSignatureOnly(reply);
-            assertTrue("the empty token header is covered: " + getHeader(reply, "Signature-Input"),
-                getHeader(reply, "Signature-Input").contains("\"approov-token\""));
-        }
-        ApproovService.setUseApproovStatusIfNoToken(true);
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_APPROOV_SERVICE\"}}");
         try (Response response = client.newCall(request).execute()) {
+            assertEquals("request", 200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("NO_APPROOV_SERVICE", getHeader(reply, "Approov-Token"));
-            assertInstallSignatureOnly(reply);
-            assertTrue("the status in the token header is covered: " + getHeader(reply, "Signature-Input"),
-                getHeader(reply, "Signature-Input").contains("\"approov-token\""));
+            assertNull("request", getHeader(reply, "Approov-Token"));
+            assertNotNull("request", getHeader(reply, "Approov-TraceID"));
+            assertEquals("request", "NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
+            assertUnsignedOnAFailure(reply);
         }
     }
 
     /**
-     * getLastARC reports the ARC of the most recent fetch this layer made and
-     * performs no fetch of its own. After a rejected interceptor request it returns
-     * that rejection's ARC; a following successful request replaces it.
+     * getLastARC reports the ARC of the most recent fetch this package made and
+     * performs no fetch of its own. After a failed interceptor request it returns
+     * that failure's ARC; a following successful request replaces it.
      */
     @Test
     public void testGetLastARCReportsMostRecentFetchWithoutFetching() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
         assertEquals("", ApproovService.getLastARC());
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\", \"arc\": \"REJECTARC1\"}}");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("the rejection proceeds with an empty token", "", getHeader(reply, "Approov-Token"));
+            assertNull("the failure proceeds without a token", getHeader(reply, "Approov-Token"));
         }
         // no directive is queued now: a fetch inside getLastARC would return the
         // scenario's default ARC instead of the rejection's
@@ -682,13 +634,11 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Common service layer interface names: setTokenHeader / setTraceIDHeader
-     * are the names, and the okhttp-specific setApproovHeader /
-     * setApproovTraceIDHeader remain as deprecated aliases.
+     * Common package interface names: setTokenHeader / setTraceIDHeader
+     * and their getters.
      */
     @Test
-    @SuppressWarnings("deprecation")
-    public void testHeaderSetterNamesAndDeprecatedAliases() throws Exception {
+    public void testHeaderSetterNames() throws Exception {
         reinitializeServiceWithTargetHost("");
         assertEquals("Approov-Token", ApproovService.getTokenHeader());
         assertEquals("", ApproovService.getTokenPrefix());
@@ -696,12 +646,12 @@ public class ApproovServiceMiniSdkTest {
 
         ApproovService.setTokenHeader("Authorization", "Bearer ");
         ApproovService.setTraceIDHeader("X-Trace");
-        assertEquals("Authorization", ApproovService.getApproovTokenHeader());
-        assertEquals("Bearer ", ApproovService.getApproovTokenPrefix());
-        assertEquals("X-Trace", ApproovService.getApproovTraceIDHeader());
+        assertEquals("Authorization", ApproovService.getTokenHeader());
+        assertEquals("Bearer ", ApproovService.getTokenPrefix());
+        assertEquals("X-Trace", ApproovService.getTraceIDHeader());
 
-        ApproovService.setApproovHeader("X-Token", null);
-        ApproovService.setApproovTraceIDHeader(null);
+        ApproovService.setTokenHeader("X-Token", null);
+        ApproovService.setTraceIDHeader(null);
         assertEquals("X-Token", ApproovService.getTokenHeader());
         assertEquals("", ApproovService.getTokenPrefix());
         assertNull(ApproovService.getTraceIDHeader());
@@ -711,14 +661,14 @@ public class ApproovServiceMiniSdkTest {
      * Exclusion URL Matching
      *
      * An excluded URL (using regular expression checks) should not be processed
-     * by the service layer.
+     * by the package.
      */
     @Test
     public void testUpdateRequestCanIgnoreExcludedURL() throws Exception {
         reinitializeServiceWithTargetHost("");
         ApproovService.addExclusionURLRegex("^.*excluded.*$");
  
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL() + "/excluded").build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -754,26 +704,29 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Token Fallback Status (error status mapping)
+     * Secure string fallback status (error status mapping). A token fetch never
+     * returns REJECTED, which comes only from a secure string or a custom JWT.
      *
-     * REJECTED → ApproovFetchStatusException
+     * REJECTED → ApproovRejectionException
      */
     @Test
-    public void testFetchTokenThrowsFetchStatusExceptionForRejected() throws Exception {
+    public void testFetchSecureStringThrowsRejectionExceptionForRejected() throws Exception {
         reinitializeServiceWithTargetHost("");
         setDirective("{" +
-            "  \"operation\": \"fetchApproovToken\"," +
+            "  \"operation\": \"fetchSecureString\"," +
             "  \"response\": {" +
             "    \"status\": \"REJECTED\"" +
             "  }" +
             "}");
 
         try {
-            ApproovService.fetchToken(getTargetURL());
+            ApproovService.fetchSecureString("some-key", null);
             fail("Expected ApproovFetchStatusException");
         } catch (ApproovFetchStatusException e) {
             String msg = e.getMessage();
             assertTrue("Message did not contain REJECTED: " + msg, msg.contains("REJECTED"));
+            // REJECTED is reported as the rejection exception, which carries the ARC and the reasons
+            assertTrue(e.getClass().getName(), e instanceof ApproovRejectionException);
         }
     }
 
@@ -824,66 +777,54 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * MITM_DETECTED (a fundamental TLS trust failure to the Approov cloud) is a
-     * network failure for the direct methods: fetchToken,
-     * fetchSecureString, fetchCustomJWT and precheck throw ApproovNetworkException.
+     * The SDK 4.0 network statuses UNTRUSTED_NETWORK and CAPTIVE_PORTAL are
+     * network failures for the direct methods: fetchToken, fetchSecureString and
+     * fetchCustomJWT throw ApproovNetworkException with the status.
      */
     @Test
-    @SuppressWarnings("deprecation")
-    public void testDirectMethodsClassifyMitmDetectedAsNetworkFailure() throws Exception {
+    public void testDirectMethodsClassifyTheSdk4NetworkStatusesAsNetworkFailures() throws Exception {
         reinitializeServiceWithTargetHost("");
         String[][] ops = {
             {"fetchApproovToken", "fetchToken"},
             {"fetchSecureString", "fetchSecureString"},
-            {"fetchCustomJWT", "fetchCustomJWT"},
-            {"fetchSecureString", "precheck"}};
-        for (String[] op : ops) {
-            setDirective("{\"operation\": \"" + op[0] + "\", \"response\": {\"status\": \"MITM_DETECTED\"}}");
-            try {
-                switch (op[1]) {
-                    case "fetchToken": ApproovService.fetchToken(getTargetURL()); break;
-                    case "fetchSecureString": ApproovService.fetchSecureString("header-key", null); break;
-                    case "fetchCustomJWT": ApproovService.fetchCustomJWT("{\"role\":\"tester\"}"); break;
-                    default: ApproovService.precheck();
+            {"fetchCustomJWT", "fetchCustomJWT"}};
+        for (String status : new String[] {"UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"}) {
+            for (String[] op : ops) {
+                setDirective("{\"operation\": \"" + op[0] + "\", \"response\": {\"status\": \"" + status + "\"}}");
+                try {
+                    switch (op[1]) {
+                        case "fetchToken": ApproovService.fetchToken(getTargetURL()); break;
+                        case "fetchSecureString": ApproovService.fetchSecureString("header-key", null); break;
+                        default: ApproovService.fetchCustomJWT("{\"role\":\"tester\"}");
+                    }
+                    fail(op[1] + ": expected ApproovNetworkException for " + status);
+                } catch (ApproovNetworkException e) {
+                    assertTrue(op[1] + ": " + e.getMessage(), e.getMessage().contains(status));
+                    assertEquals(Approov.TokenFetchStatus.valueOf(status), e.getTokenFetchStatus());
                 }
-                fail(op[1] + ": expected ApproovNetworkException");
-            } catch (ApproovNetworkException e) {
-                assertTrue(op[1] + ": " + e.getMessage(), e.getMessage().contains("MITM_DETECTED"));
-                assertEquals(Approov.TokenFetchStatus.MITM_DETECTED, e.getTokenFetchStatus());
             }
         }
     }
 
     /**
-     * On the request path MITM_DETECTED proceeds like
-     * NO_NETWORK under the ALWAYS_PROCEED decision, with an empty token header (the SDK's
-     * status with setUseApproovStatusIfNoToken), and with message signing installed it
-     * is signed over that token header. An interception on the
-     * attestation path no longer blocks the request.
+     * On the request path UNTRUSTED_NETWORK and CAPTIVE_PORTAL proceed like
+     * NO_NETWORK without a request decider, with no token header and the status in the
+     * status header, and while message signing is on the request is not signed.
      */
     @Test
-    public void testMitmDetectedProceedsOnTheWire() throws Exception {
+    public void testTheSdk4NetworkStatusesProceedOnTheWire() throws Exception {
         reinitializeServiceWithTargetHost("");
-        // message signing subclassed to make the ALWAYS_PROCEED token decision
-        TestSigning.installAlwaysProceed();
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"MITM_DETECTED\"}}");
-        OkHttpClient client = ApproovService.getOkHttpClient();
-        try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
-            assertEquals(200, response.code());
-            JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
-            assertInstallSignatureOnly(reply);
-            assertTrue(getHeader(reply, "Signature-Input").contains("\"approov-token\""));
-        }
-        ApproovService.setUseApproovStatusIfNoToken(true);
-        // the mini SDK's token fetch interception directive now yields the same status
-        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"attesterChannelMitm\": true}}");
-        try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
-            assertEquals(200, response.code());
-            JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("MITM_DETECTED", getHeader(reply, "Approov-Token"));
-            assertInstallSignatureOnly(reply);
-            assertTrue(getHeader(reply, "Signature-Input").contains("\"approov-token\""));
+        TestSigning.install();
+        OkHttpClient client = TestClient.get();
+        for (String status : new String[] {"UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"}) {
+            setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
+            try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).get().build()).execute()) {
+                assertEquals(status, 200, response.code());
+                JSONObject reply = new JSONObject(response.body().string());
+                assertNull(status, getHeader(reply, "Approov-Token"));
+                assertEquals(status, status, getHeader(reply, "Approov-Status"));
+                assertUnsignedOnAFailure(reply);
+            }
         }
     }
 
@@ -934,208 +875,148 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // SECTION 3: Service Mutators & Decision Overrides
+    // SECTION 3: Request Decider
     // ==================================================================================
 
-    /**
-     * Service Mutator Override
-     *
-     * A custom ApproovServiceMutator can still decide that a request carries no
-     * Approov headers at all for a given status: returning false from
-     * handleInterceptorFetchTokenResult sends the request untouched, with neither
-     * a token header nor an error header.
-     */
-    @Test
-    public void testServiceMutatorCanSuppressAllApproovHeaders() throws Exception {
-        reinitializeServiceWithTargetHost("");
-        
-        setDirective("{" +
-            "  \"operation\": \"fetchApproovToken\"," +
-            "  \"response\": {" +
-            "    \"status\": \"NO_NETWORK\"" +
-            "  }" +
-            "}");
-            
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url) throws ApproovException {
-                return false;
-            }
-        });
-
-        OkHttpClient client = ApproovService.getOkHttpClient();
-        Request request = new Request.Builder().url(getTargetURL()).get().build();
-        
-        try (Response response = client.newCall(request).execute()) {
-            assertEquals(200, response.code());
-            JSONObject reply = new JSONObject(response.body().string());
-            assertNull(getHeader(reply, "Approov-Token"));
-            assertNull(getHeader(reply, "Approov-TraceID"));
-        }
-    }
+    // a request decider that stops every failure status, as the 3.7.x CLOSE_FAILURE did; it is never asked about
+    // NO_APPROOV_SERVICE, BAD_URL or UNKNOWN_URL
+    private static final ApproovRequestDecider STOP_FAILURES = outcome ->
+        ((outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.SUCCESS)
+            || (outcome.getTokenFetchStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL))
+            ? ApproovDecision.PROCEED : ApproovDecision.FAIL;
 
     /**
-     * Service Mutator Override / opt-in abort
-     *
-     * A custom mutator may opt in to aborting a request for an outcome the app does
-     * not accept by throwing. The exception is a standard network stack exception
-     * an ApproovException, as the hooks declare (3.5.8). The layer wraps it as an
-     * ApproovException naming the hook with the app's exception as its cause, and
-     * it reaches the caller with no request sent. This is the integrator's explicit
-     * decision, not a default of the layer.
+     * A request that the request decider of the app stops fails with
+     * ApproovFetchStatusException, an ApproovException that carries the status,
+     * and nothing reaches the server. getLastARC still reports the ARC of the
+     * failure.
      */
     @Test
-    public void testServiceMutatorCanAbortWithAnApproovException() throws Exception {
+    public void testStoppedRequestKeepsTheArcAndSendsNothing() throws Exception {
         reinitializeServiceWithTargetHost("");
-        setDirective("{" +
-            "  \"operation\": \"fetchApproovToken\"," +
-            "  \"response\": {" +
-            "    \"status\": \"NO_NETWORK\"" +
-            "  }" +
-            "}");
-        List<ApproovException> thrown = new ArrayList<>();
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url)
-                    throws ApproovException {
-                if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS) {
-                    ApproovException e = new ApproovException("attestation unavailable: " + approovResults.getStatus());
-                    thrown.add(e);
-                    throw e;
-                }
-                return true;
-            }
-        });
-
-        // count network attempts so that the abort is shown to send nothing
-        AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
-            attempts.incrementAndGet();
-            return chain.proceed(chain.request());
-        }));
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        ApproovService.setRequestDecider(STOP_FAILURES);
+        AtomicInteger sent = countSentRequests();
+        setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\", \"arc\": \"REJECTARC1\"}}");
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
-            fail("Expected ApproovException");
+            fail("Expected ApproovFetchStatusException, got " + response.code());
         } catch (ApproovException e) {
-            assertSame("the layer's hook failure: " + e, ApproovException.class, e.getClass());
-            assertTrue(e.getMessage(), e.getMessage().contains("handleInterceptorFetchTokenResult"));
-            assertEquals(1, thrown.size());
-            assertSame("the app's exception is the cause", thrown.get(0), e.getCause());
-            assertTrue(e.getCause().getMessage().contains("attestation unavailable: NO_NETWORK"));
+            assertSame(e.toString(), ApproovFetchStatusException.class, e.getClass());
+            assertEquals(Approov.TokenFetchStatus.INTERNAL_ERROR,
+                ((ApproovFetchStatusException) e).getTokenFetchStatus());
+            assertEquals("Approov request decision of the app stopped the request to " + getTargetURLHost()
+                + ": INTERNAL_ERROR", e.getMessage());
         }
-        assertEquals(0, attempts.get());
-    }
-
-    // ==================================================================================
-    // DEFAULT is CLOSE_FAILURE, ALWAYS_PROCEED opt-in
-    // ==================================================================================
-
-    /**
-     * The out-of-the-box mutator, and the one setServiceMutator(null)
-     * reinstates, is CLOSE_FAILURE in 3.7.0: a REJECTED token fetch aborts with the
-     * fetch status exception and sends nothing, a network status aborts with the
-     * network exception, and NO_APPROOV_SERVICE proceeds with an empty token
-     * header. A custom mutator that overrides no decision gets the
-     * same decisions, since they are the interface defaults.
-     */
-    @Test
-    public void testDefaultMutatorIsCloseFailure() throws Exception {
-        reinitializeServiceWithTargetHost("");
-        assertSame(ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.DEFAULT);
-        assertNotSame(ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.ALWAYS_PROCEED);
-        assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
-        AtomicInteger attempts = countNetworkAttempts();
-
-        assertTokenFetchAborts("REJECTED", ApproovFetchStatusException.class, attempts);
-        assertTokenFetchAborts("NO_NETWORK", ApproovNetworkException.class, attempts);
-        JSONObject reply = sendWithTokenStatus("NO_APPROOV_SERVICE");
-        assertEquals("", getHeader(reply, "Approov-Token"));
-
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
-        ApproovService.setServiceMutator(null);
-        assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
-        assertTokenFetchAborts("REJECTED", ApproovFetchStatusException.class, attempts);
-
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
-                return request;
-            }
-        });
-        assertTokenFetchAborts("REJECTED", ApproovFetchStatusException.class, attempts);
-        assertTokenFetchAborts("MITM_DETECTED", ApproovNetworkException.class, attempts);
+        assertEquals("nothing reaches the server", 0, sent.get());
+        assertEquals("REJECTARC1", ApproovService.getLastARC());
     }
 
     /**
-     * Every CLOSE_FAILURE token fetch decision, the 3.5.x ones.
-     * SUCCESS adds the token, NO_APPROOV_SERVICE an empty token header, UNKNOWN_URL and
-     * UNPROTECTED_URL send no Approov headers, the network statuses throw the
-     * network exception and every other status the fetch status exception, with no
-     * request reaching the wire. setProceedOnNetworkFail is removed in 3.7.0:
-     * the network statuses always throw under CLOSE_FAILURE.
+     * There is no request decider by default, and setRequestDecider(null)
+     * removes one: a failure or a network token fetch status proceeds without a
+     * token header and with the status in the status header.
      */
     @Test
-    public void testCloseFailureTokenFetchDecisions() throws Exception {
+    public void testNoRequestDeciderByDefault() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
-        AtomicInteger attempts = countNetworkAttempts();
+        assertNull(ApproovService.getRequestDecider());
+        AtomicInteger sent = countSentRequests();
+
+        String[] statuses = {"INTERNAL_ERROR", "NO_NETWORK", "CAPTIVE_PORTAL", "NO_APPROOV_SERVICE"};
+        for (String status : statuses) {
+            JSONObject reply = sendWithTokenStatus(status);
+            assertNull(status, getHeader(reply, "Approov-Token"));
+            assertEquals(status, status, getHeader(reply, "Approov-Status"));
+        }
+        assertEquals(statuses.length, sent.get());
+
+        ApproovService.setRequestDecider(STOP_FAILURES);
+        assertTokenFetchAborts("INTERNAL_ERROR", ApproovFetchStatusException.class, sent);
+
+        ApproovService.setRequestDecider(null);
+        assertNull(ApproovService.getRequestDecider());
+        JSONObject reply = sendWithTokenStatus("INTERNAL_ERROR");
+        assertNull(getHeader(reply, "Approov-Token"));
+        assertEquals("INTERNAL_ERROR", getHeader(reply, "Approov-Status"));
+    }
+
+    /**
+     * Every token fetch status under a request decider that stops every failure.
+     * SUCCESS adds the token, NO_APPROOV_SERVICE has no token header,
+     * UNKNOWN_URL, UNPROTECTED_URL and BAD_URL send no Approov headers. The
+     * decision is never asked about NO_APPROOV_SERVICE, UNKNOWN_URL or BAD_URL.
+     * The network statuses fail the request with ApproovNetworkException and
+     * every other status with ApproovFetchStatusException, with nothing reaching
+     * the server.
+     */
+    @Test
+    public void testStopFailuresDecisions() throws Exception {
+        reinitializeServiceWithTargetHost("");
+        ApproovService.setRequestDecider(STOP_FAILURES);
+        AtomicInteger sent = countSentRequests();
 
         JSONObject reply = sendWithTokenStatus(null);
         assertSuccessToken(reply);
+        assertEquals("SUCCESS", getHeader(reply, "Approov-Status"));
         reply = sendWithTokenStatus("NO_APPROOV_SERVICE");
-        assertEquals("", getHeader(reply, "Approov-Token"));
-        for (String status : new String[] {"UNKNOWN_URL", "UNPROTECTED_URL"}) {
+        assertNull(getHeader(reply, "Approov-Token"));
+        assertEquals("NO_APPROOV_SERVICE", getHeader(reply, "Approov-Status"));
+        for (String status : new String[] {"UNKNOWN_URL", "UNPROTECTED_URL", "BAD_URL"}) {
             reply = sendWithTokenStatus(status);
             assertNull(status, getHeader(reply, "Approov-Token"));
             assertNull(status, getHeader(reply, "Approov-TraceID"));
+            assertNull(status, getHeader(reply, "Approov-Status"));
         }
-        String[] network = {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED"};
+        assertEquals(5, sent.get());
+
+        String[] network = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
         for (String status : network)
-            assertTokenFetchAborts(status, ApproovNetworkException.class, attempts);
-        String[] others = {"REJECTED", "INTERNAL_ERROR", "BAD_URL", "NO_NETWORK_PERMISSION",
-            "MISSING_LIB_DEPENDENCY", "DISABLED"};
+            assertTokenFetchAborts(status, ApproovNetworkException.class, sent);
+        String[] others = {"INTERNAL_ERROR", "NO_NETWORK_PERMISSION", "MISSING_LIB_DEPENDENCY", "DISABLED"};
         for (String status : others)
-            assertTokenFetchAborts(status, ApproovFetchStatusException.class, attempts);
+            assertTokenFetchAborts(status, ApproovFetchStatusException.class, sent);
+        assertEquals(5, sent.get());
     }
 
     /**
-     * Under CLOSE_FAILURE with setUseApproovStatusIfNoToken(true) the network
-     * failures (NO_NETWORK, POOR_NETWORK, MITM_DETECTED) proceed with the status in
-     * the token header instead of throwing, as does NO_APPROOV_SERVICE, while every
-     * other failure still aborts with the fetch status exception.
+     * A request decider can let one host proceed: the network statuses fail
+     * the request with ApproovNetworkException, unless the decision returns
+     * PROCEED for the host, which it gets in lowercase.
      */
     @Test
-    public void testCloseFailureWithStatusInTokenHeaderProceedsOnNetworkFailures() throws Exception {
+    public void testDecisionCanLetOneHostProceed() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setServiceMutator(ApproovServiceMutator.CLOSE_FAILURE);
-        ApproovService.setUseApproovStatusIfNoToken(true);
-        AtomicInteger attempts = countNetworkAttempts();
+        ApproovService.setRequestDecider(STOP_FAILURES);
+        AtomicInteger sent = countSentRequests();
+        String[] network = {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL"};
+        for (String status : network)
+            assertTokenFetchAborts(status, ApproovNetworkException.class, sent);
+        assertEquals(0, sent.get());
 
-        for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED", "NO_APPROOV_SERVICE"}) {
+        String host = getTargetURLHost().toLowerCase(Locale.ROOT);
+        ApproovService.setRequestDecider(outcome -> outcome.getHost().equals(host)
+            ? ApproovDecision.PROCEED : STOP_FAILURES.decide(outcome));
+        for (String status : network) {
             JSONObject reply = sendWithTokenStatus(status);
-            assertEquals(status, status, getHeader(reply, "Approov-Token"));
+            assertNull(status, getHeader(reply, "Approov-Token"));
             assertNotNull(status, getHeader(reply, "Approov-TraceID"));
+            assertEquals(status, status, getHeader(reply, "Approov-Status"));
         }
-        for (String status : new String[] {"REJECTED", "INTERNAL_ERROR", "BAD_URL", "NO_NETWORK_PERMISSION",
-                "MISSING_LIB_DEPENDENCY", "DISABLED"})
-            assertTokenFetchAborts(status, ApproovFetchStatusException.class, attempts);
+        assertEquals(network.length, sent.get());
 
-        // with the flag off again the network failures throw
-        ApproovService.setUseApproovStatusIfNoToken(false);
-        assertTokenFetchAborts("NO_NETWORK", ApproovNetworkException.class, attempts);
+        ApproovService.setRequestDecider(STOP_FAILURES);
+        assertTokenFetchAborts("NO_NETWORK", ApproovNetworkException.class, sent);
     }
 
     /**
-     * Every CLOSE_FAILURE substitution decision, for headers and query parameters,
-     * under CLOSE_FAILURE and under DEFAULT (setServiceMutator(null)). SUCCESS
-     * substitutes; every other secure string status is written in place of the
-     * placeholder and the request
-     * proceeds with the token (a
-     * standard mutator never aborts a request because of a secure string).
+     * Every substitution decision, for headers and query parameters, with a
+     * request decider that stops every token fetch failure and without one.
+     * SUCCESS substitutes; every other secure string status leaves the
+     * placeholder and the request proceeds with the token.
      */
     @Test
-    public void testCloseFailureSubstitutionDecisions() throws Exception {
+    public void testSubstitutionDecisionsWithAndWithoutARequestDecider() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("close-failure-subst"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -1143,14 +1024,13 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
-        AtomicInteger attempts = countNetworkAttempts();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        AtomicInteger sent = countSentRequests();
+        OkHttpClient client = TestClient.get();
         Request header = new Request.Builder().url(getTargetURL()).header("Api-Key", "the-key").build();
         Request query = new Request.Builder().url(getTargetURL() + "?api_key=the-key").build();
 
-        for (ApproovServiceMutator mutator : new ApproovServiceMutator[] {ApproovServiceMutator.CLOSE_FAILURE, null}) {
-            ApproovService.setServiceMutator(mutator);
-            assertSame(ApproovServiceMutator.CLOSE_FAILURE, ApproovService.getServiceMutator());
+        for (ApproovRequestDecider decision : new ApproovRequestDecider[] {STOP_FAILURES, null}) {
+            ApproovService.setRequestDecider(decision);
 
             JSONObject reply = send(client, header);
             assertEquals("the-secret", getHeader(reply, "Api-Key"));
@@ -1165,10 +1045,10 @@ public class ApproovServiceMiniSdkTest {
             assertTrue(reply.getString("url"), reply.getString("url").contains("api_key=not-a-key"));
 
             for (String status : new String[] {"UNKNOWN_KEY", "REJECTED", "NO_APPROOV_SERVICE"}) {
-                String expected = "UNKNOWN_KEY".equals(status) ? "the-key" : status;
+                String expected = "the-key";
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
                 reply = send(client, header);
-                assertEquals(status + " in place of the placeholder", expected, getHeader(reply, "Api-Key"));
+                assertEquals(status + " leaves the placeholder", expected, getHeader(reply, "Api-Key"));
                 assertFalse(status + " still carries the token", getHeader(reply, "Approov-Token").isEmpty());
                 assertSuccessToken(status, reply);
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
@@ -1178,42 +1058,41 @@ public class ApproovServiceMiniSdkTest {
                 assertSuccessToken(status, reply);
             }
 
-            for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED",
+            for (String status : new String[] {"NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL",
                     "INTERNAL_ERROR", "BAD_URL", "DISABLED"}) {
-                int before = attempts.get();
-                String expected = status;
+                int before = sent.get();
+                String expected = "the-key";
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
                 reply = send(client, header);
-                assertEquals(status + " in place of the placeholder", expected, getHeader(reply, "Api-Key"));
+                assertEquals(status + " leaves the placeholder", expected, getHeader(reply, "Api-Key"));
                 assertSuccessToken(status, reply);
                 setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
                 reply = send(client, query);
                 assertTrue(status + ": " + reply.getString("url"), reply.getString("url").contains("api_key=" + expected));
-                assertEquals(status + " proceeds", before + 2, attempts.get());
+                assertEquals(status + " proceeds", before + 2, sent.get());
             }
         }
     }
 
     /**
-     * ALWAYS_PROCEED aborts for no status. A failed secure
-     * string substitution puts its status in place of the placeholder, the request
-     * goes out with the token, and the token header reports the token fetch.
+     * Without a request decider no status aborts. A failed secure
+     * string substitution leaves the placeholder, the request goes out with the
+     * token, and the token header reports the token fetch.
      */
     @Test
-    public void testAlwaysProceedNeverAbortsASubstitution() throws Exception {
+    public void testNoDecisionNeverAbortsASubstitution() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("always-proceed-subst"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"initialSecureStrings\": {\"the-key\": \"the-secret\"}"
         ));
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
-        OkHttpClient client = ApproovService.getOkHttpClient();
-        for (String status : new String[] {"REJECTED", "NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED",
+        OkHttpClient client = TestClient.get();
+        for (String status : new String[] {"REJECTED", "NO_NETWORK", "POOR_NETWORK", "UNTRUSTED_NETWORK", "CAPTIVE_PORTAL",
                 "NO_APPROOV_SERVICE", "INTERNAL_ERROR", "UNKNOWN_KEY"}) {
             setDirective("{\"operation\": \"fetchSecureString\", \"response\": {\"status\": \"" + status + "\"}}");
-            String expected = "UNKNOWN_KEY".equals(status) ? "the-key" : status;
+            String expected = "the-key";
             JSONObject reply = send(client, new Request.Builder().url(getTargetURL()).header("Api-Key", "the-key").build());
             assertEquals(status, expected, getHeader(reply, "Api-Key"));
             assertFalse(status, getHeader(reply, "Approov-Token").isEmpty());
@@ -1268,7 +1147,7 @@ public class ApproovServiceMiniSdkTest {
         
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"acceptAny\": true}");
         
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         
         try (Response response = client.newCall(request).execute()) {
@@ -1279,13 +1158,13 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Dynamic Pinning Updates
      *
-     * When pins are updated dynamically to an invalid state via rebuildPins(),
-     * subsequent requests on the same client should fail with a pinning error.
+     * When the SDK gives invalid pins, the token fetch of the next request reads
+     * them, and that request on the same client fails with a pinning error.
      */
     @Test
     public void testDynamicPinningUpdate() throws Exception {
         reinitializeServiceWithTargetHost("");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).build();
         
         // 1. Success case (default pins are valid)
@@ -1293,15 +1172,13 @@ public class ApproovServiceMiniSdkTest {
             assertEquals(200, response.code());
         }
         
-        // 2. Update pins to invalid state
+        // 2. The next pins that the SDK gives are invalid ones; the token fetch of the next request reads them
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"shouldFail\": true}");
-        ApproovService.rebuildPins();
-        
+
         // 3. Failure case (same client, same host, now should fail)
-        try {
-            client.newCall(request).execute();
-            fail("Expected pinning failure after dynamic update");
-        } catch (IOException e) {
+        try (Response response = client.newCall(request).execute()) {
+            fail("Expected pinning failure after dynamic update, got " + response.code());
+        } catch (javax.net.ssl.SSLPeerUnverifiedException e) {
             // Expected
         }
     }
@@ -1310,7 +1187,7 @@ public class ApproovServiceMiniSdkTest {
      * Dynamic Pinning Updates (isForceApplyPins): the SDK can ask for the
      * current pins to be applied without a
      * configuration change. The pins are rebuilt even though the pinner already
-     * holds pins (so the empty-pinner rebuild in the pinning interceptor does not
+     * holds pins (so the empty-pinner rebuild in the pin check does not
      * apply), the request is checked against the rebuilt pins, and there is no new
      * configuration to acknowledge with fetchConfig.
      */
@@ -1320,7 +1197,7 @@ public class ApproovServiceMiniSdkTest {
         // pinner is not empty
         assertFalse(ApproovService.getCertificatePinner().getPins().isEmpty());
         RecordingSdk sdk = RecordingSdk.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         // the next pins the SDK provides are dummy pins that the target host fails
@@ -1344,7 +1221,7 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testConfigChangeWithForceApplyPinsRebuildsPinsOnce() throws Exception {
         RecordingSdk sdk = RecordingSdk.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"SUCCESS\"," +
@@ -1357,25 +1234,53 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Dynamic Pinning Updates: with neither isConfigChanged nor isForceApplyPins
-     * set, the pins already held are kept: the SDK is not asked for pins and the
-     * pending dummy pins are never applied.
+     * Dynamic Pinning Updates: the pins are read after every token fetch, also
+     * with neither isConfigChanged nor isForceApplyPins set, as another Approov
+     * package in the app can receive the report of a change first. New pins are
+     * used by the request, and fetchConfig is not called.
      */
     @Test
-    public void testNoConfigChangeOrForceApplyPinsKeepsPins() throws Exception {
+    public void testPinsAreReadAfterEveryTokenFetch() throws Exception {
         assertFalse(ApproovService.getCertificatePinner().getPins().isEmpty());
         RecordingSdk sdk = RecordingSdk.install();
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"shouldFail\": true}");
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"SUCCESS\"," +
             " \"configChanged\": false, \"forceApplyPins\": false}}");
         try (Response response = client.newCall(request).execute()) {
+            fail("Expected a pinning failure against the new pins, got " + response.code());
+        } catch (javax.net.ssl.SSLPeerUnverifiedException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+        }
+        assertEquals(1, sdk.count("getPins"));
+        assertEquals(0, sdk.count("fetchConfig"));
+    }
+
+    /**
+     * Dynamic Pinning Updates: pins that are the same as those in use change
+     * nothing and log nothing.
+     */
+    @Test
+    public void testSamePinsChangeNothingAndLogNothing() throws Exception {
+        ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
+        OkHttpClient client = TestClient.get();
+        Request request = new Request.Builder().url(getTargetURL()).get().build();
+        try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
         }
-        assertEquals(0, sdk.count("getPins"));
-        assertEquals(0, sdk.count("fetchConfig"));
+        CertificatePinner before = ApproovService.getCertificatePinner();
+        assertFalse(before.getPins().isEmpty());
+        RecordingSdk sdk = RecordingSdk.install();
+        org.robolectric.shadows.ShadowLog.reset();
+        try (Response response = client.newCall(request).execute()) {
+            assertEquals(200, response.code());
+        }
+        assertEquals("the pins are read", 1, sdk.count("getPins"));
+        assertSame("the pins in use are kept", before, ApproovService.getCertificatePinner());
+        for (org.robolectric.shadows.ShadowLog.LogItem item : org.robolectric.shadows.ShadowLog.getLogs())
+            assertFalse(item.msg, item.msg.contains("Pins"));
     }
 
     // ==================================================================================
@@ -1383,166 +1288,95 @@ public class ApproovServiceMiniSdkTest {
     // ==================================================================================
 
     /**
-     * Guard the out-of-the-box signing state
-     * so that a change of default cannot ship unreviewed. In 3.7.0, as in 3.5.8,
-     * no request carries Signature or Signature-Input until an
-     * ApproovDefaultMessageSigning is installed as the service mutator; with the
-     * default factory every protected request then carries the install
-     * (ecdsa-p256-sha256) signature only, and the account (hmac-sha256) member is
-     * added to the same dictionaries only by a factory set for both.
+     * Guard the out-of-the-box signing state so that a change of default cannot
+     * ship unreviewed. Message signing is on by default: every protected request
+     * carries the install (ecdsa-p256-sha256) and the account (hmac-sha256)
+     * signatures as two members of one Signature and one Signature-Input header.
+     * setMessageSigningEnabled(false) sends the request unsigned, with its token.
      */
     @Test
-    public void testMessageSigningIsOffByDefaultAndTheSigningMutatorTurnsItOn() throws Exception {
+    public void testMessageSigningIsOnByDefaultAndTheSwitchTurnsItOff() throws Exception {
         reinitializeServiceWithTargetHost("");
-        assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
+        assertTrue(ApproovService.isMessageSigningEnabled());
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         JSONObject reply = send(client, request);
-        String token = getHeader(reply, "Approov-Token");
-        assertNotNull(token);
-        assertFalse(token.isEmpty());
+        assertSuccessToken(reply);
+        assertBothSignatures(reply);
+
+        ApproovService.setMessageSigningEnabled(false);
+        assertFalse(ApproovService.isMessageSigningEnabled());
+        reply = send(client, request);
+        assertSuccessToken(reply);
         assertNull(getHeader(reply, "Signature"));
         assertNull(getHeader(reply, "Signature-Input"));
 
-        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning()
-            .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
-        assertInstallSignatureOnly(send(client, request));
-
-        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning()
-            .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-                .setUseInstallAndAccountMessageSigning()));
+        ApproovService.setMessageSigningEnabled(true);
         assertBothSignatures(send(client, request));
     }
 
     /**
-     * Signing is the service mutator (3.5.8). Installing any other mutator,
-     * DEFAULT, ALWAYS_PROCEED, a custom one or null, turns signing off. To combine
-     * signing with other decisions an app subclasses ApproovDefaultMessageSigning:
-     * a subclass making the ALWAYS_PROCEED token decision signs a request that
-     * proceeds after a failed fetch over its empty token header, and a subclass
-     * whose processed request hook changes the request before calling super has
-     * those changes covered by the signature.
+     * Message signing does not depend on a request decider. A
+     * successful request is signed, and a request that
+     * proceeds after a failed fetch has no token header and is not signed. A header
+     * that an app network interceptor adds is covered by the signature, as that
+     * interceptor runs before the Approov interceptor.
      */
     @Test
-    public void testMessageSigningIsTheServiceMutator() throws Exception {
+    public void testMessageSigningIsIndependentOfTheRequestDecider() throws Exception {
         reinitializeServiceWithTargetHost("");
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
 
-        TestSigning.install();
-        assertInstallSignatureOnly(send(client, request));
+        JSONObject signed = send(client, request);
+        assertSuccessToken("request", signed);
+        assertBothSignatures(signed);
 
-        // signing with the ALWAYS_PROCEED token decision
-        TestSigning.installAlwaysProceed();
-        assertInstallSignatureOnly(send(client, request));
+        // signing without a request decider
+        TestSigning.install();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         JSONObject failed = send(client, request);
-        assertEquals("", getHeader(failed, "Approov-Token"));
-        assertInstallSignatureOnly(failed);
-        assertTrue(getHeader(failed, "Signature-Input").contains("\"approov-token\""));
+        assertNull(getHeader(failed, "Approov-Token"));
+        assertUnsignedOnAFailure(failed);
 
-        // a subclass whose processed request hook adds a covered header before signing
-        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes)
-                    throws ApproovException {
-                return super.handleInterceptorProcessedRequest(
-                    request.newBuilder().header("Authorization", "Bearer from-hook").build(), changes);
-            }
-        }.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
-        JSONObject reply = send(client, request);
-        assertInstallSignatureOnly(reply);
-        assertEquals("Bearer from-hook", getHeader(reply, "Authorization"));
+        // an app network interceptor adds a covered header before the Approov interceptor signs
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain ->
+            chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer from-app").build())));
+        JSONObject reply = send(TestClient.get(), request);
+        assertBothSignatures(reply);
+        assertEquals("Bearer from-app", getHeader(reply, "Authorization"));
         String signatureInput = getHeader(reply, "Signature-Input");
-        assertTrue("the hook's change is signed: " + signatureInput, signatureInput.contains("\"authorization\""));
-
-        // any other mutator turns signing off
-        ApproovServiceMutator custom = new ApproovServiceMutator() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
-                return request.newBuilder().header("Authorization", "Bearer from-hook").build();
-            }
-        };
-        for (ApproovServiceMutator mutator : new ApproovServiceMutator[] {ApproovServiceMutator.DEFAULT,
-                ApproovServiceMutator.ALWAYS_PROCEED, custom, null}) {
-            TestSigning.install();
-            ApproovService.setServiceMutator(mutator);
-            reply = send(client, request);
-            assertSuccessToken(String.valueOf(mutator), reply);
-            assertNull(mutator + ": unsigned", getHeader(reply, "Signature"));
-            assertNull(mutator + ": unsigned", getHeader(reply, "Signature-Input"));
-        }
-        assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
+        assertTrue("the app's header is signed: " + signatureInput, signatureInput.contains("\"authorization\""));
     }
 
     /**
-     * A host factory replaces the default factory for its
-     * host (matched without regard to case), removing it reinstates the default,
-     * a signer with no factory signs nothing, and initialize() resets the mutator
-     * to DEFAULT so that signing is off until the app installs a signer again.
+     * initialize() keeps the message signing switch, so that a protected request
+     * stays unsigned after it until the app turns signing on again.
      */
     @Test
-    public void testHostFactoryAppliesAndInitializeResetsSigning() throws Exception {
+    public void testInitializeKeepsTheMessageSigningSwitch() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovDefaultMessageSigning.SignatureParametersFactory accountOnly =
-            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory().setUseAccountMessageSigning();
-        ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning()
-            .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory())
-            .putHostFactory(getTargetHost().toUpperCase(java.util.Locale.ROOT), accountOnly);
-        ApproovService.setServiceMutator(signer);
         Request request = new Request.Builder().url(getTargetURL()).get().build();
+        ApproovService.setMessageSigningEnabled(false);
+        JSONObject reply = send(TestClient.get(), request);
+        assertSuccessToken(reply);
+        assertNull(getHeader(reply, "Signature"));
+        assertNull(getHeader(reply, "Signature-Input"));
 
-        JSONObject reply = send(ApproovService.getOkHttpClient(), request);
-        assertTrue(getHeader(reply, "Signature"), getHeader(reply, "Signature").startsWith("account=:"));
-        assertFalse(getHeader(reply, "Signature-Input"), getHeader(reply, "Signature-Input").contains("install="));
-
-        signer.putHostFactory(getTargetHost(), null);
-        assertInstallSignatureOnly(send(ApproovService.getOkHttpClient(), request));
-
-        // initialize resets the mutator, so signing is off
-        signer.putHostFactory(getTargetHost(), accountOnly);
         ApproovService.initialize(context, validInitialConfig);
-        assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
-        reply = send(ApproovService.getOkHttpClient(), request);
+        assertFalse(ApproovService.isMessageSigningEnabled());
+        reply = send(TestClient.get(), request);
         assertSuccessToken(reply);
         assertNull(getHeader(reply, "Signature"));
-        assertNull(getHeader(reply, "Signature-Input"));
-        // a new signer has no host factory; the app's own signer keeps its own
-        TestSigning.install();
-        assertInstallSignatureOnly(send(ApproovService.getOkHttpClient(), request));
-        ApproovService.setServiceMutator(signer);
-        assertTrue(getHeader(send(ApproovService.getOkHttpClient(), request), "Signature").startsWith("account=:"));
-        // a signer with no factory signs nothing
-        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning());
-        reply = send(ApproovService.getOkHttpClient(), request);
-        assertSuccessToken(reply);
-        assertNull(getHeader(reply, "Signature"));
-        assertNull(getHeader(reply, "Signature-Input"));
+        ApproovService.setMessageSigningEnabled(true);
+        reply = send(TestClient.get(), request);
+        assertBothSignatures(reply);
     }
 
     /**
-     * A bare SignatureParametersFactory, like the default factory, produces the
-     * install signature only; both signatures only when selected explicitly.
-     */
-    @Test
-    public void testBareFactoryDefaultsToTheInstallSignature() {
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory =
-            new ApproovDefaultMessageSigning.SignatureParametersFactory();
-        assertEquals(java.util.Collections.singletonList(ApproovDefaultMessageSigning.ALG_ES256), factory.getAlgs());
-        assertEquals(java.util.Collections.singletonList(ApproovDefaultMessageSigning.ALG_ES256),
-            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory().getAlgs());
-        assertEquals(java.util.Collections.singletonList(ApproovDefaultMessageSigning.ALG_ES256),
-            factory.setUseInstallMessageSigning().getAlgs());
-        assertEquals(java.util.Collections.singletonList(ApproovDefaultMessageSigning.ALG_HS256),
-            factory.setUseAccountMessageSigning().getAlgs());
-        assertEquals(java.util.Arrays.asList(ApproovDefaultMessageSigning.ALG_ES256,
-            ApproovDefaultMessageSigning.ALG_HS256), factory.setUseInstallAndAccountMessageSigning().getAlgs());
-    }
-
-    /**
-     * When one of the two signatures of a factory set for both cannot be produced
-     * the request proceeds with the other, rather than unsigned or aborted.
+     * When one of the two signatures cannot be produced the request proceeds with
+     * the other, rather than unsigned or failed.
      */
     @Test
     public void testBothSigningFallsBackToAccountWhenInstallKeyUnavailable() throws Exception {
@@ -1550,10 +1384,9 @@ public class ApproovServiceMiniSdkTest {
         reinitializeService(scenarioJson(uniqueCaseName("no-install-key-default"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
             "\"simulateInstallKeyFailure\": true"));
-        TestSigning.install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-            .setUseInstallAndAccountMessageSigning());
+        TestSigning.install();
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -1572,19 +1405,16 @@ public class ApproovServiceMiniSdkTest {
      * Install Signature Success / Single Signature Application
      * Unprotected Request Processing
      *
-     * Install message signing successfully generates signature headers (install=...)
-     * only once per request. Unprotected requests receive no signature headers.
+     * Message signing adds the install signature (install=...) as the first member
+     * of the signature headers, only once per request. Unprotected requests receive
+     * no signature headers.
      */
     @Test
     public void testUpdateRequestInstallMessageSigningAddsSignatureHeaders() throws Exception {
         reinitializeServiceWithTargetHost("");
-        
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory = 
-            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-            .setUseInstallMessageSigning();
-        TestSigning.install(factory);
+        TestSigning.install();
  
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -1592,15 +1422,16 @@ public class ApproovServiceMiniSdkTest {
             assertNotNull(getHeader(reply, "Approov-Token"));
             String signatureInput = getHeader(reply, "Signature-Input");
             assertNotNull(signatureInput);
-            assertTrue(signatureInput.startsWith("install="));
-            assertFalse(signatureInput.contains("account="));
+            assertTrue(signatureInput, signatureInput.startsWith("install=("));
+            assertTrue(signatureInput, signatureInput.contains("alg=\"ecdsa-p256-sha256\""));
+            assertEquals(signatureInput, signatureInput.indexOf("install="), signatureInput.lastIndexOf("install="));
             
             String signature = getHeader(reply, "Signature");
             assertNotNull(signature);
-            assertTrue(signature.startsWith("install=:"));
-            assertTrue(signature.endsWith(":"));
-            assertFalse(signature.contains("\""));
-            assertFalse(signature.contains("account="));
+            assertTrue(signature, signature.startsWith("install=:"));
+            assertTrue(signature, signature.endsWith(":"));
+            assertFalse(signature, signature.contains("\""));
+            assertEquals(signature, signature.indexOf("install="), signature.lastIndexOf("install="));
         }
         
         Request unprotectedRequest = new Request.Builder().url(getNotInApproovURL()).get().build();
@@ -1615,18 +1446,16 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Account Message Signing
      *
-     * Account message signing produces the expected signature headers (account=...).
+     * Message signing adds the account signature (account=...) as the second
+     * member of the signature headers, over the same covered components as the
+     * install signature.
      */
     @Test
     public void testUpdateRequestAccountMessageSigningAddsSignatureHeaders() throws Exception {
         reinitializeServiceWithTargetHost("");
-        
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory = 
-            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-            .setUseAccountMessageSigning();
-        TestSigning.install(factory);
+        TestSigning.install();
  
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -1634,23 +1463,32 @@ public class ApproovServiceMiniSdkTest {
             assertNotNull(getHeader(reply, "Approov-Token"));
             String signatureInput = getHeader(reply, "Signature-Input");
             assertNotNull(signatureInput);
-            assertTrue(signatureInput.startsWith("account="));
-            assertFalse(signatureInput.contains("install="));
+            int account = signatureInput.indexOf(", account=(");
+            assertTrue(signatureInput, account > 0);
+            assertTrue(signatureInput, signatureInput.substring(account).contains("alg=\"hmac-sha256\""));
+            // both members cover the same components
+            String installComponents = signatureInput.substring(signatureInput.indexOf('(') + 1,
+                signatureInput.indexOf(')'));
+            String accountComponents = signatureInput.substring(signatureInput.indexOf('(', account) + 1,
+                signatureInput.indexOf(')', account));
+            assertEquals(installComponents, accountComponents);
             
             String signature = getHeader(reply, "Signature");
             assertNotNull(signature);
-            assertTrue(signature.startsWith("account=:"));
-            assertTrue(signature.endsWith(":"));
-            assertFalse(signature.contains("\""));
-            assertFalse(signature.contains("install="));
+            assertTrue(signature, signature.contains(", account=:"));
+            assertTrue(signature, signature.endsWith(":"));
+            assertFalse(signature, signature.contains("\""));
+            assertEquals(signature, signature.indexOf("account="), signature.lastIndexOf("account="));
         }
     }
 
     /**
      * Install Key Generation Failure / Signing Failure Fallback
      *
-     * Install message signature fails if key pair generation fails; no signature
-     * headers are added to the request, but the request proceeds with a token.
+     * The install message signature fails if key pair generation fails, and the
+     * request goes with the account signature only. If the account signature is
+     * not available either, no signature headers are added, but the request
+     * proceeds with a token: signing never fails a request.
      */
     @Test
     public void testInstallMessageSigningFailsGracefullyIfKeyGenerationFails() throws Exception {
@@ -1658,18 +1496,29 @@ public class ApproovServiceMiniSdkTest {
         String body = "\"protectedDomains\": [\"" + targetHost + "\"]," +
                        "\"simulateInstallKeyFailure\": true";
         reinitializeService(scenarioJson(uniqueCaseName("no-install-key"), body));
-        
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory =
-            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory().setUseInstallMessageSigning();
-        TestSigning.install(factory);
+        TestSigning.install();
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
-        
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
             JSONObject reply = new JSONObject(response.body().string());
-            
+            assertNotNull(getHeader(reply, "Approov-Token"));
+            assertTrue(getHeader(reply, "Signature"), getHeader(reply, "Signature").startsWith("account=:"));
+            assertFalse(getHeader(reply, "Signature-Input"), getHeader(reply, "Signature-Input").contains("install="));
+        }
+
+        // the account signature is not available either
+        RecordingSdk.install(new RecordingSdk() {
+            @Override
+            public String getAccountMessageSignature(String message) {
+                calls.add("getAccountMessageSignature");
+                return null;
+            }
+        });
+        try (Response response = client.newCall(request).execute()) {
+            assertEquals(200, response.code());
+            JSONObject reply = new JSONObject(response.body().string());
             assertNotNull(getHeader(reply, "Approov-Token"));
             assertNull(getHeader(reply, "Signature"));
             assertNull(getHeader(reply, "Signature-Input"));
@@ -1679,22 +1528,17 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Digest Body Application
      *
-     * The digest body (Content-Digest) for an install message signature is present
-     * for POST, PUT, and PATCH requests when body digest is configured.
+     * The body digest (Content-Digest) is added and covered by the signatures for
+     * POST, PUT, and PATCH requests whose body is repeatable with a known length.
      */
     @Test
     public void testDigestBodyAppendedForPOSTPUTPATCHRequests() throws Exception {
         reinitializeServiceWithTargetHost("");
-        
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory = ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-            .setUseInstallMessageSigning();
-        factory.setBodyDigestConfig(ApproovDefaultMessageSigning.DIGEST_SHA256, true);
-        
-        TestSigning.install(factory);
+        TestSigning.install();
 
         String[] methods = {"POST", "PUT", "PATCH"};
         for (String method : methods) {
-            OkHttpClient client = ApproovService.getOkHttpClient();
+            OkHttpClient client = TestClient.get();
             RequestBody reqBody = RequestBody.create(MediaType.parse("application/json"), "{\"test\": 1}");
             Request request = new Request.Builder()
                 .url(getTargetURL())
@@ -1708,8 +1552,10 @@ public class ApproovServiceMiniSdkTest {
                 assertNotNull(getHeader(reply, "Approov-Token"));
                 String sigInput = getHeader(reply, "Signature-Input");
                 assertNotNull("Missing Signature-Input for " + method, sigInput);
-                assertTrue(sigInput.contains("content-digest"));
-                assertNotNull("Missing Content-Digest for " + method, getHeader(reply, "Content-Digest"));
+                assertTrue(sigInput, sigInput.contains("content-digest"));
+                String digest = getHeader(reply, "Content-Digest");
+                assertNotNull("Missing Content-Digest for " + method, digest);
+                assertTrue(digest, digest.startsWith("sha-256=:"));
             }
         }
     }
@@ -1740,10 +1586,11 @@ public class ApproovServiceMiniSdkTest {
     /**
      * Non-existent Secure String Key
      *
-     * Fetch a secure string using a non-existent key returns null.
+     * Fetch a secure string using a non-existent key returns null, and
+     * does not throw.
      */
     @Test
-    public void testFetchSecureStringReturnsNilForUnknownKey() throws ApproovException {
+    public void testFetchSecureStringReturnsNullForUnknownKey() throws ApproovException {
         setDirective("{" +
             "  \"operation\": \"fetchSecureString\"," +
             "  \"response\": {" +
@@ -1751,8 +1598,7 @@ public class ApproovServiceMiniSdkTest {
             "  }" +
             "}");
  
-        String secureString = ApproovService.fetchSecureString("missing-key", null);
-        assertNull(secureString);
+        assertNull(ApproovService.fetchSecureString("missing-key", null));
     }
 
     /**
@@ -1766,9 +1612,9 @@ public class ApproovServiceMiniSdkTest {
             ApproovService.fetchSecureString("", null);
             fail("Expected ApproovException");
         } catch (ApproovException e) {
-            // SDK validates key length: "Approov secure string key must be between 1 and 64 characters"
+            // the SDK checks the length of a key and throws IllegalArgumentException for an empty key
             assertTrue("Expected key validation message: " + e.getMessage(),
-                e.getMessage().contains("1 and 64") || e.getMessage().toUpperCase().contains("BAD_KEY"));
+                e.getMessage().contains("Approov secure string key is invalid"));
         }
     }
 
@@ -1787,7 +1633,7 @@ public class ApproovServiceMiniSdkTest {
             assertTrue("Expected null-related message: " + e.getMessage(),
                 e.getMessage().toLowerCase().contains("null"));
         } catch (IllegalArgumentException e) {
-            // SDK may throw directly before service layer catches it
+            // SDK may throw directly before the package catches it
             assertTrue("Expected null-related message: " + e.getMessage(),
                 e.getMessage().toLowerCase().contains("null"));
         }
@@ -1866,42 +1712,27 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // Stale Protection Refresh
+    // Request held before transmission
     // ==================================================================================
 
-    // message signing (which supports protection refresh) that counts processed
-    // request callback invocations, so that tests can observe how many times
-    // protection was applied, and the request signed, for a request
-    private static class CountingMutator extends ApproovDefaultMessageSigning {
-        final AtomicInteger processedCount = new AtomicInteger();
-
-        CountingMutator(ApproovDefaultMessageSigning.SignatureParametersFactory factory) {
-            setDefaultFactory(factory);
-        }
-
-        @Override
-        public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes)
-                throws ApproovException {
-            processedCount.incrementAndGet();
-            return super.handleInterceptorProcessedRequest(request, changes);
-        }
+    // counts how many times protection was applied, and the request signed, for a
+    // request: each signed attempt asks the SDK once for each signature
+    private static int installSignatures(RecordingSdk sdk) {
+        return sdk.count("getInstallMessageSignature");
     }
 
     /**
-     * A request that is held between the token interceptor applying protection and
-     * the request being transmitted (simulated by advancing the elapsed realtime
-     * clock in a network interceptor that runs before the Approov freshness
-     * interceptor) must have its protection refreshed at the network layer: the
-     * processed request callback runs a second time and the transmitted request
-     * carries exactly one token and one set of signature headers.
+     * A request that is held before transmission (simulated by advancing the
+     * elapsed realtime clock in a network interceptor that runs before the Approov
+     * interceptor) is processed once, at send time: it is signed once and the
+     * transmitted request carries exactly one token and one set of signature
+     * headers.
      */
     @Test
-    public void testStaleRequestProtectionRefreshedAtNetworkLayer() throws Exception {
+    public void testHeldRequestIsProcessedOnceAtSendTime() throws Exception {
         reinitializeServiceWithTargetHost("");
-
-        CountingMutator signing = new CountingMutator(
-            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory().setUseInstallMessageSigning());
-        ApproovService.setServiceMutator(signing);
+        TestSigning.install();
+        RecordingSdk sdk = RecordingSdk.install();
 
         // simulate a device suspend between protection and transmission on the
         // first network attempt only
@@ -1917,46 +1748,39 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(request).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
 
-            // protection was applied at the application layer and refreshed once at
-            // the network layer
-            assertEquals(2, signing.processedCount.get());
+            // protection was applied once, after the hold
+            assertEquals(1, installSignatures(sdk));
+            assertEquals(1, sdk.count("getAccountMessageSignature"));
 
-            // the transmitted request carries a token and exactly one signature
+            // the transmitted request carries a token and exactly one set of signatures
             assertNotNull(getHeader(reply, "Approov-Token"));
+            assertBothSignatures(reply);
             String signature = getHeader(reply, "Signature");
-            assertNotNull(signature);
-            assertTrue(signature.startsWith("install="));
             assertEquals(signature.indexOf("install="), signature.lastIndexOf("install="));
             String signatureInput = getHeader(reply, "Signature-Input");
-            assertNotNull(signatureInput);
-            assertTrue(signatureInput.startsWith("install="));
             assertEquals(signatureInput.indexOf("install="), signatureInput.lastIndexOf("install="));
         }
     }
 
     /**
-     * A request that is not held between protection and transmission must not have
-     * its protection refreshed, and disabling the stale protection refresh must
-     * prevent a refresh even for a held request.
+     * A request that is transmitted promptly is processed once, and so is a held
+     * request: the hold adds no second processing.
      */
     @Test
-    public void testProtectionNotRefreshedWhenFreshOrDisabled() throws Exception {
+    public void testPromptAndHeldRequestsAreEachProcessedOnce() throws Exception {
         reinitializeServiceWithTargetHost("");
-
-        CountingMutator signing = new CountingMutator(
-            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory().setUseInstallMessageSigning());
-        ApproovService.setServiceMutator(signing);
+        TestSigning.install();
+        RecordingSdk sdk = RecordingSdk.install();
 
         // a request that is transmitted promptly is not reprocessed
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         Request request = new Request.Builder().url(getTargetURL()).get().build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
-            assertEquals(1, signing.processedCount.get());
+            assertEquals(1, installSignatures(sdk));
         }
 
-        // with the refresh disabled even a held request is not reprocessed
-        ApproovService.setStaleProtectionRefreshPeriod(0);
+        // a held request is processed once more, not twice
         AtomicInteger attempts = new AtomicInteger();
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
@@ -1964,66 +1788,26 @@ public class ApproovServiceMiniSdkTest {
                     ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
                 return chain.proceed(chain.request());
             });
-        ApproovService.setOkHttpClientBuilder(builder);
-        client = ApproovService.getOkHttpClient();
+        TestClient.setBuilder(builder);
+        client = TestClient.get();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
-            assertEquals(2, signing.processedCount.get());
-        }
-    }
-
-    /**
-     * A custom mutator that does not opt in to protection refresh (via
-     * supportsProtectionRefresh) must not have its processed request callback
-     * reinvoked for a held request. A redirect or a retry reinvokes it.
-     */
-    @Test
-    public void testProtectionNotRefreshedForNonOptedInMutator() throws Exception {
-        reinitializeServiceWithTargetHost("");
-
-        // a custom mutator implementing the interface directly, which does not
-        // override supportsProtectionRefresh and so defaults to unsupported
-        AtomicInteger processedCount = new AtomicInteger();
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes)
-                    throws ApproovException {
-                processedCount.incrementAndGet();
-                return request;
-            }
-        });
-
-        AtomicInteger attempts = new AtomicInteger();
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
-            .addNetworkInterceptor(chain -> {
-                if (attempts.getAndIncrement() == 0)
-                    ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
-                return chain.proceed(chain.request());
-            });
-        ApproovService.setOkHttpClientBuilder(builder);
-
-        OkHttpClient client = ApproovService.getOkHttpClient();
-        Request request = new Request.Builder().url(getTargetURL()).get().build();
-        try (Response response = client.newCall(request).execute()) {
-            assertEquals(200, response.code());
-            assertEquals(1, processedCount.get());
+            assertEquals(2, installSignatures(sdk));
         }
     }
 
     // ==================================================================================
-    // Regression tests: refresh, redirect, retry and pin rebuild behaviour
+    // Regression tests: held request, redirect, retry and pin rebuild behaviour
     // ==================================================================================
 
     /**
-     * Control: a held request whose refreshed fetch fails is sent with an empty
-     * token header (the token of the stale attempt replaced) and, with message
-     * signing making the ALWAYS_PROCEED decision, a single signature regenerated
-     * over that empty token header (3.5.8 signs such a request).
+     * Control: a held request whose fetch fails is sent without a request decider, with
+     * no token header and no signature.
      */
     @Test
-    public void testStaleFailureRewritesStatusOnWire() throws Exception {
+    public void testHeldRequestFetchFailureIsOnWire() throws Exception {
         reinitializeServiceWithTargetHost("");
-        TestSigning.installAlwaysProceed();
+        TestSigning.install();
         okhttp3.Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
             setDirective("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}");
@@ -2031,22 +1815,18 @@ public class ApproovServiceMiniSdkTest {
         };
         try (Response response = clientHeldBy(hold).newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
-            assertInstallSignatureOnly(reply);
-            String signatureInput = getHeader(reply, "Signature-Input");
-            assertTrue(signatureInput, signatureInput.contains("\"approov-token\""));
-            assertEquals("one signature, regenerated", signatureInput.indexOf("install="),
-                signatureInput.lastIndexOf("install="));
+            assertNull(getHeader(reply, "Approov-Token"));
+            assertEquals("NO_NETWORK", getHeader(reply, "Approov-Status"));
+            assertUnsignedOnAFailure(reply);
         }
     }
 
     /**
-     * A refresh whose fetch says the URL is a secrets-only API
-     * (UNPROTECTED_URL) must strip the token and trace headers and the
-     * signatures rather than send them unchanged.
+     * A held request whose fetch says the URL is a secrets-only API
+     * (UNPROTECTED_URL) is sent with no token, trace header or signature.
      */
     @Test
-    public void testStaleUnprotectedRemovesHeadersOnWire() throws Exception {
+    public void testHeldUnprotectedRequestHasNoApproovHeadersOnWire() throws Exception {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         okhttp3.Interceptor hold = chain -> {
@@ -2056,7 +1836,7 @@ public class ApproovServiceMiniSdkTest {
         };
         try (Response response = clientHeldBy(hold).newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertNull("Stale token must not survive UNPROTECTED_URL", getHeader(reply, "Approov-Token"));
+            assertNull("No token for UNPROTECTED_URL", getHeader(reply, "Approov-Token"));
             assertNull(getHeader(reply, "Approov-TraceID"));
             assertNull(getHeader(reply, "Signature"));
         }
@@ -2071,7 +1851,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0) {
                 return response.newBuilder().code(302).message("Found")
@@ -2079,7 +1859,7 @@ public class ApproovServiceMiniSdkTest {
             }
             return response;
         }));
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
+        try (Response response = TestClient.get().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertNull("Unprotected redirect received protected origin token", getHeader(reply, "Approov-Token"));
@@ -2097,7 +1877,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0) {
                 return response.newBuilder().code(302).message("Found")
@@ -2105,7 +1885,7 @@ public class ApproovServiceMiniSdkTest {
             }
             return response;
         }));
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
+        try (Response response = TestClient.get().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertTrue(reply.getString("url").endsWith("/redirected"));
@@ -2121,23 +1901,21 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * A refresh must not mutate the marker of the original request. A retry
-     * that reuses the original request object must be refreshed again rather than
-     * sent with its stale headers under a marker that now looks fresh.
+     * A retry that reuses the original request object is processed again, with a
+     * new fetch, and does not carry the headers of the first attempt: its status
+     * header carries the status of its own fetch.
      */
     @Test
-    public void testRetryOfOriginalRequestIsRefreshedAgain() throws Exception {
+    public void testRetryOfOriginalRequestIsProcessedAgain() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
-        // the refreshed failure is visible as the status in the token header
-        ApproovService.setUseApproovStatusIfNoToken(true);
+        // without a request decider the failure is visible as the status in the status header
         AtomicInteger attempts = new AtomicInteger();
         okhttp3.Interceptor hold = chain -> {
             if (attempts.getAndIncrement() == 0) {
                 ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
                 setDirective("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}");
             } else {
-                setDirective("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}");
+                setDirective("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"POOR_NETWORK\"}}");
             }
             return chain.proceed(chain.request());
         };
@@ -2148,7 +1926,8 @@ public class ApproovServiceMiniSdkTest {
             try (Response first = chain.proceed(chain.request())) {
                 try {
                     JSONObject reply = new JSONObject(first.body().string());
-                    assertEquals("NO_NETWORK", getHeader(reply, "Approov-Token"));
+                    assertNull(getHeader(reply, "Approov-Token"));
+                    assertEquals("NO_NETWORK", getHeader(reply, "Approov-Status"));
                 } catch (Exception e) {
                     throw new IOException(e);
                 }
@@ -2158,70 +1937,9 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("Retry must use refreshed status, not mark the original status fresh", "NO_NETWORK", getHeader(reply, "Approov-Token"));
+            assertNull(getHeader(reply, "Approov-Token"));
+            assertEquals("Retry must use its own fetch status", "POOR_NETWORK", getHeader(reply, "Approov-Status"));
         }
-    }
-
-    /**
-     * Control: a factory subclass setting an explicit algorithm produces that single
-     * signature, and debug mode emits a per-member Signature-Base-Digest.
-     */
-    @Test
-    public void testExplicitAlgorithmAndDebugDigest() throws Exception {
-        reinitializeServiceWithTargetHost("");
-        ApproovDefaultMessageSigning.SignatureParametersFactory factory = new ApproovDefaultMessageSigning.SignatureParametersFactory() {
-            @Override
-            protected io.approov.util.okhttp.sig.SignatureParameters buildSignatureParameters(ApproovDefaultMessageSigning.OkHttpComponentProvider provider, ApproovRequestMutations changes) throws ApproovDefaultMessageSigning.RequiredBodyDigestException {
-                io.approov.util.okhttp.sig.SignatureParameters params = super.buildSignatureParameters(provider, changes);
-                params.setAlg(ApproovDefaultMessageSigning.ALG_HS256);
-                params.setDebugMode(true);
-                return params;
-            }
-        };
-        factory.setAddApproovTokenHeader(true).setUseInstallAndAccountMessageSigning();
-        TestSigning.install(factory);
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
-            JSONObject reply = new JSONObject(response.body().string());
-            assertTrue(getHeader(reply, "Signature").startsWith("account=:"));
-            assertFalse(getHeader(reply, "Signature-Input").contains("install="));
-            assertTrue(getHeader(reply, "Signature-Base-Digest").startsWith("account=:"));
-        }
-    }
-
-    /**
-     * Every handleInterceptor hook declares exactly ApproovException, so that an
-     * app aborts a request with an ApproovException and a delegating override can
-     * declare it. The pinning hook keeps its 3.5.x signature with no checked
-     * exception. Message signing is a mutator, with a processed request override of
-     * its own.
-     */
-    @Test
-    public void testAllInterceptorHooksDeclareApproovException() throws Exception {
-        int hooks = 0;
-        for (java.lang.reflect.Method m : ApproovServiceMutator.class.getMethods()) {
-            if (m.getName().startsWith("handleInterceptor")) {
-                hooks++;
-                assertEquals(m.getName(), java.util.Collections.singletonList(ApproovException.class),
-                    java.util.Arrays.asList(m.getExceptionTypes()));
-            }
-        }
-        assertEquals(5, hooks);
-        assertEquals(0, ApproovServiceMutator.class.getMethod("handlePinningShouldProcessRequest", Request.class)
-            .getExceptionTypes().length);
-        assertTrue(ApproovServiceMutator.class.isAssignableFrom(ApproovDefaultMessageSigning.class));
-        assertEquals(ApproovDefaultMessageSigning.class, ApproovDefaultMessageSigning.class.getMethod(
-            "handleInterceptorProcessedRequest", Request.class, ApproovRequestMutations.class).getDeclaringClass());
-        ApproovServiceMutator delegating = new ApproovServiceMutator() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) throws ApproovException {
-                return ApproovServiceMutator.DEFAULT.handleInterceptorProcessedRequest(request, changes);
-            }
-            @Override
-            public boolean handlePinningShouldProcessRequest(Request request) {
-                return ApproovServiceMutator.DEFAULT.handlePinningShouldProcessRequest(request);
-            }
-        };
-        assertNotNull(delegating);
     }
 
     /**
@@ -2237,7 +1955,7 @@ public class ApproovServiceMiniSdkTest {
         }
         CertificatePinner valid = new CertificatePinner.Builder().add(getTargetHost(), CertificatePinner.pin(peer)).build();
         AtomicInteger reads = new AtomicInteger();
-        ApproovPinningInterceptor interceptor = new ApproovPinningInterceptor() {
+        ApproovPins interceptor = new ApproovPins() {
             @Override synchronized CertificatePinner getCertificatePinner() {
                 CertificatePinner snapshot = super.getCertificatePinner();
                 if (reads.incrementAndGet() == 2) {
@@ -2254,10 +1972,10 @@ public class ApproovServiceMiniSdkTest {
                 return snapshot;
             }
         };
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, valid);
-        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(interceptor).build();
+        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(pinCheck(interceptor)).build();
         Request request = new Request.Builder().url(getTargetURL()).build();
         try (Response response = client.newCall(request).execute()) {
             assertEquals(200, response.code());
@@ -2279,7 +1997,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0)
                 return response.newBuilder().code(303).message("See Other").header("Location", getTargetURL()).build();
@@ -2287,7 +2005,7 @@ public class ApproovServiceMiniSdkTest {
         }));
         RequestBody body = RequestBody.create("{\"a\":1}", MediaType.parse("application/json"));
         Request request = new Request.Builder().url(getTargetURL()).post(body).build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertEquals("GET", reply.getString("method"));
@@ -2304,7 +2022,7 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * A secure string with surrounding whitespace is stored
-     * trimmed by OkHttp; stripping must still recognise the header as one this layer
+     * trimmed by OkHttp; stripping must still recognise the header as one this package
      * installed and restore the placeholder before a redirect to a host not added to Approov.
      */
     @Test
@@ -2317,14 +2035,14 @@ public class ApproovServiceMiniSdkTest {
         TestSigning.install();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
             Response response = chain.proceed(chain.request());
             if (attempts.getAndIncrement() == 0)
                 return response.newBuilder().code(302).message("Found").header("Location", getNotInApproovURL()).build();
             return response;
         }));
         Request request = new Request.Builder().url(getTargetURL()).header("Api-Key", "header-key").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
             assertEquals("header-key", getHeader(reply, "Api-Key"));
@@ -2345,11 +2063,17 @@ public class ApproovServiceMiniSdkTest {
         List<String> signatures = new ArrayList<>();
         List<String> authorizations = new ArrayList<>();
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
-                signatures.add(chain.request().header("Signature"));
                 authorizations.add(chain.request().header("Authorization"));
                 Response response = chain.proceed(chain.request());
+                // the response carries the request as the app built it, so the signature is read from the echo of
+                // the server
+                try {
+                    signatures.add(getHeader(new JSONObject(response.peekBody(Long.MAX_VALUE).string()), "Signature"));
+                } catch (Exception e) {
+                    throw new IOException(e);
+                }
                 if (attempts.getAndIncrement() == 0)
                     return response.newBuilder().code(401).message("Unauthorized").build();
                 return response;
@@ -2359,15 +2083,16 @@ public class ApproovServiceMiniSdkTest {
                     return null;
                 return response.request().newBuilder().header("Authorization", "Bearer second").build();
             }));
-        Request request = new Request.Builder().url(getTargetURL()).header("Authorization", "Bearer first").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        // a network interceptor sees the body before OkHttp decompresses it, so the echo is asked for without gzip
+        Request request = new Request.Builder().url(getTargetURL()).header("Authorization", "Bearer first")
+            .header("Accept-Encoding", "identity").build();
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, attempts.get());
             assertEquals(java.util.Arrays.asList("Bearer first", "Bearer second"), authorizations);
             assertNotNull(signatures.get(0));
             JSONObject reply = new JSONObject(response.body().string());
-            // the recording interceptor runs before the freshness interceptor, so the
-            // reply carries what left after reprotection: a different signature
+            // the reply carries what left the device: a different signature for the retry
             assertNotEquals("the retry must be signed over the new Authorization",
                 signatures.get(0), getHeader(reply, "Signature"));
             assertEquals("Bearer second", getHeader(reply, "Authorization"));
@@ -2392,7 +2117,7 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionQueryParam("api_key");
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
                 Response response = chain.proceed(chain.request());
                 if (attempts.getAndIncrement() == 0) {
@@ -2409,7 +2134,7 @@ public class ApproovServiceMiniSdkTest {
             }));
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key")
             .header("Authorization", "Bearer first").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
@@ -2463,7 +2188,7 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionQueryParam("api_key");
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
                 Response response = chain.proceed(chain.request());
                 if (attempts.getAndIncrement() == 0) {
@@ -2479,19 +2204,19 @@ public class ApproovServiceMiniSdkTest {
             }));
         Request request = new Request.Builder().url(getTargetURL() + "?api_key=query-key")
             .header("Authorization", "Bearer first").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(2, attempts.get());
             return new JSONObject(response.body().string());
         }
     }
 
     /**
-     * A refresh must not undo a header change the app made after
-     * the substitution. An OkHttp authenticator replaces the placeholder with a second
-     * key; the stale refresh substitutes that key, not the first one.
+     * A retry must keep a header change the app made after the substitution. An
+     * OkHttp authenticator replaces the placeholder with a second key; the retry
+     * substitutes that key, not the first one.
      */
     @Test
-    public void testRefreshedSubstitutionHonoursAuthenticatorHeaderReplacement() throws Exception {
+    public void testSubstitutionHonoursAuthenticatorHeaderReplacement() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("auth-rotates-key"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -2499,11 +2224,11 @@ public class ApproovServiceMiniSdkTest {
         ));
         ApproovService.addSubstitutionHeader("Api-Key", null);
         AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder()
+        TestClient.setBuilder(new OkHttpClient.Builder()
             .addNetworkInterceptor(chain -> {
                 Response response = chain.proceed(chain.request());
                 if (attempts.getAndIncrement() == 0) {
-                    // the app's authenticator will retry after this; make the retry stale
+                    // the app's authenticator will retry after this, after a hold
                     ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
                     return response.newBuilder().code(401).message("Unauthorized").build();
                 }
@@ -2516,7 +2241,7 @@ public class ApproovServiceMiniSdkTest {
                 return response.request().newBuilder().header("Api-Key", "second-key").build();
             }));
         Request request = new Request.Builder().url(getTargetURL()).header("Api-Key", "first-key").build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
             assertEquals(2, attempts.get());
             JSONObject reply = new JSONObject(response.body().string());
@@ -2526,11 +2251,11 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * Stripping a substitution restores every original field of
-     * a repeated header, in order.
+     * A host not added to Approov leaves every original field of a repeated
+     * header, in order.
      */
     @Test
-    public void testStaleUnknownUrlRestoresAllOriginalHeaderValues() throws Exception {
+    public void testUnknownUrlLeavesAllOriginalHeaderValues() throws Exception {
         String targetHost = getTargetHost();
         reinitializeService(scenarioJson(uniqueCaseName("repeated-header"),
             "\"protectedDomains\": [\"" + targetHost + "\"]," +
@@ -2539,8 +2264,8 @@ public class ApproovServiceMiniSdkTest {
         ApproovService.addSubstitutionHeader("X-List", null);
         okhttp3.Interceptor hold = chain -> {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(10));
-            // a refresh to a host not added to Approov restores the placeholders (an
-            // UNPROTECTED_URL refresh would substitute afresh)
+            // a host not added to Approov keeps the placeholders (an UNPROTECTED_URL
+            // status would substitute them)
             setDirective("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"UNKNOWN_URL\"}}");
             return chain.proceed(chain.request());
         };
@@ -2554,42 +2279,42 @@ public class ApproovServiceMiniSdkTest {
     }
 
     /**
-     * With signing on, a renamed token header is covered by the default
-     * signature under its new name, and no status header is covered or sent.
+     * With signing on, a renamed token header is covered by the signatures under
+     * its new name, together with the status header, which carries "SUCCESS".
      */
     @Test
     public void testRenamedTokenHeaderIsCoveredBySignature() throws Exception {
         reinitializeServiceWithTargetHost("");
         TestSigning.install();
         ApproovService.setTokenHeader("X-Approov-Fetch-Token", "");
-        try (Response response = ApproovService.getOkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
+        try (Response response = TestClient.get().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
             assertNull(getHeader(reply, "Approov-Token"));
-            assertNull(getHeader(reply, "Approov-Status"));
+            assertEquals("SUCCESS", getHeader(reply, "Approov-Status"));
             String token = getHeader(reply, "X-Approov-Fetch-Token");
             assertNotNull(token);
             assertEquals(token, 3, token.split("\\.").length);
+            assertBothSignatures(reply);
             String signatureInput = getHeader(reply, "Signature-Input");
             assertTrue(signatureInput, signatureInput.contains("\"x-approov-fetch-token\""));
             assertFalse(signatureInput, signatureInput.contains("\"approov-token\""));
-            assertFalse(signatureInput, signatureInput.contains("\"approov-status\""));
+            assertTrue(signatureInput, signatureInput.contains("\"approov-status\""));
         }
     }
 
     /**
      * No failure cache. A request after a failed fetch is
-     * given a token as soon as the SDK provides one again; nothing in the layer
+     * given a token as soon as the SDK provides one again; nothing in the package
      * replays the failure.
      */
     @Test
     public void testNoFailureCacheBetweenRequests() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"NO_NETWORK\"}}");
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals("", getHeader(reply, "Approov-Token"));
+            assertNull(getHeader(reply, "Approov-Token"));
         }
         try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
@@ -2602,51 +2327,52 @@ public class ApproovServiceMiniSdkTest {
 
     /**
      * The removed APIs are absent from the public surface
-     * and the deprecated ones that must stay are present.
+     * and the ones that must stay are present.
      */
     @Test
-    public void testRemovedApisAreAbsentAndRetainedDeprecatedOnesPresent() throws Exception {
+    public void testRemovedApisAreAbsentAndRetainedOnesPresent() throws Exception {
         java.util.Set<String> names = new java.util.HashSet<>();
         for (java.lang.reflect.Method m : ApproovService.class.getMethods())
             names.add(m.getName());
         for (String removed : new String[] {
-                "setStatusHeader", "getStatusHeader",
                 "setApproovInterceptorExtensions", "getApproovInterceptorExtensions",
-                "setProceedOnNetworkFail", "getProceedOnNetworkFail", "prefetch"})
-            assertFalse(removed + " must be removed on 3.7.x", names.contains(removed));
-        // signing is the ApproovDefaultMessageSigning mutator (3.5.8), with no ApproovService methods
-        assertFalse("createDefaultServiceMutator must be removed", names.contains("createDefaultServiceMutator"));
-        for (String removed : new String[] {"enableMessageSigning", "disableMessageSigning",
-                "isMessageSigningEnabled", "putMessageSigningHostFactory"})
-            assertFalse(removed + " must be absent on 3.7.x", names.contains(removed));
-        for (String retained : new String[] {"getMessageSignature", "setApproovHeader",
-                "setApproovTraceIDHeader", "setTokenHeader", "setTraceIDHeader",
+                "setProceedOnNetworkFail", "getProceedOnNetworkFail", "prefetch",
+                "getMessageSignature", "setApproovHeader", "setApproovTraceIDHeader",
+                "getApproovTokenHeader", "getApproovTokenPrefix", "getApproovTraceIDHeader",
+                "setServiceMutator", "getServiceMutator", "precheck",
                 "setUseApproovStatusIfNoToken", "getUseApproovStatusIfNoToken",
+                "getAccountMessageSignature", "getInstallMessageSignature",
+                "createDefaultServiceMutator", "enableMessageSigning", "disableMessageSigning",
+                "putMessageSigningHostFactory", "setRequestPolicy", "getRequestPolicy"})
+            assertFalse(removed + " must be removed", names.contains(removed));
+        for (String retained : new String[] {"setTokenHeader", "setTraceIDHeader",
+                "setStatusHeader", "getStatusHeader", "setRequestDecider",
+                "setMessageSigningEnabled", "isMessageSigningEnabled",
                 "getLastARC", "isInitialized", "isApproovEnabled", "setInstallAttrsInToken"})
             assertTrue(retained + " must be present", names.contains(retained));
-        try {
-            Class.forName("io.approov.service.okhttp.ApproovInterceptorExtensions");
-            fail("ApproovInterceptorExtensions must be removed on 3.7.x");
-        } catch (ClassNotFoundException expected) {
-            // removed
+        for (String removedClass : new String[] {"ApproovInterceptorExtensions", "ApproovDefaultMessageSigning",
+                "ApproovServiceMutator", "ApproovRequestPolicy"}) {
+            try {
+                Class.forName("io.approov.service.okhttp." + removedClass);
+                fail(removedClass + " must be removed");
+            } catch (ClassNotFoundException expected) {
+                // removed
+            }
         }
-        // the signer is a mutator with the 3.5.8 entry points, constructed by the app
-        for (String retained : new String[] {"processedRequest", "handleInterceptorProcessedRequest"})
-            assertEquals(retained, Request.class, ApproovDefaultMessageSigning.class.getMethod(retained, Request.class,
-                ApproovRequestMutations.class).getReturnType());
-        assertNotNull("a public constructor", ApproovDefaultMessageSigning.class.getConstructor());
+        // a request decider answers PROCEED or FAIL
+        assertEquals(java.util.Arrays.asList(ApproovDecision.PROCEED, ApproovDecision.FAIL),
+            java.util.Arrays.asList(ApproovDecision.values()));
     }
 
     /**
-     * With both signatures configured, a refreshed request carries exactly one
-     * Signature header with both members, regenerated once, and the refreshed token.
+     * A held request carries exactly one Signature header with both members, made
+     * once, and its token.
      */
     @Test
-    public void testStaleRefreshRegeneratesBothSignaturesOnce() throws Exception {
+    public void testHeldRequestIsSignedOnceWithBothSignatures() throws Exception {
         reinitializeServiceWithTargetHost("");
-        CountingMutator signing = new CountingMutator(ApproovDefaultMessageSigning
-            .generateDefaultSignatureParametersFactory().setUseInstallAndAccountMessageSigning());
-        ApproovService.setServiceMutator(signing);
+        TestSigning.install();
+        RecordingSdk sdk = RecordingSdk.install();
         AtomicInteger attempts = new AtomicInteger();
         okhttp3.Interceptor hold = chain -> {
             if (attempts.getAndIncrement() == 0)
@@ -2655,7 +2381,8 @@ public class ApproovServiceMiniSdkTest {
         };
         try (Response response = clientHeldBy(hold).newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             JSONObject reply = new JSONObject(response.body().string());
-            assertEquals(2, signing.processedCount.get());
+            assertEquals(1, installSignatures(sdk));
+            assertEquals(1, sdk.count("getAccountMessageSignature"));
             String signature = getHeader(reply, "Signature");
             assertTrue(signature, signature.startsWith("install=:"));
             assertTrue(signature, signature.contains(", account=:"));
@@ -2671,28 +2398,30 @@ public class ApproovServiceMiniSdkTest {
     /**
      * A cleartext connection (no TLS handshake) is never blocked by the pinning
      * interceptor, to a host with pins or without: there is no handshake to pin,
-     * and the SDK reports a cleartext URL as BAD_URL to the token interceptor,
-     * whose mutator decides the request.
+     * and the SDK reports a cleartext URL as BAD_URL to the Approov interceptor,
+     * which sends the request as written.
      */
     @Test
     public void testCleartextConnectionIsNeverBlockedByPinning() throws Exception {
         reinitializeServiceWithTargetHost("");
-        ApproovPinningInterceptor interceptor = new ApproovPinningInterceptor();
+        ApproovPins interceptor = new ApproovPins();
         CertificatePinner pinned = new CertificatePinner.Builder()
             .add("pinned.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").build();
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, pinned);
 
         Request toPinned = new Request.Builder().url("http://pinned.example.com/").build();
         NoHandshakeChain pinnedChain = new NoHandshakeChain(toPinned);
         // the chain's response has no body, so it is not closed (OkHttp 4 refuses to close it)
-        assertEquals(200, interceptor.intercept(pinnedChain).code());
+        interceptor.check(pinnedChain, toPinned);
+        assertEquals(200, pinnedChain.proceed(toPinned).code());
         assertSame(toPinned, pinnedChain.proceededWith);
 
         Request toUnpinned = new Request.Builder().url("http://unpinned.example.com/").build();
         NoHandshakeChain chain = new NoHandshakeChain(toUnpinned);
-        interceptor.intercept(chain);
+        interceptor.check(chain, chain.request());
+        chain.proceed(chain.request());
         assertSame(toUnpinned, chain.proceededWith);
     }
 
@@ -2703,10 +2432,10 @@ public class ApproovServiceMiniSdkTest {
     public void testPinsNotRebuiltOnEveryRequestOncePresent() throws Exception {
         reinitializeServiceWithTargetHost("");
         AtomicInteger rebuilds = new AtomicInteger();
-        ApproovPinningInterceptor interceptor = new ApproovPinningInterceptor() {
-            @Override public synchronized void buildPins() throws ApproovException {
+        ApproovPins interceptor = new ApproovPins() {
+            @Override public synchronized boolean buildPins() throws ApproovException {
                 rebuilds.incrementAndGet();
-                super.buildPins();
+                return super.buildPins();
             }
         };
         // the test scenario provides no pins for the host, so install a pinner holding the
@@ -2715,11 +2444,11 @@ public class ApproovServiceMiniSdkTest {
         try (Response response = new OkHttpClient().newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
             peer = response.handshake().peerCertificates().get(0);
         }
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, new CertificatePinner.Builder().add(getTargetHost(), CertificatePinner.pin(peer)).build());
         int afterConstruction = rebuilds.get();
-        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(interceptor).build();
+        OkHttpClient client = new OkHttpClient.Builder().addNetworkInterceptor(pinCheck(interceptor)).build();
         for (int i = 0; i < 3; i++) {
             try (Response response = client.newCall(new Request.Builder().url(getTargetURL()).build()).execute()) {
                 assertEquals(200, response.code());
@@ -2758,23 +2487,32 @@ public class ApproovServiceMiniSdkTest {
             java.util.Collections.<java.security.cert.Certificate>emptyList());
     }
 
-    private static ApproovPinningInterceptor interceptorWith(ApproovPinningInterceptor interceptor,
+    private static ApproovPins interceptorWith(ApproovPins interceptor,
             CertificatePinner pinner) throws Exception {
-        java.lang.reflect.Field pinnerField = ApproovPinningInterceptor.class.getDeclaredField("certificatePinner");
+        java.lang.reflect.Field pinnerField = ApproovPins.class.getDeclaredField("certificatePinner");
         pinnerField.setAccessible(true);
         pinnerField.set(interceptor, pinner);
         return interceptor;
     }
 
+    // a network interceptor that runs the pin check of the given pins on each attempt, then sends it
+    private static okhttp3.Interceptor pinCheck(ApproovPins pins) {
+        return chain -> {
+            pins.check(chain, chain.request());
+            return chain.proceed(chain.request());
+        };
+    }
+
     // runs one connection check for the host over the given handshake
-    private static HandshakeChain check(ApproovPinningInterceptor interceptor, String host,
+    private static HandshakeChain check(ApproovPins interceptor, String host,
             okhttp3.Handshake handshake) throws IOException {
         HandshakeChain chain = new HandshakeChain(new Request.Builder().url("https://" + host + "/").build(), handshake);
-        interceptor.intercept(chain);
+        interceptor.check(chain, chain.request());
+        chain.proceed(chain.request());
         return chain;
     }
 
-    private static void assertRejected(ApproovPinningInterceptor interceptor, String host,
+    private static void assertRejected(ApproovPins interceptor, String host,
             okhttp3.Handshake handshake) throws IOException {
         try {
             check(interceptor, host, handshake);
@@ -2792,7 +2530,7 @@ public class ApproovServiceMiniSdkTest {
     public void testMispinnedHostRequestedFirstIsRejected() throws Exception {
         reinitializeServiceWithTargetHost("");
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor(), sharedCertificatePinner(cert));
+        ApproovPins interceptor = interceptorWith(new ApproovPins(), sharedCertificatePinner(cert));
         assertRejected(interceptor, BAD_HOST, handshakeFor(cert));
     }
 
@@ -2806,7 +2544,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
         okhttp3.Handshake handshake = handshakeFor(cert);
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor(), sharedCertificatePinner(cert));
+        ApproovPins interceptor = interceptorWith(new ApproovPins(), sharedCertificatePinner(cert));
         assertNotNull(check(interceptor, GOOD_HOST, handshake).proceededWith);
         assertRejected(interceptor, BAD_HOST, handshake);
         // and over an equal but distinct handshake object, as a new connection carries
@@ -2823,7 +2561,7 @@ public class ApproovServiceMiniSdkTest {
         reinitializeServiceWithTargetHost("");
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
         okhttp3.Handshake handshake = handshakeFor(cert);
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor(), sharedCertificatePinner(cert));
+        ApproovPins interceptor = interceptorWith(new ApproovPins(), sharedCertificatePinner(cert));
         assertNotNull(check(interceptor, GOOD_HOST, handshake).proceededWith);
         // the pins rotate: the good host's pin no longer matches
         interceptor.buildPins();
@@ -2841,7 +2579,7 @@ public class ApproovServiceMiniSdkTest {
         okhttp3.tls.HeldCertificate cert = sharedCertificate();
         okhttp3.Handshake handshake = handshakeFor(cert);
         AtomicInteger reads = new AtomicInteger();
-        ApproovPinningInterceptor interceptor = interceptorWith(new ApproovPinningInterceptor() {
+        ApproovPins interceptor = interceptorWith(new ApproovPins() {
             @Override synchronized CertificatePinner getCertificatePinner() {
                 reads.incrementAndGet();
                 return super.getCertificatePinner();
@@ -2903,7 +2641,7 @@ public class ApproovServiceMiniSdkTest {
     // hold between protection and transmission (a doze period, an app queue), which
     // happens before the request reaches the network interceptors.
     private static OkHttpClient clientHeldBy(okhttp3.Interceptor hold) {
-        OkHttpClient.Builder builder = ApproovService.getOkHttpClient().newBuilder();
+        OkHttpClient.Builder builder = TestClient.get().newBuilder();
         builder.networkInterceptors().add(0, hold);
         return builder.build();
     }
@@ -2916,14 +2654,17 @@ public class ApproovServiceMiniSdkTest {
         }
     }
 
-    // installs a client builder that counts the attempts reaching the network
-    private AtomicInteger countNetworkAttempts() {
-        AtomicInteger attempts = new AtomicInteger();
-        ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
-            attempts.incrementAndGet();
-            return chain.proceed(chain.request());
+    // installs a client builder that counts the requests that reach the server. An app network interceptor runs
+    // before the Approov interceptor, so it counts a request only when chain.proceed returns a response: an
+    // attempt that the Approov interceptor fails, before anything is sent, is not counted
+    private AtomicInteger countSentRequests() {
+        AtomicInteger sent = new AtomicInteger();
+        TestClient.setBuilder(new OkHttpClient.Builder().addNetworkInterceptor(chain -> {
+            Response response = chain.proceed(chain.request());
+            sent.incrementAndGet();
+            return response;
         }));
-        return attempts;
+        return sent;
     }
 
     // sends a request to the protected target with the given token fetch status
@@ -2931,27 +2672,30 @@ public class ApproovServiceMiniSdkTest {
     private JSONObject sendWithTokenStatus(String status) throws Exception {
         if (status != null)
             setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
-        return send(ApproovService.getOkHttpClient(), new Request.Builder().url(getTargetURL()).get().build());
+        return send(TestClient.get(), new Request.Builder().url(getTargetURL()).get().build());
     }
 
-    // asserts that a token fetch status aborts the request with exactly the given
-    // exception type, carrying the status, and that nothing reaches the network
-    private void assertTokenFetchAborts(String status, Class<?> expected, AtomicInteger attempts) throws Exception {
-        int before = attempts.get();
+    // asserts that a token fetch status fails the request with exactly the given
+    // exception type, carrying the status, and that nothing reaches the server
+    private void assertTokenFetchAborts(String status, Class<?> expected, AtomicInteger sent) throws Exception {
+        int before = sent.get();
         setDirective("{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"" + status + "\"}}");
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(getTargetURL()).get().build()).execute()) {
             fail(status + " must abort the request, got " + response.code());
         } catch (IOException e) {
             assertEquals(status + ": " + e, expected, e.getClass());
             assertEquals(status, Approov.TokenFetchStatus.valueOf(status),
                 ((ApproovFetchStatusException) e).getTokenFetchStatus());
-            // the URL of the request without its query, as OkHttp spells it
-            assertEquals("Approov token fetch for "
-                + okhttp3.HttpUrl.get(getTargetURL()).newBuilder().query(null).build() + ": " + status,
-                e.getMessage());
+            // the host of the request, never its path or query; REJECTED adds the ARC and the reasons
+            String message = "Approov request decision of the app stopped the request to " + getTargetURLHost() + ": "
+                + status;
+            if ("REJECTED".equals(status))
+                assertTrue(e.getMessage(), e.getMessage().startsWith(message + ": "));
+            else
+                assertEquals(message, e.getMessage());
         }
-        assertEquals(status + " must send nothing", before, attempts.get());
+        assertEquals(status + " must send nothing", before, sent.get());
     }
 
     // asserts that the token header carries a token from a successful fetch (a JWT), not
@@ -2966,19 +2710,13 @@ public class ApproovServiceMiniSdkTest {
         assertSuccessToken("success", reply);
     }
 
-    // asserts the install signature only, the default of generateDefaultSignatureParametersFactory()
-    private void assertInstallSignatureOnly(JSONObject reply) throws Exception {
-        String signatureInput = getHeader(reply, "Signature-Input");
-        assertNotNull("Signature-Input missing", signatureInput);
-        assertTrue(signatureInput, signatureInput.startsWith("install=("));
-        assertFalse(signatureInput, signatureInput.contains("account="));
-        assertTrue(signatureInput, signatureInput.contains("alg=\"ecdsa-p256-sha256\""));
-        assertFalse(signatureInput, signatureInput.contains("hmac-sha256"));
-        String signature = getHeader(reply, "Signature");
-        assertNotNull("Signature missing", signature);
-        assertTrue(signature, signature.startsWith("install=:"));
-        assertFalse(signature, signature.contains("account="));
-        assertTrue(signature, signature.endsWith(":"));
+    // asserts that a request that proceeds on a failure status has no token header and no signature, as the
+    // backend needs the claims of a token to verify a signature
+    private void assertUnsignedOnAFailure(JSONObject reply) throws Exception {
+        assertNull("no token header", getHeader(reply, "Approov-Token"));
+        assertNull("no Signature", getHeader(reply, "Signature"));
+        assertNull("no Signature-Input", getHeader(reply, "Signature-Input"));
+        assertNull("no Content-Digest", getHeader(reply, "Content-Digest"));
     }
 
     // asserts both signatures as members of the same dictionaries
@@ -3015,6 +2753,11 @@ public class ApproovServiceMiniSdkTest {
         return url;
     }
  
+    // the host of the protected target as OkHttp reports it, without any port
+    private String getTargetURLHost() {
+        return okhttp3.HttpUrl.get(getTargetURL()).host();
+    }
+
     private String getTargetHost() {
         String url = getTargetURL();
         return url.replace("https://", "").split("/")[0];

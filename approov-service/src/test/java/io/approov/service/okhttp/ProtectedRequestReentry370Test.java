@@ -20,6 +20,7 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
 import org.junit.Test;
@@ -37,10 +38,12 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * An app interceptor that sends a request again with response.request(), as an
- * auth-refresh interceptor does on a 401, hands the layer a request it already
+ * auth-refresh interceptor does on a 401, hands the package a request it already
  * protected: its substitution header and query parameter hold the secure string,
- * not the placeholder. The layer protects it again from the placeholders and sends
- * one token and one signature.
+ * not the placeholder. The package protects it again from the placeholders and sends
+ * one token, one status header and one signature of each kind. A request sent again
+ * with a changed URL is not the URL of the first attempt, so its query is sent as it
+ * is and never looked up.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -56,6 +59,7 @@ public class ProtectedRequestReentry370Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -63,6 +67,7 @@ public class ProtectedRequestReentry370Test {
     public void aRequestSentAgainFromItsResponseIsProtectedFromThePlaceholders() throws Exception {
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
@@ -76,7 +81,7 @@ public class ProtectedRequestReentry370Test {
             response.close();
             return chain.proceed(again);
         };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addInterceptor(resend));
+        TestClient.setBuilder(fixture.trustingBuilder().addInterceptor(resend));
 
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
@@ -84,7 +89,7 @@ public class ProtectedRequestReentry370Test {
                 .url(fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build())
                 .header("Api-Key", PLACEHOLDER)
                 .build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 
@@ -96,17 +101,24 @@ public class ProtectedRequestReentry370Test {
         assertEquals("every secure string fetch is for the placeholder", sdk.count("fetchSecureStringAndWait"),
                 sdk.count("fetchSecureStringAndWait:" + PLACEHOLDER));
         assertEquals("one token header", 1, again.getHeaders().values("Approov-Token").size());
+        assertEquals("one status header", 1, again.getHeaders().values("Approov-Status").size());
         assertNotNull(again.getHeader("Signature"));
         assertEquals("one signature", 1, again.getHeaders().values("Signature").size());
         assertEquals("one signature input", 1, again.getHeaders().values("Signature-Input").size());
+        // each signature member appears once: install first, then account
+        String signature = again.getHeader("Signature");
+        assertTrue(signature, signature.startsWith("install=:") && signature.contains(", account=:"));
+        assertEquals(signature, signature.indexOf("install="), signature.lastIndexOf("install="));
+        assertEquals(signature, signature.indexOf("account="), signature.lastIndexOf("account="));
     }
 
     @Test
-    public void aRequestSentAgainWithAChangedURLKeepsItsSecret() throws Exception {
-        // an app that builds the next page from response.request() changes the URL, so the layer cannot
-        // restore the placeholder; the secret is then not a key and is left as it is, as in 3.5.x
+    public void aRequestSentAgainWithAChangedURLKeepsItsQuery() throws Exception {
+        // an app that builds the next page from response.request() changes the URL: only the URL of the first
+        // attempt has its query substituted, so the placeholder of the next page stays
         fixture = new TwoOriginFixture(true, PLACEHOLDER, SECRET);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.addSubstitutionQueryParam("key");
@@ -119,20 +131,22 @@ public class ProtectedRequestReentry370Test {
             return chain.proceed(previous.newBuilder()
                     .url(previous.url().newBuilder().setQueryParameter("page", "2").build()).build());
         };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addInterceptor(nextPage));
+        TestClient.setBuilder(fixture.trustingBuilder().addInterceptor(nextPage));
 
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(401));
         fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
         Request request = new Request.Builder()
                 .url(fixture.protectedServer.url("/data").newBuilder().addQueryParameter("key", PLACEHOLDER).build())
                 .build();
-        try (Response response = ApproovService.getOkHttpClient().newCall(request).execute()) {
+        try (Response response = TestClient.get().newCall(request).execute()) {
             assertEquals(200, response.code());
         }
 
         fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest again = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("2", again.getRequestUrl().queryParameter("page"));
-        assertEquals("the query keeps the secret", SECRET, again.getRequestUrl().queryParameter("key"));
+        assertEquals("the placeholder stays", PLACEHOLDER, again.getRequestUrl().queryParameter("key"));
+        assertEquals("one secure string fetch, for the first attempt: " + sdk.snapshot(), 1,
+                sdk.count("fetchSecureStringAndWait"));
     }
 }

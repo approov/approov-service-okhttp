@@ -10,8 +10,13 @@ buildscript {
 
 allprojects {
     repositories {
-        mavenCentral()
+        mavenCentral { content { excludeGroupByRegex 'io\\.approov(\\..+)?' } }
         google()
+        // io.approov packages come only from here
+        maven {
+            url = 'https://maven.approov.io'
+            content { includeGroupByRegex 'io\\.approov(\\..+)?' }
+        }
     }
 }
 

@@ -20,7 +20,6 @@ package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -30,8 +29,8 @@ import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -42,19 +41,17 @@ import org.robolectric.annotation.Config;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
-import okhttp3.OkHttpClient;
 
 /**
- * The initialize contract. The layer stores and compares no account ID: it
+ * The initialize contract. The package stores and compares no account ID: it
  * forwards every non-empty initialize to the SDK with the comment verbatim and
  * lets the SDK judge repeats, and rethrows any SDK exception unchanged with its
- * own state untouched. Every initialize that is not ignored (a non-empty config
- * the SDK accepts, a repeat of the same config and comment included, or bypass
- * mode the first time) resets the configuration to its defaults, as in 3.5.8,
- * while the logging level is kept; an empty config once protection is enabled is
- * ignored and resets nothing. The SDK is the mini SDK, already initialized by
+ * own state untouched. initialize never resets the configuration: settings made
+ * before or after it are kept by a repeat, a bypass initialize, an upgrade from
+ * bypass mode to protection, an ignored initialize and a rejected one. When
+ * protection is first enabled the cached clients are rebuilt from the kept
+ * builders. The SDK is the mini SDK, already initialized by
  * setUp as it would be by the first caller in the process; RecordingSdk
  * records what reaches it.
  */
@@ -68,12 +65,8 @@ public class InitializeContract370Test {
 
     private Context context;
     private RecordingSdk sdk;
-    // the service mutator configureEverything installs, which is message signing with a host factory, so that
-    // a reset of the mutator also turns message signing off
-    private final ApproovDefaultMessageSigning mutator = new ApproovDefaultMessageSigning()
-            .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory())
-            .putHostFactory("signed.example.com", ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
-    private final OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(4321, TimeUnit.MILLISECONDS);
+    // a request decider of the app, kept by every initialize
+    private static final ApproovRequestDecider DECISION = outcome -> ApproovDecision.PROCEED;
 
     @Before
     public void setUp() {
@@ -83,12 +76,14 @@ public class InitializeContract370Test {
         AttesterProxyController.reset();
         Approov.initialize(context, CONFIG, "auto", null);
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -135,7 +130,7 @@ public class InitializeContract370Test {
     }
 
     @Test
-    public void sameConfigAndCommentRepeatIsForwardedAndResetsTheConfiguration() {
+    public void sameConfigAndCommentRepeatIsForwardedAndKeepsTheConfiguration() {
         // a fresh process: the SDK set up with another comment refuses the same configuration with this one
         AttesterProxyController.resetSdkForTesting();
         ApproovService.initialize(context, CONFIG, "comment");
@@ -150,11 +145,11 @@ public class InitializeContract370Test {
         assertEquals("comment", sdk.lastInitializeComment);
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertTrue(ApproovService.isApproovProtectionEnabled());
-        assertDefaultConfiguration();
+        assertConfiguredEverything();
     }
 
     @Test
-    public void aRepeatTheSdkPerformsAgainResetsTheConfiguration() {
+    public void aRepeatTheSdkPerformsAgainKeepsTheConfiguration() {
         AttesterProxyController.resetSdkForTesting();
         ApproovService.initialize(context, CONFIG, "options:test");
         configureEverything();
@@ -165,45 +160,45 @@ public class InitializeContract370Test {
 
         assertEquals("options:test", sdk.lastInitializeComment);
         assertTrue(ApproovService.isApproovProtectionEnabled());
-        assertDefaultConfiguration();
+        assertConfiguredEverything();
     }
 
-    // ---- (b) an initialize that is not ignored resets the configuration ----
+    // ---- (b) initialize never resets the configuration ----
 
     @Test
-    public void configurationSetBeforeFirstInitializeIsReset() {
+    public void configurationSetBeforeFirstInitializeIsKept() {
         configureEverything();
 
         ApproovService.initialize(context, CONFIG, null);
 
         assertTrue(ApproovService.isApproovProtectionEnabled());
-        assertDefaultConfiguration();
+        assertConfiguredEverything();
     }
 
     @Test
-    public void configurationSetBeforeFirstBypassInitializeIsReset() {
+    public void configurationSetBeforeFirstBypassInitializeIsKept() {
         configureEverything();
 
         ApproovService.initialize(context, "", null);
 
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertFalse(ApproovService.isApproovProtectionEnabled());
-        assertDefaultConfiguration();
+        assertConfiguredEverything();
     }
 
     @Test
-    public void configurationIsResetOnUpgradeFromBypassToProtected() {
+    public void configurationIsKeptOnUpgradeFromBypassToProtectedAndTheClientsAreRebuilt() {
         ApproovService.initialize(context, "");
         configureEverything();
 
         ApproovService.initialize(context, CONFIG);
 
         assertTrue(ApproovService.isApproovProtectionEnabled());
-        assertDefaultConfiguration();
+        assertConfiguredEverything();
     }
 
     @Test
-    public void configurationSetAfterInitializeIsKeptUntilTheNextInitialize() {
+    public void configurationSetAfterInitializeIsKept() {
         ApproovService.initialize(context, CONFIG);
         configureEverything();
 
@@ -211,17 +206,13 @@ public class InitializeContract370Test {
     }
 
     @Test
-    public void theSubstitutionAndExclusionGettersThrowBeforeAnyInitialize() {
-        for (Runnable getter : new Runnable[] {ApproovService::getSubstitutionHeaders,
-                ApproovService::getSubstitutionQueryParams, ApproovService::getExclusionURLRegexs}) {
-            IllegalStateException thrown = assertThrows(IllegalStateException.class, getter::run);
-            assertEquals("ApproovService is not initialized", thrown.getMessage());
-        }
-
-        ApproovService.initialize(context, "");
+    public void theSubstitutionAndExclusionGettersWorkBeforeAnyInitialize() {
         assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
         assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
         assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());
+        configureEverything();
+        assertConfiguredEverything();
+        assertFalse(ApproovService.isApproovServiceEnabled());
     }
 
     // ---- SDK rejections propagate unchanged and change nothing ----
@@ -234,7 +225,7 @@ public class InitializeContract370Test {
         IllegalStateException thrown = assertThrows(IllegalStateException.class,
                 () -> ApproovService.initialize(context, OTHER_CONFIG, null));
 
-        assertEquals("the SDK's own exception, not one of the layer's", SDK_REJECTION, thrown.getMessage());
+        assertEquals("the SDK's own exception, not one of the package's", SDK_REJECTION, thrown.getMessage());
         assertEquals(OTHER_CONFIG, sdk.lastInitializeConfig);
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertTrue(ApproovService.isApproovProtectionEnabled());
@@ -253,7 +244,7 @@ public class InitializeContract370Test {
         assertEquals(SDK_REJECTION, thrown.getMessage());
         assertFalse(ApproovService.isApproovServiceEnabled());
         assertFalse(ApproovService.isApproovProtectionEnabled());
-        assertConfiguredEverythingBeforeInitialize();
+        assertConfiguredEverything();
         assertEquals(Collections.singletonList("initialize"), sdk.snapshot());
     }
 
@@ -267,7 +258,7 @@ public class InitializeContract370Test {
         assertEquals("Approov initial configuration is malformed", thrown.getMessage());
         assertFalse(ApproovService.isApproovServiceEnabled());
         assertFalse(ApproovService.isApproovProtectionEnabled());
-        assertConfiguredEverythingBeforeInitialize();
+        assertConfiguredEverything();
         assertEquals(Collections.singletonList("initialize"), sdk.snapshot());
     }
 
@@ -347,7 +338,7 @@ public class InitializeContract370Test {
     public void nullConfigIsRejectedWithNoStateChange() {
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
                 () -> ApproovService.initialize(context, null));
-        assertEquals("config must not be null; pass \"\" for bypass mode", thrown.getMessage());
+        assertEquals("Approov config string must not be null; pass \"\" for bypass mode", thrown.getMessage());
         assertFalse(ApproovService.isApproovServiceEnabled());
         assertEquals(Collections.<String>emptyList(), sdk.snapshot());
     }
@@ -355,22 +346,19 @@ public class InitializeContract370Test {
     // ---- helpers ----
 
     // the client in place after configureEverything
-    private OkHttpClient configuredClient;
 
     private void configureEverything() {
         ApproovService.setTokenHeader("X-Approov", "Bearer ");
         ApproovService.setTraceIDHeader(null);
-        ApproovService.setUseApproovStatusIfNoToken(true);
+        ApproovService.setStatusHeader("X-Approov-Status");
         ApproovService.setBindingHeader("Authorization");
         ApproovService.addSubstitutionHeader("Api-Key", "Key ");
         ApproovService.addSubstitutionQueryParam("api_key");
         ApproovService.addExclusionURLRegex("^https://excluded\\.example\\.com/");
-        ApproovService.setServiceMutator(mutator);
-        ApproovService.setStaleProtectionRefreshPeriod(1234);
-        ApproovService.setOkHttpClientBuilder(builder);
+        ApproovService.setRequestDecider(DECISION);
+        ApproovService.setMessageSigningEnabled(false);
         ApproovService.recordLastARC(resultWithArc("CONFIGUREDARC"));
         ApproovService.setLoggingLevel(ApproovLogLevel.ERROR);
-        configuredClient = ApproovService.getOkHttpClient();
     }
 
     // the configuration outside the substitution and exclusion maps, which every assertion shares
@@ -378,13 +366,10 @@ public class InitializeContract370Test {
         assertEquals("X-Approov", ApproovService.getTokenHeader());
         assertEquals("Bearer ", ApproovService.getTokenPrefix());
         assertNull(ApproovService.getTraceIDHeader());
-        assertTrue(ApproovService.getUseApproovStatusIfNoToken());
+        assertEquals("X-Approov-Status", ApproovService.getStatusHeader());
         assertEquals("Authorization", ApproovService.getBindingHeader());
-        assertSame("the message signing mutator and its host factories are kept", mutator,
-                ApproovService.getServiceMutator());
-        assertEquals(1234, ApproovService.getStaleProtectionRefreshPeriod());
-        assertSame("the cached client is kept", configuredClient, ApproovService.getOkHttpClient());
-        assertEquals("the builder set before is the one used", 4321, ApproovService.getOkHttpClient().callTimeoutMillis());
+        assertSame("the request decider is kept", DECISION, ApproovService.getRequestDecider());
+        assertFalse("message signing stays off", ApproovService.isMessageSigningEnabled());
         assertEquals("CONFIGUREDARC", ApproovService.getLastARC());
         assertEquals(ApproovLogLevel.ERROR, ApproovLog.getLevel());
     }
@@ -395,46 +380,6 @@ public class InitializeContract370Test {
         assertEquals(Collections.singleton("api_key"), ApproovService.getSubstitutionQueryParams().keySet());
         assertEquals(Collections.singleton("^https://excluded\\.example\\.com/"),
                 ApproovService.getExclusionURLRegexs().keySet());
-    }
-
-    // before any successful initialize the getters of the maps throw, so the maps are read directly
-    private void assertConfiguredEverythingBeforeInitialize() {
-        assertConfiguredScalars();
-        assertThrows(IllegalStateException.class, ApproovService::getSubstitutionHeaders);
-        assertEquals(Collections.singletonMap("Api-Key", "Key "), staticField("substitutionHeaders"));
-        assertEquals(Collections.singleton("api_key"), ((java.util.Map<?, ?>) staticField("substitutionQueryParams")).keySet());
-        assertEquals(Collections.singleton("^https://excluded\\.example\\.com/"),
-                ((java.util.Map<?, ?>) staticField("exclusionURLRegexs")).keySet());
-    }
-
-    // every setting configureEverything changed is back to its default, except the logging level
-    private void assertDefaultConfiguration() {
-        assertEquals("Approov-Token", ApproovService.getTokenHeader());
-        assertEquals("", ApproovService.getTokenPrefix());
-        assertEquals("Approov-TraceID", ApproovService.getTraceIDHeader());
-        assertFalse(ApproovService.getUseApproovStatusIfNoToken());
-        assertNull(ApproovService.getBindingHeader());
-        assertTrue(ApproovService.getSubstitutionHeaders().isEmpty());
-        assertTrue(ApproovService.getSubstitutionQueryParams().isEmpty());
-        assertTrue(ApproovService.getExclusionURLRegexs().isEmpty());
-        assertSame(ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
-        assertFalse("message signing is off", ApproovService.getServiceMutator() instanceof ApproovDefaultMessageSigning);
-        assertEquals(3000, ApproovService.getStaleProtectionRefreshPeriod());
-        assertEquals("", ApproovService.getLastARC());
-        assertEquals("the logging level is not reset", ApproovLogLevel.ERROR, ApproovLog.getLevel());
-        OkHttpClient client = ApproovService.getOkHttpClient();
-        assertNotSame("the cached client is dropped", configuredClient, client);
-        assertEquals("the builder set before is dropped", 0, client.callTimeoutMillis());
-    }
-
-    private static Object staticField(String name) {
-        try {
-            java.lang.reflect.Field field = ApproovService.class.getDeclaredField(name);
-            field.setAccessible(true);
-            return field.get(null);
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError("ApproovService." + name + " changed", e);
-        }
     }
 
     // a fetch result carrying an ARC, built as the SDK builds it
@@ -455,6 +400,6 @@ public class InitializeContract370Test {
     private void assertNoFetch() {
         List<String> calls = sdk.snapshot();
         for (String call : calls)
-            assertFalse("the layer starts no fetch: " + calls, call.startsWith("fetch"));
+            assertFalse("the package starts no fetch: " + calls, call.startsWith("fetch"));
     }
 }

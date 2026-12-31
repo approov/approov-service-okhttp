@@ -42,8 +42,8 @@ import okhttp3.mockwebserver.RecordedRequest;
 
 /**
  * A request made before any initialize, or in bypass mode, goes out without
- * Approov processing: no token, trace or signature headers, no
- * substitutions and no Approov pins. The layer neither throws nor holds it, and
+ * Approov processing: no token, trace, status or signature headers, no
+ * substitutions and no Approov pins. The package neither throws nor holds it, and
  * makes no SDK call, even though the SDK was initialized elsewhere in the process
  * and protects the host. A client obtained before initialize is protected once
  * initialize enables protection, although initialize drops it from the cache.
@@ -59,6 +59,7 @@ public class RequestBeforeInitialize370Test {
         fixture = new LocalHttpsFixture(false);
         fixture.initializeSdkElsewhere();
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
     }
 
@@ -66,6 +67,7 @@ public class RequestBeforeInitialize370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -86,7 +88,7 @@ public class RequestBeforeInitialize370Test {
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("api_key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     private static void assertUnprocessed(RecordedRequest recorded) {
@@ -99,7 +101,7 @@ public class RequestBeforeInitialize370Test {
     public void requestBeforeInitializeGoesOutUnprocessedWithNoSdkCall() throws Exception {
         configureProtection();
 
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        OkHttpClient client = TestClient.get();
         assertUnprocessed(sendWithPlaceholders(client));
 
         assertFalse(ApproovService.isApproovServiceEnabled());
@@ -112,7 +114,7 @@ public class RequestBeforeInitialize370Test {
         ApproovService.initialize(fixture.context, "");
         configureProtection();
 
-        assertUnprocessed(sendWithPlaceholders(ApproovService.getOkHttpClient()));
+        assertUnprocessed(sendWithPlaceholders(TestClient.get()));
 
         assertTrue(ApproovService.isApproovServiceEnabled());
         assertFalse(ApproovService.isApproovProtectionEnabled());
@@ -121,8 +123,8 @@ public class RequestBeforeInitialize370Test {
 
     @Test
     public void clientObtainedBeforeInitializeIsProtectedOnceInitialized() throws Exception {
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
-        OkHttpClient client = ApproovService.getOkHttpClient();
+        TestClient.setBuilder(fixture.trustingBuilder());
+        OkHttpClient client = TestClient.get();
         LocalHttpsFixture.assertNoApproovHeaders(sendWithPlaceholders(client));
 
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
@@ -135,5 +137,6 @@ public class RequestBeforeInitialize370Test {
         RecordedRequest recorded = fixture.server.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("a token, not an empty one: " + recorded.getHeader("Approov-Token"), 3,
                 recorded.getHeader("Approov-Token").split("\\.").length);
+        assertEquals("SUCCESS", recorded.getHeader("Approov-Status"));
     }
 }

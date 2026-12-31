@@ -27,7 +27,7 @@ import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -39,9 +39,9 @@ import org.robolectric.annotation.Config;
 import java.util.Collections;
 
 /**
- * The layer starts no prefetch of its own: prefetch() is removed and initialize
+ * The package starts no prefetch of its own: prefetch() is removed and initialize
  * starts no fetch, the platform SDK manages prefetching. getLastARC reports the
- * last fetch the layer made and performs none.
+ * last fetch the package made and performs none.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -57,12 +57,14 @@ public class NoLayerPrefetch370Test {
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
     }
 
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -119,12 +121,13 @@ public class NoLayerPrefetch370Test {
         // method whose SDK call threw (no result, no ARC) leaves none behind
         ApproovService.initialize(context, CONFIG);
         AttesterProxyController.setNextAttestationDirectiveJson(
-                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"REJECTED\", \"arc\": \"ARC-1\"}}");
+                "{\"operation\": \"fetchApproovToken\", \"response\": {\"status\": \"INTERNAL_ERROR\","
+                        + " \"arc\": \"ARC-1\"}}");
         try {
             ApproovService.fetchToken("https://api.example.com/");
-            fail("REJECTED must throw from fetchToken");
+            fail("INTERNAL_ERROR must throw from fetchToken");
         } catch (ApproovFetchStatusException e) {
-            assertEquals(com.criticalblue.approovsdk.Approov.TokenFetchStatus.REJECTED, e.getTokenFetchStatus());
+            assertEquals(io.approov.sdk.Approov.TokenFetchStatus.INTERNAL_ERROR, e.getTokenFetchStatus());
         }
         assertEquals("ARC-1", ApproovService.getLastARC());
 

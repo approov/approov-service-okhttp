@@ -34,7 +34,6 @@ import org.robolectric.shadows.ShadowLog;
 
 import java.util.concurrent.TimeUnit;
 
-import okhttp3.Headers;
 import okhttp3.Request;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -43,15 +42,14 @@ import okhttp3.mockwebserver.RecordedRequest;
  * A secure string whose value an HTTP
  * header cannot carry (anything outside tab and printable ASCII: a non-ASCII or
  * DEL value set in the account, or anything an app set with a new definition) is
- * a substitution that produced no usable value under every mutator. The
+ * a substitution that produced no usable value. The
  * placeholder stays, the request proceeds, and a warning names the header or
  * query parameter but never the value. In a query parameter the characters OkHttp
  * silently drops from a URL (tab, LF, FF, CR) make a value unusable the same way;
  * OkHttp percent-encodes a non-ASCII or DEL value there, which the backend
- * decodes, so such a value is substituted. A value the app itself supplies that a
- * header cannot carry (a token prefix, a header its mutator sets) is the app's
- * configuration error and fails the request without
- * quoting the value.
+ * decodes, so such a value is substituted. A token prefix that a header cannot
+ * carry is never set: the requests keep the earlier token header and prefix, and
+ * the prefix is in no log line.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -74,10 +72,6 @@ public class HeaderValueCharset370Test {
         "hash#SECRETMARK",
     };
 
-    private static final ApproovServiceMutator[] MUTATORS = {
-        ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.ALWAYS_PROCEED,
-    };
-
     private LocalHttpsFixture fixture;
     private RequestPathProbe probe;
 
@@ -85,10 +79,11 @@ public class HeaderValueCharset370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         // redaction is checked at the most verbose level, the loggable token included
         ApproovService.setLoggingLevel(ApproovLogLevel.DEBUG);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         // app instance secure strings: the SDK returns a new definition unchanged
         for (int i = 0; i < UNSAFE_VALUES.length; i++)
             assertEquals(UNSAFE_VALUES[i], ApproovService.fetchSecureString("unsafe-" + i, UNSAFE_VALUES[i]));
@@ -105,6 +100,7 @@ public class HeaderValueCharset370Test {
         probe.close();
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private static boolean logged(int level, String text) {
@@ -124,31 +120,23 @@ public class HeaderValueCharset370Test {
         }
     }
 
-    private static void assertNeverQuoted(String what, Throwable e, String text) {
-        for (Throwable t = e; t != null; t = t.getCause())
-            assertFalse(what + ": quoted in " + t, String.valueOf(t.getMessage()).contains(text));
-    }
-
     @Test
-    public void unsafeSecureStringInAHeaderKeepsThePlaceholderUnderEveryMutator() throws Exception {
+    public void unsafeSecureStringInAHeaderKeepsThePlaceholderUnderEveryPolicy() throws Exception {
         ApproovService.addSubstitutionHeader("X-Api-Key", null);
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
-            for (int i = 0; i < UNSAFE_VALUES.length; i++) {
-                for (boolean enqueued : new boolean[] {true, false}) {
-                    String what = mutator + " value " + i + (enqueued ? " enqueue" : " execute");
-                    ShadowLog.reset();
-                    fixture.server.enqueue(new MockResponse().setBody("ok"));
-                    Request request = new Request.Builder().url(fixture.server.url("/p"))
-                            .header("X-Api-Key", "unsafe-" + i).build();
-                    RequestPathProbe.assertOk(what, probe.run(request, enqueued));
-                    RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
-                    assertEquals(what + ": the placeholder stays", "unsafe-" + i, recorded.getHeader("X-Api-Key"));
-                    assertEquals(what + ": a token: " + recorded.getHeader("Approov-Token"), 3,
-                            recorded.getHeader("Approov-Token").split("\\.").length);
-                    assertTrue(what + ": a warning names the header", logged(Log.WARN, "X-Api-Key"));
-                    assertNeverLogged(what, "SECRETMARK");
-                }
+        for (int i = 0; i < UNSAFE_VALUES.length; i++) {
+            for (boolean enqueued : new boolean[] {true, false}) {
+                String what = "value " + i + (enqueued ? " enqueue" : " execute");
+                ShadowLog.reset();
+                fixture.server.enqueue(new MockResponse().setBody("ok"));
+                Request request = new Request.Builder().url(fixture.server.url("/p"))
+                        .header("X-Api-Key", "unsafe-" + i).build();
+                RequestPathProbe.assertOk(what, probe.run(request, enqueued));
+                RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
+                assertEquals(what + ": the placeholder stays", "unsafe-" + i, recorded.getHeader("X-Api-Key"));
+                assertEquals(what + ": a token: " + recorded.getHeader("Approov-Token"), 3,
+                        recorded.getHeader("Approov-Token").split("\\.").length);
+                assertTrue(what + ": a warning names the header", logged(Log.WARN, "X-Api-Key"));
+                assertNeverLogged(what, "SECRETMARK");
             }
         }
         // control: a value a header can carry is substituted
@@ -161,22 +149,19 @@ public class HeaderValueCharset370Test {
     @Test
     public void secureStringOkHttpWouldNotCarryUnchangedInAQueryKeepsThePlaceholder() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
-            for (int i = 0; i < QUERY_CHANGED_VALUES.length; i++) {
-                for (boolean enqueued : new boolean[] {true, false}) {
-                    String what = mutator + " value " + i + (enqueued ? " enqueue" : " execute");
-                    ShadowLog.reset();
-                    fixture.server.enqueue(new MockResponse().setBody("ok"));
-                    RequestPathProbe.assertOk(what, probe.run(new Request.Builder()
-                            .url(fixture.server.url("/p?key=changed-" + i + "&other=1")).build(), enqueued));
-                    RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
-                    assertEquals(what + ": the placeholder stays", "/p?key=changed-" + i + "&other=1",
-                            recorded.getPath());
-                    assertTrue(what + ": a warning names the query parameter",
-                            logged(Log.WARN, "query parameter key"));
-                    assertNeverLogged(what, "SECRETMARK");
-                }
+        for (int i = 0; i < QUERY_CHANGED_VALUES.length; i++) {
+            for (boolean enqueued : new boolean[] {true, false}) {
+                String what = "value " + i + (enqueued ? " enqueue" : " execute");
+                ShadowLog.reset();
+                fixture.server.enqueue(new MockResponse().setBody("ok"));
+                RequestPathProbe.assertOk(what, probe.run(new Request.Builder()
+                        .url(fixture.server.url("/p?key=changed-" + i + "&other=1")).build(), enqueued));
+                RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
+                assertEquals(what + ": the placeholder stays", "/p?key=changed-" + i + "&other=1",
+                        recorded.getPath());
+                assertTrue(what + ": a warning names the query parameter",
+                        logged(Log.WARN, "query parameter key"));
+                assertNeverLogged(what, "SECRETMARK");
             }
         }
     }
@@ -184,78 +169,39 @@ public class HeaderValueCharset370Test {
     @Test
     public void nonAsciiAndDelSecureStringsInAQueryArePercentEncoded() throws Exception {
         ApproovService.addSubstitutionQueryParam("key");
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
-            for (boolean enqueued : new boolean[] {true, false}) {
-                String what = mutator + (enqueued ? " enqueue" : " execute");
-                fixture.server.enqueue(new MockResponse().setBody("ok"));
-                RequestPathProbe.assertOk(what + " non-ASCII", probe.run(new Request.Builder()
-                        .url(fixture.server.url("/p?key=unsafe-0&other=1")).build(), enqueued));
-                assertEquals(what, "/p?key=caf%C3%A9-SECRETMARK&other=1",
-                        fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
-                fixture.server.enqueue(new MockResponse().setBody("ok"));
-                RequestPathProbe.assertOk(what + " DEL", probe.run(new Request.Builder()
-                        .url(fixture.server.url("/p?key=unsafe-1")).build(), enqueued));
-                assertEquals(what, "/p?key=del%7F-SECRETMARK",
-                        fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
-            }
-        }
-    }
-
-    @Test
-    public void tokenPrefixAHeaderCannotCarryFailsTheRequestWithoutQuotingIt() throws Exception {
-        ApproovService.setTokenHeader("Authorization", "BeareréPREFIXMARK ");
-        for (ApproovServiceMutator mutator : MUTATORS) {
-            ApproovService.setServiceMutator(mutator);
-            for (boolean enqueued : new boolean[] {true, false}) {
-                String what = mutator + (enqueued ? " enqueue" : " execute");
-                ShadowLog.reset();
-                ApproovException e = RequestPathProbe.assertFailure(what,
-                        probe.run(new Request.Builder().url(fixture.server.url("/p")).build(), enqueued),
-                        ApproovException.class);
-                assertEquals(what, "Approov header Authorization: invalid character in value", e.getMessage());
-                assertNull(what + ": no cause", e.getCause());
-                assertNeverQuoted(what, e, "PREFIXMARK");
-                assertNeverLogged(what, "PREFIXMARK");
-            }
-        }
-        assertEquals(0, fixture.server.getRequestCount());
-    }
-
-    @Test
-    public void headerTheMutatorSetsThatAHeaderCannotCarryFailsTheRequestWithoutQuotingIt() throws Exception {
-        // OkHttp's own builder refuses the value inside the hook, quoting it
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
-                return request.newBuilder().header("X-App", "line\nAPPMARK").build();
-            }
-        });
-        assertMutatorHeaderFails("builder");
-
-        // a value set with addUnsafeNonAscii passes OkHttp's builder but is checked
-        ApproovService.setServiceMutator(new ApproovServiceMutator() {
-            @Override
-            public Request handleInterceptorProcessedRequest(Request request, ApproovRequestMutations changes) {
-                Headers headers = request.headers().newBuilder().addUnsafeNonAscii("X-App", "caféAPPMARK").build();
-                return request.newBuilder().headers(headers).build();
-            }
-        });
-        assertMutatorHeaderFails("addUnsafeNonAscii");
-        assertEquals(0, fixture.server.getRequestCount());
-    }
-
-    private void assertMutatorHeaderFails(String how) throws Exception {
         for (boolean enqueued : new boolean[] {true, false}) {
-            String what = how + (enqueued ? " enqueue" : " execute");
-            ShadowLog.reset();
-            ApproovException e = RequestPathProbe.assertFailure(what,
-                    probe.run(new Request.Builder().url(fixture.server.url("/p")).build(), enqueued),
-                    ApproovException.class);
-            assertEquals(what, "Approov header X-App: invalid character in value", e.getMessage());
-            assertNull(what + ": no cause", e.getCause());
-            assertNeverQuoted(what, e, "APPMARK");
-            assertNeverLogged(what, "APPMARK");
+            String what = enqueued ? "enqueue" : "execute";
+            fixture.server.enqueue(new MockResponse().setBody("ok"));
+            RequestPathProbe.assertOk(what + " non-ASCII", probe.run(new Request.Builder()
+                    .url(fixture.server.url("/p?key=unsafe-0&other=1")).build(), enqueued));
+            assertEquals(what, "/p?key=caf%C3%A9-SECRETMARK&other=1",
+                    fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
+            fixture.server.enqueue(new MockResponse().setBody("ok"));
+            RequestPathProbe.assertOk(what + " DEL", probe.run(new Request.Builder()
+                    .url(fixture.server.url("/p?key=unsafe-1")).build(), enqueued));
+            assertEquals(what, "/p?key=del%7F-SECRETMARK",
+                    fixture.server.takeRequest(1, TimeUnit.SECONDS).getPath());
+        }
+    }
+
+    @Test
+    public void tokenPrefixAHeaderCannotCarryIsNeverSetAndNeverLogged() throws Exception {
+        ApproovService.setTokenHeader("X-Token", "Bearer ");
+        ShadowLog.reset();
+        ApproovService.setTokenHeader("Authorization", "BeareréPREFIXMARK ");
+        assertEquals("X-Token", ApproovService.getTokenHeader());
+        assertEquals("Bearer ", ApproovService.getTokenPrefix());
+        for (boolean enqueued : new boolean[] {true, false}) {
+            String what = enqueued ? "enqueue" : "execute";
+            fixture.server.enqueue(new MockResponse().setBody("ok"));
+            RequestPathProbe.assertOk(what,
+                    probe.run(new Request.Builder().url(fixture.server.url("/p")).build(), enqueued));
+            RecordedRequest recorded = fixture.server.takeRequest(1, TimeUnit.SECONDS);
+            String token = recorded.getHeader("X-Token");
+            assertTrue(what + ": the earlier header and prefix: " + token,
+                    (token != null) && token.startsWith("Bearer ") && (token.length() > "Bearer ".length()));
+            assertNull(what + ": not on the header of the bad setting", recorded.getHeader("Authorization"));
+            assertNeverLogged(what, "PREFIXMARK");
         }
     }
 }

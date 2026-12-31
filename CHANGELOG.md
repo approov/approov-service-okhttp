@@ -4,6 +4,104 @@ All notable changes to this package will be documented in this file.
 
 The format is based on Keep a Changelog and this project adheres to Semantic Versioning.
 
+## [4.0.0]
+
+4.0.0 is a major release. Read the migration list below before you upgrade.
+
+### Migration
+- The package and the Approov SDK are now in the Approov Maven repository, `https://maven.approov.io`, not on Maven Central. Add the repository to your project. See [Adding the dependency](README.md#adding-the-dependency).
+- `setServiceMutator`, `ApproovServiceMutator.CLOSE_FAILURE` and `ApproovServiceMutator.ALWAYS_PROCEED` are removed. A mutator of your own has no replacement: to skip a request, add an exclusion. To stop a request in the app, set a request decider with `setRequestDecider`.
+- The package no longer fails a request for a fetch status by default. To stop a request for each status that the 3.7.x default stopped, set this request decider:
+
+  ```java
+  ApproovService.setRequestDecider(outcome -> {
+      switch (outcome.getTokenFetchStatus()) {
+          case SUCCESS:
+          case UNPROTECTED_URL:
+              return ApproovDecision.PROCEED;
+          default:
+              return ApproovDecision.FAIL;
+      }
+  });
+  ```
+
+- `NO_APPROOV_SERVICE` always goes ahead, also if the 3.7.x mutator of your app stopped it. The request decider is never called for it, or for `BAD_URL` and a request that is not `https`, which always go ahead too.
+- Signing is on by default. `setMessageSigningEnabled(false)` turns it off. Remove `ApproovDefaultMessageSigning` from your app.
+- `initialize` no longer resets configuration. You can configure before or after it.
+- `setUseApproovStatusIfNoToken` is removed. Every protected request carries the `Approov-Status` header. `setStatusHeader` renames or disables it.
+- `precheck` is removed. Use `fetchToken` or `fetchSecureString`, which throw with the status.
+- `getAccountMessageSignature` and `getInstallMessageSignature` are removed. The package signs requests itself.
+- `ApproovDefaultMessageSigning`, its `SignatureParametersFactory` and `RequiredBodyDigestException` are removed. Use `setMessageSigningEnabled`.
+- `ApproovServiceMutator` and `ApproovRequestMutations` are removed. Use `setRequestDecider` and `addExclusionURLRegex`.
+- The package depends on the Approov SDK 4.0.x, imported from `io.approov.sdk`. Code of your own that calls the SDK changes its imports from `com.criticalblue.approovsdk`.
+- The network statuses are `NO_NETWORK`, `POOR_NETWORK`, `UNTRUSTED_NETWORK` and `CAPTIVE_PORTAL`. The SDK 4.0 has no `MITM_DETECTED`.
+- 3.7.x substituted every occurrence of a substitution query parameter. 4.0.0 substitutes only the first occurrence. An app that sends several keys gives each its own name.
+- `setStaleProtectionRefreshPeriod` is removed. Remove the call.
+- `getOkHttpClient` and `setOkHttpClientBuilder` are removed. The package does not build an `OkHttpClient`. Add the Approov network interceptor to your own client:
+
+  ```java
+  // 3.7.x
+  ApproovService.setOkHttpClientBuilder(new OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS));
+  OkHttpClient client = ApproovService.getOkHttpClient();
+
+  // 4.0.0
+  OkHttpClient client = new OkHttpClient.Builder()
+      .connectTimeout(5, TimeUnit.SECONDS)
+      .addNetworkInterceptor(ApproovService.networkInterceptor())
+      .build();
+  ```
+
+- There is no 4.0 package for Retrofit. If your app uses `io.approov:service.retrofit`, replace it with `io.approov:service.okhttp`, change the import to `io.approov.service.okhttp.ApproovService`, and give your client to Retrofit:
+
+  ```kotlin
+  // 3.7.x
+  val retrofit = ApproovService.getRetrofit(retrofitBuilder)
+
+  // 4.0.0
+  val client = OkHttpClient.Builder()
+      .addNetworkInterceptor(ApproovService.networkInterceptor())
+      .build()
+  val retrofit = retrofitBuilder.client(client).build()
+  ```
+
+  The other changes of this list apply too.
+
+- `getMessageSignature`, `setApproovHeader`, `getApproovTokenHeader`, `getApproovTokenPrefix`, `setApproovTraceIDHeader` and `getApproovTraceIDHeader` are removed. Use `setTokenHeader`, `getTokenHeader`, `getTokenPrefix`, `setTraceIDHeader` and `getTraceIDHeader`.
+
+### Added
+- `ApproovService.setRequestDecider`, with `ApproovRequestDecider`, `ApproovDecision`, `ApproovRequestOutcome` and `ApproovPlaceholderOutcome`. The function of your app decides if a network attempt goes ahead.
+- `ApproovService.setStatusHeader` and `getStatusHeader`. The `Approov-Status` header carries the token fetch status of each protected request.
+- `ApproovService.setMessageSigningEnabled` and `isMessageSigningEnabled`.
+- `ApproovService.networkInterceptor()` returns the Approov interceptor for an `OkHttpClient` that your app builds. Add it once and last with `addNetworkInterceptor`. A client that has it more than once fails each request with an `ApproovException`.
+
+### Changed
+- Only the first value of a repeated substitution header is substituted. The other values stay as your app wrote them, in the same order.
+- Each request that carries the token header has the `install` signature, and the `account` signature if the account has a message signing secret. They cover the method, the target URI, the token, trace and status headers, and `Authorization`, `Content-Length`, `Content-Type` and `Content-Digest` when present.
+- A request that goes ahead after a failed token fetch has the status header, but no token header and no signature. A token header that your app set stays as it is.
+- A placeholder whose secure string fetch does not return `SUCCESS` stays as your app wrote it.
+- A missing account signature for a token without an `mskid` claim is logged at debug level only.
+- `ApproovNetworkException` is no longer deprecated.
+- An excluded request is not checked against the Approov pins. It uses OS trust only.
+- The getters return the current values before `initialize`, and do not throw.
+- The package does all its work in one network interceptor, which runs last, immediately before each network attempt. Your own interceptors no longer see the token, the secure strings or the signatures.
+- Each response carries the request as the package received it. `Response.request()` and `Response.networkResponse().request()` show the request without the Approov changes, and an OkHttp `Cache` never stores the token, a secure string or a signature.
+- Each network attempt gets its own token fetch, status header and signatures, also a redirect, a retry or an `Authenticator` retry.
+- The package substitutes query parameters only in an attempt whose URL is equal to the URL of the first attempt of the call. It never looks up a value in another URL, such as the URL of a redirect target.
+- Each network attempt reads the request decider and the exclusions. A change applies from the next attempt, also of a call in flight.
+- If the app cancels a call during a token or secure string fetch, the package does not send the request. The call fails with `IOException("Canceled")`.
+- For any URL other than the URL of the first attempt, the debug log line gives the host only.
+- The interceptor logs under the `ApproovInterceptor` tag. The pin check logs under the `ApproovPins` tag, in place of `ApproovPinningInterceptor`.
+- A configuration method never throws for a bad argument. It changes nothing and logs an error that names the method.
+- A connection uses OS trust when the SDK cannot give the pins.
+- A value that cannot be a secure string key is not looked up.
+- The error message of a request that the request decider stops names the host only.
+- A request that is not `https` goes out as your app wrote it, for every status.
+- An empty trace ID is not sent. The `Approov-TraceID` header is absent.
+- The signed target URI leaves out the user info (`user:password@`).
+- A request body that the package can read twice gets a `Content-Digest`, also when its length is unknown. A duplex body gets none.
+- The package reads the pins after every token fetch, and after a secure string or custom JWT fetch that reports a configuration change.
+- The package no longer has R8 rules for the Approov SDK, because the SDK AAR has its own.
+
 ## [3.7.2] - 2026-12-07
 
 ### Fixed

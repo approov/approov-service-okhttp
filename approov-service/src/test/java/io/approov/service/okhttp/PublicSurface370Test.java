@@ -21,15 +21,13 @@ package io.approov.service.okhttp;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Test;
@@ -37,30 +35,73 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.io.File;
+import java.net.JarURLConnection;
+import java.net.URL;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.Collections;
-
-import io.approov.service.okhttp.ApproovDefaultMessageSigning.OkHttpComponentProvider;
-import io.approov.service.okhttp.ApproovDefaultMessageSigning.SignatureParametersFactory;
-import okhttp3.Request;
+import java.util.Enumeration;
+import java.util.TreeSet;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 /**
- * The 3.7.0 public surface of ApproovService. The 3.5.8 names isInitialized,
- * isApproovEnabled and setInstallAttrsInToken are kept beside the 3.7.0 names
- * and behave the same. Message signing is the 3.5.8 service mutator
- * ApproovDefaultMessageSigning, installed with setServiceMutator, and
- * ApproovService has no message signing methods of its own. Every interceptor
- * hook of ApproovServiceMutator declares ApproovException, as in 3.5.8.
+ * The 4.0.0 public surface. The public types of the package are ApproovService, ApproovRequestDecider,
+ * ApproovDecision, ApproovRequestOutcome, ApproovPlaceholderOutcome, ApproovException, ApproovFetchStatusException,
+ * ApproovNetworkException, ApproovRejectionException and ApproovLogLevel. Only ApproovPlaceholderOutcome has a public
+ * nested type, its Kind. ApproovService has a fixed set of public methods, which include the request decider, the
+ * status header and the message signing switch. It has no service mutator and no request policy, and the
+ * message signatures of the SDK are not public. The 3.5.8 names isInitialized, isApproovEnabled and setInstallAttrsInToken
+ * are kept beside the newer names and behave the same.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
 public class PublicSurface370Test {
     private static final String CONFIG = "#test-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
 
+    private static final String PACKAGE = "io.approov.service.okhttp";
+
+    // the public types of the package
+    private static final String[] PUBLIC_TYPES = {
+        "ApproovException", "ApproovFetchStatusException", "ApproovLogLevel", "ApproovNetworkException",
+        "ApproovRejectionException", "ApproovService", "ApproovRequestDecider", "ApproovDecision",
+        "ApproovRequestOutcome", "ApproovPlaceholderOutcome",
+    };
+
+    // the types of the package that are not public, and the removed types, which must not be public
+    private static final String[] NON_PUBLIC_TYPES = {
+        "ApproovLog", "ApproovMessageSigning", "ApproovRequestMutations", "ApproovInterceptor",
+        "ApproovPins", "ApproovServiceMutator", "ApproovDefaultMessageSigning", "ApproovRequestPolicy",
+    };
+
+    // the public methods of ApproovService, by name
+    private static final String[] SERVICE_METHODS = {
+        "addExclusionURLRegex", "addSubstitutionHeader", "addSubstitutionQueryParam", "fetchCustomJWT",
+        "fetchSecureString", "fetchToken", "getDeviceID", "getExclusionURLRegexs", "getLastARC",
+        "getServerAdjustedCurrentTimeMS", "getStatusHeader", "getSubstitutionHeaders",
+        "getSubstitutionQueryParams", "getTokenHeader", "getTokenPrefix", "getTraceIDHeader", "initialize",
+        "isApproovEnabled", "isApproovProtectionEnabled", "isApproovServiceEnabled", "isInitialized",
+        "isMessageSigningEnabled", "networkInterceptor", "removeExclusionURLRegex", "removeSubstitutionHeader",
+        "removeSubstitutionQueryParam", "setBindingHeader", "setDataHashInToken", "setDevKey",
+        "setInstallAttributes", "setInstallAttrsInToken", "setLoggingLevel", "setMessageSigningEnabled",
+        "setRequestDecider", "setStatusHeader", "setTokenHeader", "setTraceIDHeader",
+    };
+
+    // public methods of earlier versions that ApproovService no longer has
+    private static final String[] REMOVED_METHODS = {
+        "setServiceMutator", "getServiceMutator", "precheck", "setUseApproovStatusIfNoToken",
+        "getUseApproovStatusIfNoToken", "getAccountMessageSignature", "getInstallMessageSignature",
+        "setProceedOnNetworkFail", "getProceedOnNetworkFail", "setStaleProtectionRefreshPeriod",
+        "enableMessageSigning", "disableMessageSigning", "putMessageSigningHostFactory", "setRequestPolicy",
+        "getRequestPolicy", "getOkHttpClient", "setOkHttpClientBuilder",
+    };
+
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         AttesterProxyController.reset();
     }
@@ -92,6 +133,8 @@ public class PublicSurface370Test {
         }
 
         ApproovService.reset();
+
+        TestClient.reset();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         assertEnabledFlags("before initialize", false, false);
@@ -103,8 +146,7 @@ public class PublicSurface370Test {
 
     @Test
     public void proceedOnNetworkFailIsRemoved() {
-        // a decision on the network statuses
-        // belongs to the mutator, ALWAYS_PROCEED or the app's own
+        // a decision on the network statuses belongs to the request decider of the app
         assertFalse(hasPublicMethod(ApproovService.class, "setProceedOnNetworkFail"));
         assertFalse(hasPublicMethod(ApproovService.class, "getProceedOnNetworkFail"));
     }
@@ -122,6 +164,7 @@ public class PublicSurface370Test {
 
         // before initialize, and in bypass mode, each fails naming itself with no SDK call
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         RecordingSdk sdk = RecordingSdk.install();
@@ -147,6 +190,7 @@ public class PublicSurface370Test {
     @Test
     public void setInstallAttrsInTokenReportsAnSdkFailureAsSetInstallAttributesDoes() throws Exception {
         ApproovService.reset();
+        TestClient.reset();
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
         IllegalArgumentException thrown = new IllegalArgumentException("bad attrs");
@@ -167,96 +211,132 @@ public class PublicSurface370Test {
     }
 
     @Test
-    public void theSignerFactoryFieldsStayProtectedForSubclasses() throws Exception {
-        // a subclass of the signer written for an earlier version reads and sets these fields
-        java.lang.reflect.Field defaultFactory = ApproovDefaultMessageSigning.class.getDeclaredField("defaultFactory");
-        assertTrue("defaultFactory is protected", Modifier.isProtected(defaultFactory.getModifiers()));
-        assertEquals(SignatureParametersFactory.class, defaultFactory.getType());
-        java.lang.reflect.Field hostFactories = ApproovDefaultMessageSigning.class.getDeclaredField("hostFactories");
-        assertTrue("hostFactories is protected", Modifier.isProtected(hostFactories.getModifiers()));
-        assertTrue("hostFactories is final", Modifier.isFinal(hostFactories.getModifiers()));
-        assertEquals(java.util.Map.class, hostFactories.getType());
+    public void theStaleProtectionRefreshIsRemoved() {
+        assertFalse(hasPublicMethod(ApproovService.class, "setStaleProtectionRefreshPeriod"));
     }
 
-    @Test
-    public void messageSigningIsTheServiceMutatorWithNoApproovServiceMethods() throws Exception {
-        for (String name : new String[] {"enableMessageSigning", "disableMessageSigning", "isMessageSigningEnabled",
-                "putMessageSigningHostFactory"}) {
-            assertFalse(name + " is removed", hasPublicMethod(ApproovService.class, name));
+    // true if the type exists and is public
+    private static boolean isPublicType(String name) {
+        try {
+            return Modifier.isPublic(Class.forName(PACKAGE + "." + name).getModifiers());
+        } catch (ClassNotFoundException e) {
+            return false;
         }
-        assertTrue(ApproovServiceMutator.class.isAssignableFrom(ApproovDefaultMessageSigning.class));
-        assertTrue("a public constructor", Modifier.isPublic(
-                ApproovDefaultMessageSigning.class.getConstructor().getModifiers()));
-        Method setDefaultFactory = ApproovDefaultMessageSigning.class.getMethod("setDefaultFactory",
-                SignatureParametersFactory.class);
-        assertEquals(ApproovDefaultMessageSigning.class, setDefaultFactory.getReturnType());
-        Method putHostFactory = ApproovDefaultMessageSigning.class.getMethod("putHostFactory", String.class,
-                SignatureParametersFactory.class);
-        assertEquals(ApproovDefaultMessageSigning.class, putHostFactory.getReturnType());
+    }
 
-        // the per request override points are protected again, as is the component provider
-        Method signerBuild = ApproovDefaultMessageSigning.class.getDeclaredMethod("buildSignatureParameters",
-                OkHttpComponentProvider.class, ApproovRequestMutations.class);
-        assertTrue("ApproovDefaultMessageSigning.buildSignatureParameters is protected",
-                Modifier.isProtected(signerBuild.getModifiers()));
-        Method factoryBuild = SignatureParametersFactory.class.getDeclaredMethod("buildSignatureParameters",
-                OkHttpComponentProvider.class, ApproovRequestMutations.class);
-        assertTrue("SignatureParametersFactory.buildSignatureParameters is protected",
-                Modifier.isProtected(factoryBuild.getModifiers()));
-        assertTrue("OkHttpComponentProvider is protected",
-                Modifier.isProtected(OkHttpComponentProvider.class.getModifiers()));
+    // the names of the top-level types compiled from the main code of the package, read from the directory or the
+    // jar that holds ApproovService, or an empty set if they cannot be listed; the generated BuildConfig is left out
+    private static TreeSet<String> compiledTopLevelTypes() throws Exception {
+        String path = PACKAGE.replace('.', '/') + "/";
+        TreeSet<String> names = new TreeSet<>();
+        URL url = ApproovService.class.getClassLoader().getResource(path + "ApproovService.class");
+        if (url == null)
+            return names;
+        if ("file".equals(url.getProtocol())) {
+            File[] files = new File(url.toURI()).getParentFile().listFiles();
+            if (files != null) {
+                for (File file : files)
+                    addTopLevelType(names, file.getName());
+            }
+        } else if ("jar".equals(url.getProtocol())) {
+            JarURLConnection connection = (JarURLConnection) url.openConnection();
+            connection.setUseCaches(false);
+            try (JarFile jar = connection.getJarFile()) {
+                Enumeration<JarEntry> entries = jar.entries();
+                while (entries.hasMoreElements()) {
+                    String entry = entries.nextElement().getName();
+                    if (entry.startsWith(path) && (entry.indexOf('/', path.length()) < 0))
+                        addTopLevelType(names, entry.substring(path.length()));
+                }
+            }
+        }
+        return names;
+    }
 
-        // signing is reapplied on a protection refresh, and the deprecated 3.5.8 entry point remains
-        assertTrue(new ApproovDefaultMessageSigning().supportsProtectionRefresh());
-        Method processedRequest = ApproovDefaultMessageSigning.class.getMethod("processedRequest", Request.class,
-                ApproovRequestMutations.class);
-        assertTrue("processedRequest is deprecated", processedRequest.isAnnotationPresent(Deprecated.class));
+    private static void addTopLevelType(TreeSet<String> names, String fileName) {
+        if (fileName.endsWith(".class") && (fileName.indexOf('$') < 0) && !fileName.equals("BuildConfig.class"))
+            names.add(fileName.substring(0, fileName.length() - ".class".length()));
     }
 
     @Test
-    public void theDeprecatedProcessedRequestSignsAsTheProcessedRequestHookDoes() throws Exception {
+    public void thePublicTypesAreExactlyThe400Ones() throws Exception {
+        for (String name : PUBLIC_TYPES) {
+            assertTrue(name + " is public", isPublicType(name));
+            // getClasses() also lists inherited member classes, such as Enum.EnumDesc since JDK 12, so only the
+            // classes the type declares itself are counted
+            int nested = 0;
+            for (Class<?> declared : Class.forName(PACKAGE + "." + name).getDeclaredClasses()) {
+                if (Modifier.isPublic(declared.getModifiers()))
+                    nested++;
+            }
+            // the kind of a placeholder is the one public nested type
+            int expected = name.equals("ApproovPlaceholderOutcome") ? 1 : 0;
+            assertEquals(name + " public nested types", expected, nested);
+        }
+        for (String name : NON_PUBLIC_TYPES)
+            assertFalse(name + " is not public API", isPublicType(name));
+
+        // every other type compiled from the main code is not public
+        TreeSet<String> compiled = compiledTopLevelTypes();
+        if (!compiled.isEmpty()) {
+            TreeSet<String> publicTypes = new TreeSet<>();
+            for (String name : compiled) {
+                if (isPublicType(name))
+                    publicTypes.add(name);
+            }
+            assertEquals("the public types of " + PACKAGE, new TreeSet<>(Arrays.asList(PUBLIC_TYPES)), publicTypes);
+        }
+    }
+
+    @Test
+    public void theApproovServicePublicMethodsAreExactlyThe400Ones() {
+        TreeSet<String> names = new TreeSet<>();
+        for (Method method : ApproovService.class.getDeclaredMethods()) {
+            // a synthetic method or one a test tool adds, such as a coverage probe, is not API
+            if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()
+                    && !method.getName().startsWith("$") && !method.getName().startsWith("__"))
+                names.add(method.getName());
+        }
+        assertEquals(new TreeSet<>(Arrays.asList(SERVICE_METHODS)), names);
+        for (String removed : REMOVED_METHODS)
+            assertFalse(removed + " is removed", hasPublicMethod(ApproovService.class, removed));
+    }
+
+    @Test
+    public void messageSigningHasOneSwitch() throws Exception {
+        Method set = ApproovService.class.getMethod("setMessageSigningEnabled", boolean.class);
+        assertTrue(Modifier.isStatic(set.getModifiers()));
+        assertEquals(0, set.getExceptionTypes().length);
+        Method get = ApproovService.class.getMethod("isMessageSigningEnabled");
+        assertEquals(boolean.class, get.getReturnType());
+        assertTrue("on by default", ApproovService.isMessageSigningEnabled());
+
+        // the signer is not public and cannot be subclassed
+        assertFalse(Modifier.isPublic(ApproovMessageSigning.class.getModifiers()));
+        assertTrue(Modifier.isFinal(ApproovMessageSigning.class.getModifiers()));
+        assertFalse(Modifier.isPublic(ApproovMessageSigning.OkHttpComponentProvider.class.getModifiers()));
+    }
+
+    @Test
+    public void accountMessageSignatureReturnsTheSignatureOfTheSdk() throws Exception {
         ApproovService.reset();
+        TestClient.reset();
+        RecordingSdk.install(new RecordingSdk() {
+            @Override
+            public String getAccountMessageSignature(String message) {
+                return "ACCOUNT-SIGNATURE of " + message;
+            }
+        });
         AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.reset();
-        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG);
-        ApproovDefaultMessageSigning signing = new ApproovDefaultMessageSigning()
-                .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
-        Request request = new Request.Builder().url("https://api.example.com/p").header("Approov-Token", "t.o.k")
-                .build();
-        ApproovRequestMutations changes = new ApproovRequestMutations();
-        changes.setTokenHeaderKey("Approov-Token");
-        changes.setTokenHeaderPrefix("");
-        @SuppressWarnings("deprecation")
-        Request viaDeprecated = signing.processedRequest(request, changes);
-        Request viaHook = signing.handleInterceptorProcessedRequest(request, changes);
-        String input = viaDeprecated.header("Signature-Input");
-        assertTrue("signed: " + input, (input != null) && input.startsWith("install=(")
-                && input.contains("\"approov-token\""));
-        assertTrue("the hook signs too: " + viaHook.header("Signature-Input"),
-                viaHook.header("Signature-Input") != null);
-        // without the token header key nothing is signed
-        Request unsigned = signing.processedRequest(request, new ApproovRequestMutations());
-        assertNull(unsigned.header("Signature-Input"));
-        assertNull(unsigned.header("Signature"));
-    }
 
-    @Test
-    public void everyInterceptorHookDeclaresApproovException() throws Exception {
-        Object[][] hooks = {
-            {"handleInterceptorShouldProcessRequest", new Class<?>[] {Request.class}},
-            {"handleInterceptorFetchTokenResult", new Class<?>[] {Approov.TokenFetchResult.class, String.class}},
-            {"handleInterceptorHeaderSubstitutionResult",
-                    new Class<?>[] {Approov.TokenFetchResult.class, String.class}},
-            {"handleInterceptorQueryParamSubstitutionResult",
-                    new Class<?>[] {Approov.TokenFetchResult.class, String.class}},
-            {"handleInterceptorProcessedRequest", new Class<?>[] {Request.class, ApproovRequestMutations.class}},
-        };
-        for (Object[] hook : hooks) {
-            Method method = ApproovServiceMutator.class.getMethod((String) hook[0], (Class<?>[]) hook[1]);
-            assertArrayEquals((String) hook[0], new Class<?>[] {ApproovException.class}, method.getExceptionTypes());
-        }
-        // the pinning hook keeps its 3.5.x signature, so code that calls it needs no change
-        Method pinning = ApproovServiceMutator.class.getMethod("handlePinningShouldProcessRequest", Request.class);
-        assertArrayEquals("handlePinningShouldProcessRequest", new Class<?>[0], pinning.getExceptionTypes());
+        // before initialize it fails naming itself
+        ApproovException e = assertThrows(ApproovException.class,
+                () -> ApproovService.accountMessageSignature("message"));
+        assertEquals("accountMessageSignature: SDK not initialized", e.getMessage());
+
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), CONFIG);
+        assertEquals("ACCOUNT-SIGNATURE of message", ApproovService.accountMessageSignature("message"));
+        assertFalse("not public", hasPublicMethod(ApproovService.class, "getAccountMessageSignature"));
     }
 }

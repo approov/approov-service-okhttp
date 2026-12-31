@@ -23,6 +23,9 @@ jobs:
       # Required for the redeploy script invocation on failure
       CLOUDFLARE_API_TOKEN_WORKERS_DEV: ${{ secrets.CLOUDFLARE_API_TOKEN_WORKERS_DEV }}
       CLOUDFLARE_ACCOUNT_ID_WORKERS_DEV: ${{ secrets.CLOUDFLARE_ACCOUNT_ID_WORKERS_DEV }}
+      # Build the package against the test SDK, as the Approov SDK 4.0.0 is not on maven.approov.io yet.
+      # Remove this when the Approov SDK 4.0.0 is on maven.approov.io.
+      ORG_GRADLE_PROJECT_buildWithTestSdk: "true"
 
     steps:
       # -----------------------------------------------------------------------
@@ -47,7 +50,7 @@ jobs:
         with:
           repository: approov/core-service-layers-testing
           # this branch carries the test harness for this release line
-          ref: spec/okhttp-release-3.7.0
+          ref: release/4.0.x
           token: ${{ secrets.CORE_SERVICE_LAYERS_TESTING_PAT }}
           path: core-service-layers-testing
 

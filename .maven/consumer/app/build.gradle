@@ -1,0 +1,47 @@
+import java.security.MessageDigest
+
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'io.approov.consumer'
+    compileSdk = 35
+    defaultConfig {
+        applicationId = 'io.approov.consumer'
+        minSdk = 23
+        targetSdk = 35
+        versionCode = 1
+        versionName = '1.0'
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+}
+
+def approov = providers.environmentVariable('APPROOV_DEPENDENCY').get()
+dependencies {
+    implementation approov
+}
+
+// the file Gradle resolved must be the file that was built
+def expected = providers.environmentVariable('APPROOV_SHA256').get()
+def resolved = provider {
+    configurations.getByName('releaseRuntimeClasspath').incoming.artifactView {
+        attributes.attribute(Attribute.of('artifactType', String), 'aar')
+    }.files
+}
+tasks.register('verifyResolvedPackage') {
+    inputs.files(resolved)
+    doLast {
+        def name = approov.split(':')[1]
+        def files = resolved.get().files.findAll { it.name.startsWith("${name}-") }
+        assert files.size() == 1: "expected one ${name} AAR, got ${files}"
+        def actual = MessageDigest.getInstance('SHA-256').digest(files[0].bytes).encodeHex().toString()
+        assert actual == expected: "Gradle resolved ${files[0].name} with SHA-256 ${actual}, expected ${expected}"
+        println "resolved ${files[0].name} ${actual}"
+    }
+}

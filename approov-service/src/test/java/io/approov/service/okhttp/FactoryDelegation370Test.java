@@ -23,9 +23,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.criticalblue.approovsdk.Approov;
-import com.criticalblue.minisdk.testing.AttesterProxyController;
-import com.example.app.PathSigning;
+import io.approov.sdk.Approov;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -52,11 +51,6 @@ import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-import io.approov.service.okhttp.ApproovDefaultMessageSigning.OkHttpComponentProvider;
-import io.approov.service.okhttp.ApproovDefaultMessageSigning.RequiredBodyDigestException;
-import io.approov.service.okhttp.ApproovDefaultMessageSigning.SignatureParametersFactory;
-import io.approov.util.okhttp.sig.ComponentProvider;
-import io.approov.util.okhttp.sig.SignatureParameters;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.Protocol;
@@ -68,13 +62,10 @@ import okhttp3.tls.HandshakeCertificates;
 import okhttp3.tls.HeldCertificate;
 
 /**
- * Message signing that chooses its signed components by the request path, written in an app package with the
- * 3.5.8 API: com.example.app.PathSigning subclasses ApproovDefaultMessageSigning and overrides its protected
- * buildSignatureParameters, handing a download request to a second signer with a ready-made default factory.
- * Per host factories (putHostFactory) apply to their host only. A bare factory, like the default factory,
- * produces the install signature only, and the algorithms always come from the installed signer's factory for
- * the host. The signatures are checked against a signature base rebuilt from the request the server received,
- * with the mini-SDK test keys.
+ * Message signing covers the same fixed components on every host and every path: @method, @target-uri and the
+ * token, trace and status headers that the package added. Both signatures are checked against a signature base
+ * rebuilt from the request the server received, with the mini-SDK install public key and test account key. A
+ * signature that the SDK fails to produce leaves the request unsigned, and it is still sent.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -87,10 +78,30 @@ public class FactoryDelegation370Test {
     private RequestPathProbe probe;
     private HandshakeCertificates clientHandshake;
 
+    // a mini-sdk whose message signature calls throw while signaturesFail is set
+    private static final class FailingSignaturesSdk extends RecordingSdk {
+        volatile boolean signaturesFail;
+
+        @Override
+        public String getInstallMessageSignature(String message) {
+            if (signaturesFail)
+                throw new IllegalStateException("install signature failure");
+            return super.getInstallMessageSignature(message);
+        }
+
+        @Override
+        public String getAccountMessageSignature(String message) {
+            if (signaturesFail)
+                throw new IllegalStateException("account signature failure");
+            return super.getAccountMessageSignature(message);
+        }
+    }
+
+    private FailingSignaturesSdk sdk;
+
     @Before
     public void setUp() throws Exception {
-        // one server reached as localhost (the delegating host) and as 127.0.0.1 (a second host), both
-        // protected by Approov
+        // one server reached as localhost and as 127.0.0.1, both protected by Approov
         HeldCertificate certificate = new HeldCertificate.Builder()
                 .addSubjectAlternativeName("localhost")
                 .addSubjectAlternativeName("127.0.0.1")
@@ -105,12 +116,15 @@ public class FactoryDelegation370Test {
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"delegation\", \"cases\": {\"delegation\": {"
                 + "\"protectedDomains\": [\"localhost\", \"127.0.0.1\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": [], \"127.0.0.1\": []}}}}}");
+        sdk = RecordingSdk.install(new FailingSignaturesSdk());
         ApproovService.reset();
+        TestClient.reset();
         ApproovService.initialize(androidx.test.core.app.ApplicationProvider.getApplicationContext(),
                 LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(new okhttp3.OkHttpClient.Builder()
+        TestClient.setBuilder(new okhttp3.OkHttpClient.Builder()
                 .sslSocketFactory(clientHandshake.sslSocketFactory(), clientHandshake.trustManager())
                 .protocols(java.util.Collections.singletonList(Protocol.HTTP_1_1)));
+        TestSigning.install();
         probe = new RequestPathProbe(null);
     }
 
@@ -118,8 +132,10 @@ public class FactoryDelegation370Test {
     public void tearDown() throws Exception {
         probe.close();
         server.shutdown();
+        RecordingSdk.uninstall();
         AttesterProxyController.reset();
         ApproovService.reset();
+        TestClient.reset();
     }
 
     private Request get(String host, String path) {
@@ -133,166 +149,44 @@ public class FactoryDelegation370Test {
         return server.takeRequest(5, TimeUnit.SECONDS);
     }
 
-    // the factory for download requests, whose only base component is the method
-    private static SignatureParametersFactory methodOnly() {
-        return ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory(
-                new SignatureParameters().addComponentIdentifier(ComponentProvider.DC_METHOD));
-    }
-
-    private static SignatureParametersFactory standard() {
-        return ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory();
-    }
-
-    // ==================================================================================
-    // the path rule on the wire
-    // ==================================================================================
+    // the components that the package covers on a request with no body
+    private static final List<String> FIXED_COMPONENTS =
+            Arrays.asList("@method", "@target-uri", "approov-token", "approov-traceid", "approov-status");
 
     @Test
-    public void downloadPathIsSignedWithoutTargetUriAndOtherPathsWithIt() throws Exception {
-        ApproovService.setServiceMutator(new PathSigning(methodOnly()).setDefaultFactory(standard()));
-
-        RecordedRequest download = send(get("localhost", "/download/x?a=b"));
-        for (Map.Entry<String, List<String>> member : verifyInstallSignature(download).entrySet()) {
-            assertFalse(member.getKey(), member.getValue().contains("@target-uri"));
-            assertTrue(member.getKey(), member.getValue().contains("@method"));
-            assertTrue(member.getKey(), member.getValue().contains("approov-token"));
-        }
-
-        RecordedRequest other = send(get("localhost", "/other"));
-        for (Map.Entry<String, List<String>> member : verifyInstallSignature(other).entrySet())
-            assertTrue(member.getKey(), member.getValue().contains("@target-uri"));
-    }
-
-    @Test
-    public void aHostFactoryLeavesASecondHostOnTheDefaultFactory() throws Exception {
-        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFactory(standard())
-                .putHostFactory("localhost", methodOnly()));
-
-        // the same path on the other host still covers the target URI
-        RecordedRequest other = send(get("127.0.0.1", "/download/x"));
-        for (Map.Entry<String, List<String>> member : verifyInstallSignature(other).entrySet())
-            assertTrue(member.getKey(), member.getValue().contains("@target-uri"));
-
-        // control: the host factory applies to its own host
-        RecordedRequest own = send(get("localhost", "/download/x"));
-        for (Map.Entry<String, List<String>> member : verifyInstallSignature(own).entrySet())
-            assertFalse(member.getKey(), member.getValue().contains("@target-uri"));
-    }
-
-    @Test
-    public void otherPathsSignLikeTheStandardFactory() throws Exception {
-        ApproovService.setServiceMutator(new PathSigning(methodOnly()).setDefaultFactory(standard()));
-        Map<String, List<String>> delegated = verifyInstallSignature(send(get("localhost", "/other")));
-
-        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFactory(standard()));
-        Map<String, List<String>> plain = verifyInstallSignature(send(get("localhost", "/other")));
-
-        assertEquals(plain, delegated);
-        // the default components cover no status header, as there is none
-        assertEquals(Arrays.asList("@method", "@target-uri", "approov-token", "approov-traceid"),
-                plain.get("install"));
-    }
-
-    // ==================================================================================
-    // algorithms come from the installed signer's factory
-    // ==================================================================================
-
-    @Test
-    public void algorithmsComeFromTheInstalledFactoryNotTheDelegate() throws Exception {
-        SignatureParametersFactory both = methodOnly().setUseInstallAndAccountMessageSigning();
-
-        // the installed signer's factory keeps the default algorithm, so the delegate configured for both
-        // signs once
-        ApproovService.setServiceMutator(new PathSigning(both).setDefaultFactory(standard()));
-        RecordedRequest request = send(get("localhost", "/download/x"));
-        assertEquals(Arrays.asList("install"), new ArrayList<>(members(request.getHeader("Signature-Input")).keySet()));
-        verifySignatures(request);
-
-        // configured for both itself, the installed signer signs twice with the delegate's parameters
-        ApproovService.setServiceMutator(new PathSigning(methodOnly())
-                .setDefaultFactory(standard().setUseInstallAndAccountMessageSigning()));
-        request = send(get("localhost", "/download/x"));
-        for (Map.Entry<String, List<String>> member : verifyBothSignatures(request).entrySet())
-            assertFalse(member.getKey(), member.getValue().contains("@target-uri"));
-    }
-
-    // ==================================================================================
-    // behaviour that must not change
-    // ==================================================================================
-
-    // a signer whose per request override returns what the given factory override returns, and a signer with
-    // a host factory overriding buildSignatureParameters itself
-    private static ApproovDefaultMessageSigning[] overriding(java.util.function.Supplier<SignatureParameters> body) {
-        ApproovDefaultMessageSigning signerOverride = new ApproovDefaultMessageSigning() {
-            @Override
-            protected SignatureParameters buildSignatureParameters(OkHttpComponentProvider provider,
-                    ApproovRequestMutations changes) {
-                return body.get();
-            }
-        }.setDefaultFactory(standard());
-        ApproovDefaultMessageSigning factoryOverride = new ApproovDefaultMessageSigning().setDefaultFactory(standard())
-                .putHostFactory("localhost", new SignatureParametersFactory() {
-                    @Override
-                    protected SignatureParameters buildSignatureParameters(OkHttpComponentProvider provider,
-                            ApproovRequestMutations changes) {
-                        return body.get();
-                    }
-                });
-        return new ApproovDefaultMessageSigning[] {signerOverride, factoryOverride};
-    }
-
-    @Test
-    public void aNullReturnLeavesTheRequestUnsigned() throws Exception {
-        for (ApproovDefaultMessageSigning signing : overriding(() -> null)) {
-            ApproovService.setServiceMutator(signing);
-            RecordedRequest request = send(get("localhost", "/other"));
-            assertNull(request.getHeader("Signature"));
-            assertNull(request.getHeader("Signature-Input"));
-            assertNotNull("the token header is still sent", request.getHeader("Approov-Token"));
+    public void theFixedComponentsAreSignedAndVerify() throws Exception {
+        for (String path : new String[] {"/download/x?a=b", "/other"}) {
+            Map<String, List<String>> covered = verifyBothSignatures(send(get("localhost", path)));
+            for (Map.Entry<String, List<String>> member : covered.entrySet())
+                assertEquals(path + ": " + member.getKey(), FIXED_COMPONENTS, member.getValue());
         }
     }
 
     @Test
-    public void aThrowingOverrideLeavesTheRequestUnsigned() throws Exception {
-        for (ApproovDefaultMessageSigning signing : overriding(() -> {
-            throw new IllegalStateException("custom factory failure");
-        })) {
-            ApproovService.setServiceMutator(signing);
-            RecordedRequest request = send(get("localhost", "/other"));
-            assertNull(request.getHeader("Signature"));
-            assertNull(request.getHeader("Signature-Input"));
-            assertNotNull("the token header is still sent", request.getHeader("Approov-Token"));
-        }
+    public void everyHostIsSignedWithTheSameComponents() throws Exception {
+        Map<String, List<String>> second = verifyBothSignatures(send(get("127.0.0.1", "/download/x")));
+        Map<String, List<String>> first = verifyBothSignatures(send(get("localhost", "/download/x")));
+        assertEquals(first, second);
+        for (Map.Entry<String, List<String>> member : second.entrySet())
+            assertEquals(member.getKey(), FIXED_COMPONENTS, member.getValue());
     }
 
     @Test
-    public void aRequiredBodyDigestThatCannotBeGeneratedStillFailsThroughADelegate() throws Exception {
-        SignatureParametersFactory required = standard()
-                .setBodyDigestConfig(ApproovDefaultMessageSigning.DIGEST_SHA256, true);
-        ApproovService.setServiceMutator(new PathSigning(required).setDefaultFactory(standard()));
+    public void aSignatureTheSdkFailsToProduceLeavesTheRequestUnsigned() throws Exception {
+        sdk.signaturesFail = true;
+        RecordedRequest request = send(get("localhost", "/other"));
+        assertNull(request.getHeader("Signature"));
+        assertNull(request.getHeader("Signature-Input"));
+        assertNotNull("the token header is still sent", request.getHeader("Approov-Token"));
 
-        // a GET has no body to digest, and the signing decision is not reported as a hook failure
-        ApproovException e = RequestPathProbe.assertFailure("download",
-                probe.execute(get("localhost", "/download/x")), ApproovException.class);
-        assertEquals("Message signing: required body digest not generated", e.getMessage());
-        assertTrue("cause " + e.getCause(), e.getCause() instanceof RequiredBodyDigestException);
-        assertEquals("a failed request never reaches the network", 0, server.getRequestCount());
-
-        // the other path does not require one
-        send(get("localhost", "/other"));
+        // control: the next request is signed when the SDK produces the signatures
+        sdk.signaturesFail = false;
+        verifyBothSignatures(send(get("localhost", "/other")));
     }
 
     // ==================================================================================
     // the independent verifier
     // ==================================================================================
-
-    // verifies the install signature only, the default, against a base rebuilt from the received request,
-    // returning the covered components
-    private Map<String, List<String>> verifyInstallSignature(RecordedRequest request) throws Exception {
-        Map<String, List<String>> covered = verifySignatures(request);
-        assertEquals(Arrays.asList("install"), new ArrayList<>(covered.keySet()));
-        return covered;
-    }
 
     // verifies both signatures against a base rebuilt from the received request, returning the covered
     // components of each member

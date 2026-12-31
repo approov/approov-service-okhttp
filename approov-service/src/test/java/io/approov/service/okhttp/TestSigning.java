@@ -14,57 +14,16 @@
 // MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
 // ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
 // THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 package io.approov.service.okhttp;
 
-import com.criticalblue.approovsdk.Approov;
-
-import io.approov.service.okhttp.ApproovDefaultMessageSigning.SignatureParametersFactory;
-
-// TestSigning installs message signing the way an app does with the 3.5.8 API: an ApproovDefaultMessageSigning
-// service mutator with a default factory, or a subclass of it that also makes the ALWAYS_PROCEED token decision.
+// TestSigning sets up message signing the way an app does with the 4.0 API. Signing is on by default and has one
+// switch, so this only states the default explicitly.
 final class TestSigning {
     private TestSigning() {
     }
 
-    // installs message signing with the default factory, returning the installed signer
-    static ApproovDefaultMessageSigning install() {
-        return install(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
-    }
-
-    // installs message signing with the given default factory, returning the installed signer
-    static ApproovDefaultMessageSigning install(SignatureParametersFactory factory) {
-        ApproovDefaultMessageSigning signing = new ApproovDefaultMessageSigning().setDefaultFactory(factory);
-        ApproovService.setServiceMutator(signing);
-        return signing;
-    }
-
-    // a signer with the default factory whose token decision is that of ALWAYS_PROCEED, so that a request
-    // proceeds after any token fetch failure
-    static ApproovDefaultMessageSigning alwaysProceed() {
-        return new AlwaysProceedSigning()
-                .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
-    }
-
-    // installs alwaysProceed(), returning the installed signer
-    static ApproovDefaultMessageSigning installAlwaysProceed() {
-        ApproovDefaultMessageSigning signing = alwaysProceed();
-        ApproovService.setServiceMutator(signing);
-        return signing;
-    }
-
-    // a message signing mutator that subclasses ApproovDefaultMessageSigning to make the ALWAYS_PROCEED token
-    // decision instead of the interface default
-    static class AlwaysProceedSigning extends ApproovDefaultMessageSigning {
-        @Override
-        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url)
-                throws ApproovException {
-            return ApproovServiceMutator.ALWAYS_PROCEED.handleInterceptorFetchTokenResult(approovResults, url);
-        }
-
-        @Override
-        public String toString() {
-            return "AlwaysProceedSigning";
-        }
+    // turns message signing on, as it is by default
+    static void install() {
+        ApproovService.setMessageSigningEnabled(true);
     }
 }

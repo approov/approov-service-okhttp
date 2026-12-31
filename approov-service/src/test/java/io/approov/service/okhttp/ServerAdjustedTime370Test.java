@@ -84,11 +84,12 @@ public class ServerAdjustedTime370Test {
         // localhost is an Approov API domain whose certificate the client trusts
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         sdk = new ServerTimeSdk();
         RecordingSdk.install(sdk);
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
         ShadowLog.reset();
     }
 
@@ -96,6 +97,7 @@ public class ServerAdjustedTime370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
         ShadowLog.reset();
     }
@@ -103,7 +105,7 @@ public class ServerAdjustedTime370Test {
     // sends a request to the protected host and returns the Signature-Input it carried
     private String signatureInput() throws Exception {
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/signed")).build()).execute()) {
             assertEquals(200, response.code());
         }
@@ -111,6 +113,7 @@ public class ServerAdjustedTime370Test {
         assertNotNull(recorded);
         String input = recorded.getHeader("Signature-Input");
         assertNotNull("the request is signed", input);
+        assertTrue("both signature members: " + input, input.startsWith("install=(") && input.contains(", account=("));
         return input;
     }
 
@@ -206,6 +209,7 @@ public class ServerAdjustedTime370Test {
     @Test
     public void theDirectMethodFailsBeforeProtectionIsEnabled() {
         ApproovService.reset();
+        TestClient.reset();
         try {
             ApproovService.getServerAdjustedCurrentTimeMS();
             fail("before initialization the direct method throws");
@@ -217,7 +221,7 @@ public class ServerAdjustedTime370Test {
     @Test
     public void theSdkReportsItsServerAdjustedTime() throws Exception {
         // the mini SDK has no servers, so without the hook its server adjusted time is the device clock, and
-        // the layer reaches it through the same lookup an SDK without the method would fall back from
+        // the package reaches it through the same lookup an SDK without the method would fall back from
         RecordingSdk.uninstall();
         long before = System.currentTimeMillis();
         long value = ApproovService.getServerAdjustedCurrentTimeMS();

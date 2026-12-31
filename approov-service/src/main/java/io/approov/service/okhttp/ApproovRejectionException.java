@@ -17,7 +17,7 @@
 
 package io.approov.service.okhttp;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 // ApproovRejectionException provides additional information if the app has been rejected by Approov
 public class ApproovRejectionException extends ApproovFetchStatusException {

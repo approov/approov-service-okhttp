@@ -18,6 +18,7 @@
 package io.approov.service.okhttp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -33,17 +34,14 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLog;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.Collections;
 
 /**
  * Public API decisions, the same on every Approov package:
  * addExclusionURLRegex logs an error for an invalid regular expression and adds
- * nothing, without throwing (as in 3.5.8), and
- * ApproovServiceMutator.DEFAULT is declared as the interface, pointing at the
- * decisions the release considers default (CLOSE_FAILURE in 3.7.0).
+ * nothing, without throwing (as in 3.5.8), and there is no request decider
+ * until the app sets one.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -51,12 +49,13 @@ public class PublicApiDecisions370Test {
     @Before
     public void setUp() {
         ApproovService.reset();
+        TestClient.reset();
         // the exclusions can only be read once the service is initialized, here in bypass mode
         ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
         ShadowLog.reset();
     }
 
-    // true if the layer logged an error naming the regular expression
+    // true if the package logged an error naming the regular expression
     private static boolean loggedErrorFor(String regex) {
         for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
             if ((item.type == Log.ERROR) && item.msg.contains("addExclusionURLRegex " + regex))
@@ -68,6 +67,7 @@ public class PublicApiDecisions370Test {
     @After
     public void tearDown() {
         ApproovService.reset();
+        TestClient.reset();
     }
 
     @Test
@@ -95,14 +95,23 @@ public class PublicApiDecisions370Test {
     }
 
     @Test
-    public void defaultIsDeclaredAsTheInterfaceAndIsCloseFailureIn370() throws Exception {
-        Field field = ApproovServiceMutator.class.getField("DEFAULT");
-        assertSame("DEFAULT is typed as the interface, not as the class it points at",
-                ApproovServiceMutator.class, field.getType());
-        assertTrue(Modifier.isStatic(field.getModifiers()) && Modifier.isFinal(field.getModifiers()));
-        assertSame("3.7.0 default behaviour", ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.DEFAULT);
-        assertSame(ApproovServiceMutator.class, ApproovServiceMutator.class.getField("CLOSE_FAILURE").getType());
-        assertSame(ApproovServiceMutator.class, ApproovServiceMutator.class.getField("ALWAYS_PROCEED").getType());
-        assertSame("the out-of-the-box mutator", ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
+    public void thereIsNoRequestDeciderByDefault() throws Exception {
+        assertNull("the out-of-the-box decision", ApproovService.getRequestDecider());
+        assertEquals("two answers", java.util.Arrays.asList(ApproovDecision.PROCEED, ApproovDecision.FAIL),
+                java.util.Arrays.asList(ApproovDecision.values()));
+
+        // initialize keeps the configuration, the request decider included
+        ApproovRequestDecider decision = outcome -> ApproovDecision.PROCEED;
+        ApproovService.setRequestDecider(decision);
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
+        assertSame(decision, ApproovService.getRequestDecider());
+
+        // null removes it
+        ApproovService.setRequestDecider(null);
+        assertNull(ApproovService.getRequestDecider());
+
+        // the setter declares no checked exception
+        Method method = ApproovService.class.getMethod("setRequestDecider", ApproovRequestDecider.class);
+        assertEquals(0, method.getExceptionTypes().length);
     }
 }

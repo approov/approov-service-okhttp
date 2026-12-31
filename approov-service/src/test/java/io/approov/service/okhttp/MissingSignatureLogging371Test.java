@@ -19,6 +19,7 @@ package io.approov.service.okhttp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.util.Log;
@@ -34,13 +35,13 @@ import org.robolectric.shadows.ShadowLog;
 import java.util.ArrayList;
 import java.util.List;
 
-import io.approov.util.okhttp.sig.SignatureParameters;
 import okhttp3.Request;
 
 /**
  * A signature that cannot be produced is logged once per process at a visible level, and at debug level after
- * that, for each kind. The request is signed with the other signature, or goes unsigned, as before. A request
- * that a custom factory leaves unsigned is logged in the same way.
+ * that, for each kind. The request is signed with the other signature, or goes unsigned. A request that is left
+ * unsigned because its signature base cannot be built is logged in the same way. A missing account signature for a
+ * token without an mskid claim, as for an account without a message signing secret, is logged at debug level only.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -66,10 +67,11 @@ public class MissingSignatureLogging371Test {
     public void setUp() throws Exception {
         fixture = new TwoOriginFixture(true);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.install(new Sdk());
         fixture.initialize();
         ApproovLog.setLevel(ApproovLogLevel.DEBUG);
-        ApproovDefaultMessageSigning.resetMissingSignatureLogsForTesting();
+        ApproovMessageSigning.resetMissingSignatureLogsForTesting();
         ShadowLog.reset();
     }
 
@@ -78,22 +80,22 @@ public class MissingSignatureLogging371Test {
         fixture.shutdown();
         ApproovLog.setLevel(ApproovLogLevel.INFO);
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
-        ApproovDefaultMessageSigning.resetMissingSignatureLogsForTesting();
+        ApproovMessageSigning.resetMissingSignatureLogsForTesting();
         ShadowLog.reset();
     }
 
-    // signs a request carrying the token header with both signatures, returning the signed request
-    private Request sign() throws Exception {
-        return sign(ApproovDefaultMessageSigning.combined());
+    // signs a request carrying the token header, returning the signed request
+    private static Request sign() {
+        return sign(new Request.Builder().url("https://localhost/data").header("Approov-Token", "t").build());
     }
 
-    // signs a request carrying the token header with the given signer, returning the signed request
-    private static Request sign(ApproovDefaultMessageSigning signer) throws Exception {
-        Request request = new Request.Builder().url("https://localhost/data").header("Approov-Token", "t").build();
+    // signs a request as the package does after it adds the token header, returning the signed request
+    private static Request sign(Request request) {
         ApproovRequestMutations changes = new ApproovRequestMutations();
         changes.setTokenHeaderKey("Approov-Token");
-        return signer.handleInterceptorProcessedRequest(request, changes);
+        return ApproovMessageSigning.sign(request, changes);
     }
 
     // the levels of the lines logged since the last call about the signature of the kind, then clears the log
@@ -124,6 +126,72 @@ public class MissingSignatureLogging371Test {
         assertEquals(levels(Log.DEBUG), levels("install signature"));
     }
 
+    // a token with the given claims, in the form of a JWT; the signature part is not checked
+    private static String token(String claims) {
+        java.util.Base64.Encoder encoder = java.util.Base64.getUrlEncoder().withoutPadding();
+        return encoder.encodeToString("{\"alg\":\"HS256\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                + "." + encoder.encodeToString(claims.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".c2ln";
+    }
+
+    @Test
+    public void aMissingAccountSignatureForATokenWithoutMskidIsDebugOnly() throws Exception {
+        accountMissing = true;
+        Request signed = sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\",\"exp\":1}")).build());
+        assertEquals("the install signature only", "install", members(signed.header("Signature")));
+        assertEquals(levels(Log.DEBUG), levels("account signature"));
+        sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\",\"exp\":1}")).build());
+        assertEquals(levels(Log.DEBUG), levels("account signature"));
+    }
+
+    @Test
+    public void aMissingAccountSignatureForATokenWithMskidIsWarnedOnce() throws Exception {
+        accountMissing = true;
+        Request signed = sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\",\"mskid\":\"key1\"}")).build());
+        assertEquals("the install signature only", "install", members(signed.header("Signature")));
+        assertEquals(levels(Log.WARN), levels("account signature"));
+    }
+
+    @Test
+    public void aMissingAccountSignatureForATokenWithoutMskidAfterAPrefixIsDebugOnly() throws Exception {
+        accountMissing = true;
+        ApproovRequestMutations changes = new ApproovRequestMutations();
+        changes.setTokenHeaderKey("Authorization");
+        changes.setTokenHeaderPrefix("Bearer ");
+        ApproovMessageSigning.sign(new Request.Builder().url("https://localhost/data")
+                .header("Authorization", "Bearer " + token("{\"did\":\"device\"}")).build(), changes);
+        assertEquals(levels(Log.DEBUG), levels("account signature"));
+    }
+
+    @Test
+    public void aRequestWithAMskidlessTokenAndNoSignatureIsStillAnError() throws Exception {
+        installMissing = true;
+        accountMissing = true;
+        Request unsigned = sign(new Request.Builder().url("https://localhost/data")
+                .header("Approov-Token", token("{\"did\":\"device\"}")).build());
+        assertNull(unsigned.header("Signature"));
+        boolean error = false;
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            if ((item.type == Log.ERROR) && item.msg.startsWith("Message signing: no signature produced"))
+                error = true;
+        }
+        assertTrue("the unsigned request is an error", error);
+        ShadowLog.reset();
+    }
+
+    // the names of the members of a Signature header, separated by commas
+    private static String members(String signature) {
+        StringBuilder names = new StringBuilder();
+        for (String member : signature.split(",\\s*")) {
+            if (names.length() > 0)
+                names.append(",");
+            names.append(member.substring(0, member.indexOf('=')));
+        }
+        return names.toString();
+    }
+
     @Test
     public void aMissingAccountSignatureIsWarnedOnceThenDebug() throws Exception {
         accountMissing = true;
@@ -147,39 +215,15 @@ public class MissingSignatureLogging371Test {
     }
 
     @Test
-    public void aFactoryThatFailsIsLoggedAsAnErrorOnceThenDebug() throws Exception {
-        ApproovDefaultMessageSigning signer = ApproovDefaultMessageSigning.combined().setDefaultFactory(
-                new ApproovDefaultMessageSigning.SignatureParametersFactory() {
-                    @Override
-                    protected SignatureParameters buildSignatureParameters(
-                            ApproovDefaultMessageSigning.OkHttpComponentProvider provider,
-                            ApproovRequestMutations changes) {
-                        throw new IllegalStateException("the factory failed");
-                    }
-                });
-        Request unsigned = sign(signer);
+    public void aSignatureBaseThatFailsIsLoggedAsAnErrorOnceThenDebug() throws Exception {
+        // the changes name a token header that the request does not carry, so a covered component has no value
+        Request request = new Request.Builder().url("https://localhost/data").build();
+        Request unsigned = sign(request);
+        assertSame("the request is unchanged", request, unsigned);
         assertNull(unsigned.header("Signature"));
-        assertNotNull(unsigned.header("Approov-Token"));
-        assertEquals(levels(Log.ERROR), levels("failed to build signature parameters"));
-        sign(signer);
-        assertEquals(levels(Log.DEBUG), levels("failed to build signature parameters"));
-    }
-
-    @Test
-    public void aFactoryWithNoAlgorithmIsLoggedAsAnErrorOnceThenDebug() throws Exception {
-        // a factory with neither signature enabled, whose getAlgs throws
-        ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning().setDefaultFactory(
-                new ApproovDefaultMessageSigning.SignatureParametersFactory() {
-                    {
-                        useInstallMessageSigning = false;
-                        useAccountMessageSigning = false;
-                    }
-                });
-        Request unsigned = sign(signer);
-        assertNull(unsigned.header("Signature"));
-        assertEquals(levels(Log.ERROR), levels("no usable algorithm"));
-        sign(signer);
-        assertEquals(levels(Log.DEBUG), levels("no usable algorithm"));
+        assertEquals(levels(Log.ERROR), levels("failed to build the signature base"));
+        sign(request);
+        assertEquals(levels(Log.DEBUG), levels("failed to build the signature base"));
     }
 
     @Test
@@ -211,7 +255,7 @@ public class MissingSignatureLogging371Test {
         sign();
         sign();
         ShadowLog.reset();
-        ApproovDefaultMessageSigning.resetMissingSignatureLogsForTesting();
+        ApproovMessageSigning.resetMissingSignatureLogsForTesting();
         sign();
         assertEquals(levels(Log.WARN), levels("install signature"));
     }

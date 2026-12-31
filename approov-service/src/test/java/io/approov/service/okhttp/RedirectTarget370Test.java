@@ -22,7 +22,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Test;
@@ -33,7 +33,6 @@ import org.robolectric.annotation.Config;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.HttpUrl;
-import okhttp3.Interceptor;
 import okhttp3.MediaType;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -42,17 +41,19 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 
 /**
- * The layer protects only the API the app
- * defines. A redirect to another origin is stripped of everything the layer added
+ * The package protects only the API the app
+ * defines. A redirect to another origin is stripped of everything the package added
  * (token, trace, signatures, substituted header values back to the app's
  * placeholders; OkHttp drops Authorization) and then evaluated from the start as a
  * new request for the target URL: a token fetched for the target URL, never the
  * first host's, secure strings only for a protected https target, signatures for
  * the new request; an unprotected target gets nothing. The target URL itself is
  * left exactly as the server sent it, including a secret the server echoed into it:
- * an echo is the server's responsibility and the layer does not restore it. Its
+ * an echo is the server's responsibility and the package does not restore it. Its
  * query values are never looked up, even under a substitution query parameter, so
- * only the app's own placeholders are substituted for a protected target.
+ * only the app's own placeholders are substituted for a protected target. The one
+ * exception is a redirect to exactly the URL of the first attempt, which is the
+ * text that the app wrote.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -83,12 +84,13 @@ public class RedirectTarget370Test {
                     + "\"initialSecureStrings\": {\"" + PLACEHOLDER + "\": \"" + SECRET + "\"}}}}");
         }
         ApproovService.reset();
+        TestClient.reset();
         sdk = RecordingSdk.install();
         fixture.initialize();
         ApproovService.addSubstitutionHeader("Api-Key", null);
         ApproovService.addSubstitutionQueryParam("key");
         TestSigning.install();
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     @After
@@ -96,6 +98,7 @@ public class RedirectTarget370Test {
         if (fixture != null)
             fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         RecordingSdk.uninstall();
     }
 
@@ -116,7 +119,7 @@ public class RedirectTarget370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", echo));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(firstRequest()).execute()) {
+        try (Response response = TestClient.get().newCall(firstRequest()).execute()) {
             assertEquals(200, response.code());
             // the target URL is the server's: neither the followed URL nor the Location
             // the app is shown is rewritten
@@ -126,6 +129,8 @@ public class RedirectTarget370Test {
 
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertNotNull("control: the first hop is protected", first.getHeader("Approov-Token"));
+        assertEquals("control: the first hop carries the status header", "SUCCESS", first.getHeader("Approov-Status"));
+        assertNotNull("control: the first hop is signed", first.getHeader("Signature"));
         assertEquals("control: the first hop is substituted", SECRET, first.getHeader("Api-Key"));
         assertEquals("control: the first hop is substituted", SECRET, first.getRequestUrl().queryParameter("key"));
 
@@ -148,13 +153,15 @@ public class RedirectTarget370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(firstRequest()).execute()) {
+        try (Response response = TestClient.get().newCall(firstRequest()).execute()) {
             assertEquals(200, response.code());
             assertEquals("the target URL is the server's", target, response.request().url());
         }
 
         RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("control: the first host's token", FIRST_TOKEN, first.getHeader("Approov-Token"));
+        assertEquals("control: the first hop carries the status header", "SUCCESS", first.getHeader("Approov-Status"));
+        assertNotNull("control: the first hop is signed", first.getHeader("Signature"));
 
         RecordedRequest second = fixture.otherServer.takeRequest(5, TimeUnit.SECONDS);
         assertEquals("the target carries its own token, not the first host's", TARGET_TOKEN,
@@ -165,10 +172,13 @@ public class RedirectTarget370Test {
         assertEquals("the target query is the server's and is never substituted", PLACEHOLDER,
                 second.getRequestUrl().queryParameter("key"));
         assertNull("Authorization is not carried to another origin", second.getHeader("Authorization"));
-        String signatureInput = second.getHeader("Signature-Input");
-        assertNotNull("the target request is signed afresh", signatureInput);
-        assertTrue("the signature covers the target request: " + signatureInput,
-                !signatureInput.equals(first.getHeader("Signature-Input")));
+        assertEquals("the target carries its own status header", "SUCCESS", second.getHeader("Approov-Status"));
+        String input = second.getHeader("Signature-Input");
+        assertNotNull("the target request is signed afresh", input);
+        assertTrue(input, input.startsWith("install=(") && input.contains(", account=("));
+        String signature = second.getHeader("Signature");
+        assertNotNull("the target request carries both signatures", signature);
+        assertTrue(signature, signature.startsWith("install=:") && signature.contains(", account=:"));
     }
 
     @Test
@@ -182,7 +192,7 @@ public class RedirectTarget370Test {
         fixture.protectedServer.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", target));
         fixture.otherServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(firstRequest()).execute()) {
+        try (Response response = TestClient.get().newCall(firstRequest()).execute()) {
             assertEquals(200, response.code());
             assertEquals("the target URL is the server's", target, response.request().url());
         }
@@ -194,6 +204,8 @@ public class RedirectTarget370Test {
         assertEquals("the target query is sent exactly as the server sent it",
                 target.encodedPath() + "?" + target.encodedQuery(), second.getPath());
         assertEquals("the target carries its own token", TARGET_TOKEN, second.getHeader("Approov-Token"));
+        assertEquals("the target carries its own status header", "SUCCESS", second.getHeader("Approov-Status"));
+        assertNotNull("the target request is signed", second.getHeader("Signature"));
         assertEquals("the app's header placeholder is substituted for the target", SECRET,
                 second.getHeader("Api-Key"));
         assertTrue("no secure string is fetched for a value the server sent: " + sdk.snapshot(),
@@ -201,35 +213,29 @@ public class RedirectTarget370Test {
     }
 
     @Test
-    public void aSameUrlRedirectSubstitutesTheAppQueryPlaceholderAgain() throws Exception {
+    public void aSameUrlRedirectSubstitutesTheQuery() throws Exception {
         start(true);
-        // a 303 back to the URL the request was sent to, as the server received it, turns it into a GET of the
-        // app's own URL, so its query placeholder is restored and substituted again
-        HttpUrl[] sent = new HttpUrl[1];
-        Interceptor redirectToSelf = chain -> {
-            Response response = chain.proceed(chain.request());
-            if (sent[0] != null)
-                return response;
-            sent[0] = chain.request().url();
-            return response.newBuilder().code(303).message("See Other").header("Location", sent[0].toString()).build();
-        };
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder().addNetworkInterceptor(redirectToSelf));
-        fixture.protectedServer.enqueue(new MockResponse().setBody("first"));
-        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
+        // the server answers with a 303 back to the app's own URL, placeholder included: a URL equal to that of the
+        // first attempt is the text that the app wrote, so its query is substituted again, as is the header
         Request post = firstRequest().newBuilder().post(RequestBody.create("{}", MediaType.parse("application/json")))
                 .build();
+        TestClient.setBuilder(fixture.trustingBuilder());
+        fixture.protectedServer.enqueue(new MockResponse().setResponseCode(303)
+                .setHeader("Location", post.url().toString()));
+        fixture.protectedServer.enqueue(new MockResponse().setBody("ok"));
 
-        try (Response response = ApproovService.getOkHttpClient().newCall(post).execute()) {
+        try (Response response = TestClient.get().newCall(post).execute()) {
             assertEquals(200, response.code());
         }
 
-        fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        RecordedRequest first = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
         RecordedRequest second = fixture.protectedServer.takeRequest(5, TimeUnit.SECONDS);
+        assertEquals("control: the first attempt is substituted", SECRET, first.getRequestUrl().queryParameter("key"));
         assertEquals("GET", second.getMethod());
-        assertEquals("the app's query placeholder is substituted again", SECRET,
+        assertEquals("the query placeholder is substituted again", SECRET,
                 second.getRequestUrl().queryParameter("key"));
-        assertEquals("the app's header placeholder is substituted again", SECRET, second.getHeader("Api-Key"));
-        assertEquals("secure strings fetched for each attempt: " + sdk.snapshot(), 4,
+        assertEquals("the header placeholder is substituted again", SECRET, second.getHeader("Api-Key"));
+        assertEquals("secure strings fetched: header and query for each attempt: " + sdk.snapshot(), 4,
                 sdk.count("fetchSecureStringAndWait"));
     }
 }

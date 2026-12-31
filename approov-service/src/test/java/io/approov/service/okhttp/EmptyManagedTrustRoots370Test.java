@@ -24,7 +24,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.util.Log;
 
-import com.criticalblue.minisdk.testing.AttesterProxyController;
+import io.approov.mocksdk.testing.AttesterProxyController;
 
 import org.junit.After;
 import org.junit.Before;
@@ -47,7 +47,7 @@ import okhttp3.mockwebserver.MockResponse;
  * A domain added to Approov with no pins of its own falls back to the managed
  * trust roots (the "*" pin set). When that set is empty, or absent, the
  * connection is validated by OS trust only (a valid development setup). That
- * fallback is not silent: the pinning interceptor logs one warning per host,
+ * fallback is not silent: the pin check logs one warning per host,
  * naming the host and never a pin, as the other Approov packages do.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -59,6 +59,7 @@ public class EmptyManagedTrustRoots370Test {
     public void setUp() throws Exception {
         fixture = new LocalHttpsFixture(false);
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -66,6 +67,7 @@ public class EmptyManagedTrustRoots370Test {
     public void tearDown() throws Exception {
         fixture.shutdown();
         ApproovService.reset();
+        TestClient.reset();
         ShadowLog.reset();
     }
 
@@ -78,12 +80,12 @@ public class EmptyManagedTrustRoots370Test {
                 + "\"pins\": {\"public-key-sha256\": {\"localhost\": " + own
                 + ((managed == null) ? "" : ", \"*\": " + managed) + "}}}}}");
         ApproovService.initialize(fixture.context, LocalHttpsFixture.CONFIG);
-        ApproovService.setOkHttpClientBuilder(fixture.trustingBuilder());
+        TestClient.setBuilder(fixture.trustingBuilder());
     }
 
     private int get() throws Exception {
         fixture.server.enqueue(new MockResponse().setBody("ok"));
-        try (Response response = ApproovService.getOkHttpClient().newCall(
+        try (Response response = TestClient.get().newCall(
                 new Request.Builder().url(fixture.server.url("/v1/items")).build()).execute()) {
             return response.code();
         }
@@ -105,7 +107,7 @@ public class EmptyManagedTrustRoots370Test {
             assertEquals("OS trust applies", 200, get());
         List<String> warnings = fallbackWarnings();
         assertEquals("once for the host: " + warnings, 1, warnings.size());
-        assertTrue(warnings.get(0), warnings.get(0).startsWith("ApproovPinningInterceptor: "));
+        assertTrue(warnings.get(0), warnings.get(0).startsWith("ApproovPins: "));
         assertTrue(warnings.get(0), warnings.get(0).contains("localhost"));
         assertTrue(warnings.get(0), warnings.get(0).contains("OS trust"));
     }

@@ -18,14 +18,14 @@
 package io.approov.service.okhttp;
 
 import android.content.Context;
-import android.os.SystemClock;
 import androidx.annotation.VisibleForTesting;
 
-import com.criticalblue.approovsdk.Approov;
+import io.approov.sdk.Approov;
 
 import java.io.IOException;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,24 +35,25 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.WeakHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 import javax.net.ssl.SSLPeerUnverifiedException;
 
+import okhttp3.Call;
 import okhttp3.CertificatePinner;
 import okhttp3.Connection;
 import okhttp3.Handshake;
+import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
-import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * ApproovService provides a mediation layer to the Approov SDK, enabling secure token-based
+ * ApproovService connects an app to the Approov SDK, enabling secure token-based
  * authentication and dynamic pinning for network requests. It offers methods to initialize
  * the SDK, configure token headers, handle secure strings, and manage OkHttp clients.
  */
@@ -66,19 +67,13 @@ public class ApproovService {
     // default header that will carry any optional Approov TraceID debug value from the SDK
     private static final String APPROOV_TRACE_ID_HEADER = "Approov-TraceID";
 
+    // default header that will carry the Approov token fetch status
+    private static final String APPROOV_STATUS_HEADER = "Approov-Status";
 
     // default prefix to be added before the Approov token by default
     private static final String APPROOV_TOKEN_PREFIX = "";
 
-    // name for the default builder
-    private static final String DEFAULT_BUILDER_NAME = "_default";
-
-    // default period in milliseconds after which a request held between being protected and being sent
-    // has its protection refreshed, which must be comfortably less than both the Approov token lifetime
-    // and the default message signature expiry (15s)
-    private static final long DEFAULT_STALE_PROTECTION_REFRESH_MS = 3000;
-
-    // true once any initialize has succeeded, including bypass mode with an empty account ID
+    // true once any initialize has succeeded, including bypass mode with an empty Approov config string
     private static boolean approovServiceEnabled = false;
 
     // true once the Approov SDK is initialized and Approov protection is active
@@ -87,14 +82,8 @@ public class ApproovService {
     // the Attestation Response Code (ARC) from the most recent fetch result, or empty if none
     private static String lastARC = "";
 
-    // the Approov pinning interceptor shared by every client, created on first use
-    private static ApproovPinningInterceptor pinningInterceptor = null;
-
-    // builders to be used for new OkHttp clients where each can be named
-    private static Map<String, OkHttpClient.Builder> okHttpBuilders = new HashMap<>();
-
-    // cached OkHttpClients to use for each of the named builders
-    private static Map<String, OkHttpClient> okHttpClients = new HashMap<>();
+    // the Approov pins shared by every client, created on first use
+    private static ApproovPins approovPins = null;
 
     // header to be used to send Approov tokens
     private static String approovTokenHeader = APPROOV_TOKEN_HEADER;
@@ -102,9 +91,8 @@ public class ApproovService {
     // header used to send any optional Approov TraceID debug value provided by the SDK
     private static String approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
 
-    // header used to report the Approov fetch status to the backend, or null if disabled
-    // true if the Approov token fetch status is placed in the token header when no token is available
-    private static boolean useApproovStatusIfNoToken = false;
+    // header used to report the Approov token fetch status to the backend, or null if disabled
+    private static String approovStatusHeader = APPROOV_STATUS_HEADER;
 
     // any prefix String to be added before the transmitted Approov token
     private static String approovTokenPrefix = APPROOV_TOKEN_PREFIX;
@@ -112,13 +100,11 @@ public class ApproovService {
     // any header to be used for binding in Approov tokens or null if not set
     private static String bindingHeader = null;
 
-    // period in milliseconds after which a held request has its Approov protection refreshed, or <=0 if
-    // the refresh is disabled
-    private static long staleProtectionRefreshMS = DEFAULT_STALE_PROTECTION_REFRESH_MS;
+    // the request decider of the app, or null if every request goes ahead
+    private static ApproovRequestDecider requestDecider = null;
 
-    // the mutator used to control the ApproovService behaviour at key points in the flow
-    private static ApproovServiceMutator serviceMutator = ApproovServiceMutator.DEFAULT;
-
+    // true if message signing is enabled
+    private static boolean messageSigningEnabled = true;
 
     // map of headers that should have their values substituted for secure strings, mapped to their
     // required prefixes
@@ -154,6 +140,18 @@ public class ApproovService {
     }
 
     /**
+     * Converts a RuntimeException thrown by an Approov SDK signature call into an ApproovException with it as the
+     * cause, without a log line: message signing reports a missing signature once per process at its own level,
+     * and at debug level after that, with the cause.
+     *
+     * @param e is the exception thrown by the SDK
+     * @return the exception to throw
+     */
+    static ApproovException signingSdkFailure(RuntimeException e) {
+        return new ApproovException(e);
+    }
+
+    /**
      * Reports an Approov SDK fetch that returned no result, logged at error level.
      *
      * @param call is the name of the SDK method, for the log and the exception message
@@ -164,109 +162,6 @@ public class ApproovService {
         ApproovLog.e(TAG, message);
         return new ApproovException(message);
     }
-
-    // a call into the installed service mutator
-    interface MutatorHook<T> {
-        T call() throws IOException;
-    }
-
-    // the exceptions raised by the standard request decisions during the mutator hook call in progress on
-    // this thread, or null outside a hook call
-    private static final ThreadLocal<Set<Throwable>> standardDecisions = new ThreadLocal<>();
-
-    /**
-     * Records an exception raised by a standard request decision (the interface defaults of
-     * ApproovServiceMutator, which CLOSE_FAILURE uses) during the hook call in progress on this thread,
-     * so that callMutator passes it through unchanged whether the installed mutator inherited or called
-     * the decision. Outside a hook call it only returns the exception.
-     *
-     * @param e is the exception the decision raises
-     * @return the exception, to be thrown
-     */
-    static <E extends ApproovException> E standardDecision(E e) {
-        Set<Throwable> made = standardDecisions.get();
-        if (made != null)
-            made.add(e);
-        return e;
-    }
-
-    /**
-     * Calls a hook of the installed service mutator on the request path. An ApproovException raised by a
-     * standard decision during the call, or by message signing, is passed through unchanged. Any other
-     * ApproovException and any RuntimeException is logged naming the hook and converted to an
-     * ApproovException with the original as its cause, so that the request fails through the normal OkHttp error handling rather
-     * than terminating the app.
-     *
-     * @param hook is the name of the hook, for the log and the exception message
-     * @param call is the call into the mutator
-     * @return the result of the hook
-     * @throws IOException if the hook throws one, or throws a RuntimeException
-     */
-    static <T> T callMutator(String hook, MutatorHook<T> call) throws IOException {
-        return callMutator(hook, call, false);
-    }
-
-    /**
-     * Calls a hook of the installed service mutator on the request path as callMutator(hook, call),
-     * except that an exception raised by a standard decision may be ignored, in which case null is
-     * returned. This is used where the standard decisions never abort a request but an app's own hook
-     * may, such as for a token fetch failure for a host that is not in the SDK pin set.
-     *
-     * @param hook is the name of the hook
-     * @param call is the call into the mutator
-     * @param ignoreStandard is true if an exception raised by a standard decision is to be ignored
-     * @return the result of the hook, or null if an exception raised by a standard decision was ignored
-     * @throws IOException if the hook throws one, or throws a RuntimeException
-     */
-    static <T> T callMutator(String hook, MutatorHook<T> call, boolean ignoreStandard) throws IOException {
-        Set<Throwable> previous = standardDecisions.get();
-        Set<Throwable> made = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        standardDecisions.set(made);
-        try {
-            return call.call();
-        } catch (ApproovException e) {
-            // a standard decision keeps its form, even if caught and rethrown unchanged
-            if (made.contains(e)) {
-                if (ignoreStandard)
-                    return null;
-                throw e;
-            }
-            throw mutatorFailure(hook, e);
-        } catch (IllegalArgumentException e) {
-            // OkHttp refusing a header set by the hook quotes the value so it is never kept
-            ApproovException unsafe = unsafeHeaderFromOkHttp(e);
-            throw (unsafe != null) ? unsafe : mutatorFailure(hook, e);
-        } catch (RuntimeException e) {
-            throw mutatorFailure(hook, e);
-        } finally {
-            if (previous == null)
-                standardDecisions.remove();
-            else
-                standardDecisions.set(previous);
-        }
-    }
-
-    /**
-     * Converts an exception thrown by a hook of the installed service mutator into an ApproovException
-     * with the original as its cause, logged at error level naming the hook.
-     *
-     * @param hook is the name of the hook
-     * @param e is the exception the hook threw
-     * @return the exception to throw
-     */
-    static ApproovException mutatorFailure(String hook, Exception e) {
-        String message = "ApproovServiceMutator." + hook + " failed: " + e;
-        ApproovLog.e(TAG, message);
-        return new ApproovException(message, e);
-    }
-
-    // the OkHttp message for a header value it refuses, which quotes the value unless OkHttp considers the
-    // header sensitive
-    private static final Pattern OKHTTP_HEADER_VALUE_ERROR =
-            Pattern.compile("^Unexpected char \\S+ at \\d+ in (.*?) value(?:: .*)?$", Pattern.DOTALL);
-
-    // the OkHttp message for a header name it refuses
-    private static final String OKHTTP_HEADER_NAME_ERROR = "Unexpected char ";
 
     /**
      * Determines if a header value can be carried by OkHttp, which allows horizontal tab and printable
@@ -375,65 +270,50 @@ public class ApproovService {
     }
 
     /**
-     * Converts the IllegalArgumentException thrown by OkHttp for a header name or value it refuses inside
-     * a mutator hook into an ApproovException. The OkHttp message quotes the value, which may be a secret,
-     * so neither the message nor the cause is kept.
+     * Determines if OkHttp can send a header with the given name and value, as its own header rules decide.
      *
-     * @param e is the exception the hook threw
-     * @return the exception to throw, or null if it is not an OkHttp header error
+     * @param name is the header name
+     * @param value is the header value
+     * @return true if OkHttp accepts the header, false otherwise
      */
-    private static ApproovException unsafeHeaderFromOkHttp(IllegalArgumentException e) {
-        String message = e.getMessage();
-        if ((message == null) || !message.startsWith(OKHTTP_HEADER_NAME_ERROR))
-            return null;
-        Matcher matcher = OKHTTP_HEADER_VALUE_ERROR.matcher(message);
-        if (matcher.matches())
-            return unsafeHeaderValue(matcher.group(1));
-        String nameError = "Approov header: invalid character in name";
-        ApproovLog.e(TAG, nameError);
-        return new ApproovException(nameError);
-    }
-
-    /**
-     * Describes a service mutator for logging without letting an exception from its toString escape.
-     *
-     * @param mutator is the mutator to be described
-     * @return the description of the mutator
-     */
-    static String describe(ApproovServiceMutator mutator) {
+    static boolean isSendableHeader(String name, String value) {
         try {
-            return String.valueOf(mutator);
-        } catch (RuntimeException e) {
-            return mutator.getClass().getName();
+            new Headers.Builder().add(name, value);
+            return true;
+        } catch (IllegalArgumentException e) {
+            // the message of the exception can quote the value, so it is not kept
+            return false;
         }
     }
 
     /**
-     * Initializes the ApproovService with an Approov account ID and comment. Any caller in the process may
-     * call this and all of them share the same service state. A non-empty account ID is always passed to
-     * the Approov SDK with the comment unchanged and the SDK decides: a repeat with the same account ID and
-     * comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
-     * state untouched. An empty account ID enables the service in bypass mode, without Approov protection,
-     * and is ignored once protection is enabled. Each initialization that is not ignored resets the
-     * configuration to its defaults (headers, substitutions, exclusions, the service mutator, and so any
-     * message signing, and OkHttp client builders), so make any configuration calls after initialize.
+     * Initializes the ApproovService with an Approov config string and comment. Any caller in the process may
+     * call this and all of them share the same service state. A non-empty Approov config string is always passed
+     * to the Approov SDK with the comment unchanged and the SDK decides: a repeat with the same Approov config
+     * string and comment returns at once, while anything else the SDK rejects is thrown unchanged with the service
+     * state untouched. An empty Approov config string enables the service in bypass mode, without Approov
+     * protection, and is ignored once protection is enabled. initialize never resets the configuration: the
+     * headers, substitutions, exclusions, the request decider, message signing and the logging level set before or
+     * after it are kept. When protection is first enabled, the pins are rebuilt, and the network interceptors that the
+     * app added before protect each request from then on.
      *
      * @param context is the Application context
-     * @param config is your Approov account ID, or an empty string for bypass mode with no SDK initialization
+     * @param config is your Approov config string, or an empty string for bypass mode with no SDK initialization
      * @param comment is the comment passed to the SDK unchanged, or null for no comment
-     * @throws IllegalArgumentException if the context or account ID is null, or the SDK rejects the account ID
-     * @throws IllegalStateException if the SDK is already initialized with a different account ID or comment
+     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the
+     * Approov config string
+     * @throws IllegalStateException if the SDK is already initialized with a different Approov config string or comment
      */
     public static void initialize(Context context, String config, String comment) {
         // the pins are rebuilt once the lock is released, keeping the lock order ApproovService then
-        // pinning interceptor, and no prefetch is started as the SDK manages prefetching
+        // ApproovPins, and no prefetch is started as the SDK manages prefetching
         if (initializeLocked(context, config, comment)) {
             try {
                 rebuildPins();
             } catch (ApproovException e) {
-                // the pinning interceptor reads the pins again before its next connection check and fails
-                // that connection while they cannot be read
-                ApproovLog.e(TAG, "Approov pins not built: " + e.getMessage());
+                // the pin check reads the pins again before its next connection check, and a
+                // connection whose pins cannot be read uses OS trust
+                ApproovLog.e(TAG, "Approov pins not read: " + e.getMessage());
             }
         }
     }
@@ -443,7 +323,7 @@ public class ApproovService {
      * thrown before any state is changed.
      *
      * @param context is the Application context
-     * @param config is your Approov account ID, or an empty string for bypass mode
+     * @param config is your Approov config string, or an empty string for bypass mode
      * @param comment is the comment passed to the SDK unchanged, or null for no comment
      * @return true if the pins must be rebuilt, false otherwise
      */
@@ -451,37 +331,39 @@ public class ApproovService {
         if (context == null)
             throw new IllegalArgumentException("initialize: null context");
         if (config == null)
-            throw new IllegalArgumentException("config must not be null; pass \"\" for bypass mode");
+            throw new IllegalArgumentException("Approov config string must not be null; pass \"\" for bypass mode");
 
         if (config.isEmpty()) {
             if (approovProtectionEnabled) {
-                // an empty account ID never downgrades active Approov protection and is not passed to the SDK
-                ApproovLog.i(TAG, "initialize: empty config ignored, Approov protection already enabled");
+                // an empty Approov config string never downgrades active Approov protection and is not passed to
+                // the SDK
+                ApproovLog.i(TAG,
+                        "initialize: empty Approov config string ignored, Approov protection already enabled");
             } else {
                 ApproovLog.i(TAG, "initialize: bypass mode, Approov protection not active");
-                resetConfiguration();
                 approovServiceEnabled = true;
             }
             return false;
         }
 
-        // pass every non-empty account ID to the SDK with the comment exactly as given, as the SDK is the
+        // pass every non-empty Approov config string to the SDK with the comment exactly as given, as the SDK is the
         // only judge of a repeat call and any exception it throws reaches the caller with the state untouched
         boolean newlyInitialized;
         try {
             newlyInitialized = Approov.initialize(context.getApplicationContext(), config, "auto", comment);
         } catch (RuntimeException e) {
-            ApproovLog.e(TAG, "initialize: Approov SDK failed: " + e);
+            // the message of the exception may quote the Approov config string, so only its class is logged
+            ApproovLog.e(TAG, "initialize: Approov SDK failed: " + e.getClass().getName());
             throw e;
         }
         boolean protectionWasEnabled = approovProtectionEnabled;
-        resetConfiguration();
         approovServiceEnabled = true;
         approovProtectionEnabled = true;
         if (newlyInitialized)
             ApproovLog.i(TAG, "initialize: Approov protection enabled");
         else
-            ApproovLog.d(TAG, "initialize: Approov SDK already initialized with the same config and comment");
+            ApproovLog.d(TAG,
+                    "initialize: Approov SDK already initialized with the same Approov config string and comment");
         if (!protectionWasEnabled) {
             try {
                 Approov.setUserProperty("approov-service-okhttp/" + BuildConfig.APPROOV_SERVICE_VERSION);
@@ -491,18 +373,19 @@ public class ApproovService {
             }
         }
 
-        // the pins are rebuilt when this layer first enables protection (a pinner built before holds no
+        // the pins are rebuilt when this package first enables protection (a pinner built before holds no
         // pins) and whenever the SDK reports a new initialization, which may carry new options
         return newlyInitialized || !protectionWasEnabled;
     }
 
     /**
-     * Initializes the ApproovService with an Approov account ID and no comment.
+     * Initializes the ApproovService with an Approov config string and no comment.
      *
      * @param context is the Application context
-     * @param config is your Approov account ID, or an empty string for bypass mode with no SDK initialization
-     * @throws IllegalArgumentException if the context or account ID is null, or the SDK rejects the account ID
-     * @throws IllegalStateException if the SDK is already initialized with a different account ID or comment
+     * @param config is your Approov config string, or an empty string for bypass mode with no SDK initialization
+     * @throws IllegalArgumentException if the context or the Approov config string is null, or the SDK rejects the
+     * Approov config string
+     * @throws IllegalStateException if the SDK is already initialized with a different Approov config string or comment
      */
     public static void initialize(Context context, String config) {
         // default uses null comment
@@ -511,8 +394,8 @@ public class ApproovService {
 
     /**
      * Determines if the ApproovService is enabled, which is true once any initialize has succeeded,
-     * including bypass mode with an empty account ID. Before that, requests made through the OkHttpClient
-     * are sent without Approov processing.
+     * including bypass mode with an empty Approov config string. Before that, requests through a client with the
+     * Approov network interceptor are sent without Approov processing.
      *
      * @return true if the service has been enabled by a successful initialize, false otherwise
      */
@@ -522,7 +405,7 @@ public class ApproovService {
 
     /**
      * Determines if Approov protection is enabled, which is true once the Approov SDK has been initialized
-     * by a successful initialize with a non-empty account ID. It is false before initialization and in
+     * by a successful initialize with a non-empty Approov config string. It is false before initialization and in
      * bypass mode, where requests are sent without Approov processing.
      *
      * @return true if the Approov SDK is initialized and requests are protected, false otherwise
@@ -532,18 +415,18 @@ public class ApproovService {
     }
 
     /**
-     * Indicates whether the service layer has been initialized, bypass mode included. This is the same as
+     * Indicates whether the package has been initialized, bypass mode included. This is the same as
      * isApproovServiceEnabled().
      *
-     * @return true if the service layer has been initialized, false otherwise
+     * @return true if the package has been initialized, false otherwise
      */
     public static synchronized boolean isInitialized() {
         return approovServiceEnabled;
     }
 
     /**
-     * Indicates whether Approov protection is enabled for this service layer instance. If initialization
-     * used an empty account ID then the layer is initialized but Approov protection is bypassed. This is
+     * Indicates whether Approov protection is enabled for this package. If initialization
+     * used an empty Approov config string then the package is initialized but Approov protection is bypassed. This is
      * the same as isApproovProtectionEnabled().
      *
      * @return true if Approov protection is enabled, false otherwise
@@ -553,44 +436,21 @@ public class ApproovService {
     }
 
     /**
-     * Resets the configuration to its defaults, as each initialization does. The service and protection
-     * flags, the pinning interceptor shared by clients already built and the logging level are kept.
-     */
-    private static synchronized void resetConfiguration() {
-        lastARC = "";
-        okHttpBuilders = new HashMap<>();
-        okHttpClients = new HashMap<>();
-        approovTokenHeader = APPROOV_TOKEN_HEADER;
-        approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
-        useApproovStatusIfNoToken = false;
-        approovTokenPrefix = APPROOV_TOKEN_PREFIX;
-        bindingHeader = null;
-        staleProtectionRefreshMS = DEFAULT_STALE_PROTECTION_REFRESH_MS;
-        serviceMutator = ApproovServiceMutator.DEFAULT;
-        substitutionHeaders = new HashMap<>();
-        substitutionQueryParams = new HashMap<>();
-        exclusionURLRegexs = new HashMap<>();
-    }
-
-    /**
      * Resets the ApproovService state. This should only be used for testing purposes.
      */
     @VisibleForTesting
     static synchronized void reset() {
-        messageSignatureDeprecationLogged.set(false);
         approovServiceEnabled = false;
         approovProtectionEnabled = false;
         lastARC = "";
-        pinningInterceptor = null;
-        okHttpBuilders = new HashMap<>();
-        okHttpClients = new HashMap<>();
+        approovPins = null;
         approovTokenHeader = APPROOV_TOKEN_HEADER;
         approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
-        useApproovStatusIfNoToken = false;
+        approovStatusHeader = APPROOV_STATUS_HEADER;
         approovTokenPrefix = APPROOV_TOKEN_PREFIX;
         bindingHeader = null;
-        staleProtectionRefreshMS = DEFAULT_STALE_PROTECTION_REFRESH_MS;
-        serviceMutator = ApproovServiceMutator.DEFAULT;
+        requestDecider = null;
+        messageSigningEnabled = true;
         substitutionHeaders = new HashMap<>();
         substitutionQueryParams = new HashMap<>();
         exclusionURLRegexs = new HashMap<>();
@@ -598,19 +458,20 @@ public class ApproovService {
     }
 
     /**
-     * Sets the logging level of the service layer. ERROR writes errors only, WARNING adds warnings, INFO
+     * Sets the logging level of the package. ERROR writes errors only, WARNING adds warnings, INFO
      * (the default) adds information and DEBUG adds the debug lines, including the loggable token of each
      * request whose claims include the device ID. OFF writes nothing. The level may be set at any time and
      * is not reset by initialize. Debug logging enabled for the ApproovService tag, with
      * "adb shell setprop log.tag.ApproovService DEBUG", raises any level but OFF to DEBUG without a rebuild.
      * Note that the logging of the Approov SDK itself is not affected.
      *
-     * @param level is the logging level to be used
-     * @throws IllegalArgumentException if the level is null
+     * @param level is the logging level to be used; null changes nothing and is logged as an error
      */
     public static void setLoggingLevel(ApproovLogLevel level) {
-        if (level == null)
-            throw new IllegalArgumentException("setLoggingLevel: null level");
+        if (level == null) {
+            ApproovLog.e(TAG, "setLoggingLevel: null level ignored, the logging level is unchanged");
+            return;
+        }
         ApproovLog.setLevel(level);
         ApproovLog.d(TAG, "setLoggingLevel " + level);
     }
@@ -653,27 +514,37 @@ public class ApproovService {
     /**
      * Sets the header that the Approov token is added on, as well as an optional prefix String (such as
      * "Bearer "). By default the token is provided on "Approov-Token" with no prefix. The header is only
-     * added with a token if the token fetch succeeded. Note that if no token could be obtained and the
-     * service mutator lets the request proceed, then the header is sent with an empty token after the prefix,
-     * or with the token fetch status if setUseApproovStatusIfNoToken is enabled.
+     * added if the token fetch succeeded, and then it replaces any value the app put on it. If no token could be
+     * obtained, the request goes ahead: the package adds no token header and no message signature, a value that the
+     * app set stays as it is, and the status header carries the reason.
      *
-     * @param header is the header to place the Approov token on, where null adds no token header
-     * @param prefix is any prefix String for the Approov token header, or null for none
+     * @param header is the header to place the Approov token on; null or a name that OkHttp cannot send changes
+     * nothing and is logged as an error
+     * @param prefix is any prefix String for the Approov token header, or null for none; a prefix that OkHttp cannot
+     * send changes nothing and is logged as an error
      */
     public static synchronized void setTokenHeader(String header, String prefix) {
-        // a null header adds no token header at all, which is kept but never silent
-        if (header == null)
-            ApproovLog.w(TAG, "setTokenHeader: null header, no token header is added");
-        else
-            ApproovLog.d(TAG, "setTokenHeader " + header + ", " + prefix);
+        if (header == null) {
+            // a request without the token header would also go unsigned, so a null name changes nothing
+            ApproovLog.e(TAG, "setTokenHeader: null header ignored, the token header and prefix are unchanged");
+            return;
+        }
+        String newPrefix = (prefix != null) ? prefix : APPROOV_TOKEN_PREFIX;
+        // the name and the prefix are checked before either changes; the line never holds the prefix
+        if (!isSendableHeader(header, newPrefix)) {
+            ApproovLog.e(TAG, "setTokenHeader: header name or prefix that OkHttp cannot send ignored, "
+                    + "the token header and prefix are unchanged");
+            return;
+        }
+        ApproovLog.d(TAG, "setTokenHeader " + header + ", " + prefix);
         approovTokenHeader = header;
-        approovTokenPrefix = (prefix != null) ? prefix : APPROOV_TOKEN_PREFIX;
+        approovTokenPrefix = newPrefix;
     }
 
     /**
      * Gets the header that is used to add the Approov token.
      *
-     * @return String of the header used for the Approov token
+     * @return String of the header used for the Approov token, never null
      */
     public static synchronized String getTokenHeader() {
         return approovTokenHeader;
@@ -692,9 +563,15 @@ public class ApproovService {
      * Sets the header that any optional Approov TraceID debug value is added on. By default the TraceID is
      * provided on "Approov-TraceID" if one is available.
      *
-     * @param header is the header to place the Approov TraceID on, or null to disable the header
+     * @param header is the header to place the Approov TraceID on, or null to disable the header; a name that OkHttp
+     * cannot send changes nothing and is logged as an error
      */
     public static synchronized void setTraceIDHeader(String header) {
+        if ((header != null) && !isSendableHeader(header, "")) {
+            ApproovLog.e(TAG, "setTraceIDHeader: header name that OkHttp cannot send ignored, the trace header is "
+                    + "unchanged");
+            return;
+        }
         ApproovLog.d(TAG, "setTraceIDHeader " + header);
         approovTraceIDHeader = header;
     }
@@ -709,33 +586,37 @@ public class ApproovService {
     }
 
     /**
-     * Sets a flag indicating if the network interceptor should use the Approov fetch status as the value of
-     * the token header if no token is available. When the token fetch fails and the service mutator lets the
-     * request proceed, the token header is sent with an empty token after any prefix by default. With this
-     * flag the token fetch status name, such as "NO_NETWORK" or "REJECTED", is sent instead, which lets your
-     * backend API see why a particular request carries no valid token.
+     * Sets the header that carries the Approov token fetch status, such as "SUCCESS", "NO_NETWORK" or
+     * "INTERNAL_ERROR". By default the status is provided on "Approov-Status". The package sets it on every request
+     * that it protects for an Approov API domain, a successful one included, so that your backend API can see why a
+     * request carries no token. It is not sent for UNKNOWN_URL or UNPROTECTED_URL, for a failure on a host that is not an
+     * Approov API domain, for an excluded request, or for a request that is not https. The status is information and
+     * not proof: anyone can send or change it, so a backend must not trust a request more because of its status.
      *
-     * @param shouldUse is true if the Approov fetch status should be used as the token header value when no
-     * token is available
+     * @param header is the header to place the Approov token fetch status on, or null to disable the header; a name
+     * that OkHttp cannot send changes nothing and is logged as an error
      */
-    public static synchronized void setUseApproovStatusIfNoToken(boolean shouldUse) {
-        ApproovLog.d(TAG, "setUseApproovStatusIfNoToken " + shouldUse);
-        useApproovStatusIfNoToken = shouldUse;
+    public static synchronized void setStatusHeader(String header) {
+        if ((header != null) && !isSendableHeader(header, "")) {
+            ApproovLog.e(TAG, "setStatusHeader: header name that OkHttp cannot send ignored, the status header is "
+                    + "unchanged");
+            return;
+        }
+        ApproovLog.d(TAG, "setStatusHeader " + header);
+        approovStatusHeader = header;
     }
 
     /**
-     * Gets the flag indicating if the network interceptor should use the Approov fetch status as the value of
-     * the token header if no token is available.
+     * Gets the header that is used to add the Approov token fetch status.
      *
-     * @return true if the Approov fetch status is used as the token header value when no token is available
+     * @return String of the header used for the Approov token fetch status, or null if disabled
      */
-    public static synchronized boolean getUseApproovStatusIfNoToken() {
-        return useApproovStatusIfNoToken;
+    public static synchronized String getStatusHeader() {
+        return approovStatusHeader;
     }
 
     /**
-     * Gets the name of a token fetch status as the SDK reports it, which is also the value written in place
-     * of a secure string placeholder that could not be fetched.
+     * Gets the name of a token fetch status as the SDK reports it, for the status header.
      *
      * @param approovResults is the token fetch result
      * @return the status name
@@ -778,9 +659,11 @@ public class ApproovService {
     /**
      * Determines if a host is an Approov API domain, that is a key of the SDK public-key-sha256 pin set
      * other than the "*" managed trust roots key, compared without regard to case and ignoring one
-     * trailing dot. An empty pin set, or one the SDK fails to provide, lists no host. This only decides
+     * trailing dot. An empty pin set, one the SDK fails to provide, or one with content that cannot be used lists no
+     * host. A pin set that cannot be read in this way also makes the pin check drop the pins it read earlier and
+     * read them again. This only decides
      * what happens to a request whose token fetch failed, as one to a host that is not listed is sent
-     * untouched unless the app's own mutator aborts it.
+     * untouched.
      *
      * @param host is the request host
      * @return true if the host is a key of the pin set, false otherwise
@@ -790,88 +673,101 @@ public class ApproovService {
         try {
             pins = Approov.getPins("public-key-sha256");
         } catch (RuntimeException e) {
-            // a pin set that cannot be read lists no host
-            ApproovLog.e(TAG, "Approov SDK getPins failed: " + e);
+            // a pin set that cannot be read lists no host, and the pins read earlier are never used again; the pin
+            // check of the request reads them again and logs the error line with the host and the cause
+            ApproovLog.d(TAG, "Approov SDK getPins failed: " + e);
+            getApproovPins().dropPinsAfterFailedRead();
             return false;
         }
-        if (pins == null)
+        if (pins == null) {
+            ApproovLog.d(TAG, "Approov SDK getPins returned no pins");
+            getApproovPins().dropPinsAfterFailedRead();
             return false;
-        String wanted = ApproovPinningInterceptor.normalizeHost(host);
+        }
+        try {
+            ApproovPins.buildPinner(pins, new HashSet<>(), new HashSet<>());
+        } catch (RuntimeException e) {
+            // a pin set with content that cannot be used lists no host either; the message of the exception may
+            // quote a pin, so only its class is logged
+            ApproovLog.d(TAG, "Approov SDK getPins gave pins that cannot be used: " + e.getClass().getName());
+            getApproovPins().dropPinsAfterFailedRead();
+            return false;
+        }
+        String wanted = ApproovPins.normalizeHost(host);
         for (String domain : pins.keySet()) {
             if ((domain != null) && !domain.equals("*")
-                    && ApproovPinningInterceptor.normalizeHost(domain).equals(wanted))
+                    && ApproovPins.normalizeHost(domain).equals(wanted))
                 return true;
         }
         return false;
     }
 
     /**
-     * Sets the header that the Approov token is added on, as well as an optional prefix String.
-     * Deprecated: use setTokenHeader instead.
-     *
-     * @param header is the header to place the Approov token on
-     * @param prefix is any prefix String for the Approov token header, or null for none
-     */
-    @Deprecated
-    public static void setApproovHeader(String header, String prefix) {
-        setTokenHeader(header, prefix);
-    }
-
-    /**
-     * Sets the header that any optional Approov TraceID debug value is added on.
-     * Deprecated: use setTraceIDHeader instead.
-     *
-     * @param header is the header to place the Approov TraceID on, or null to disable the header
-     */
-    @Deprecated
-    public static void setApproovTraceIDHeader(String header) {
-        setTraceIDHeader(header);
-    }
-
-    /**
-     * Gets the header that is used to add the Approov token. Deprecated: use getTokenHeader instead.
-     *
-     * @return String of the header used for the Approov token
-     */
-    @Deprecated
-    public static String getApproovTokenHeader() {
-        return getTokenHeader();
-    }
-
-    /**
-     * Gets the header that is used to add the optional Approov TraceID. Deprecated: use getTraceIDHeader
-     * instead.
-     *
-     * @return String of the header used for the Approov TraceID, or null if disabled
-     */
-    @Deprecated
-    public static String getApproovTraceIDHeader() {
-        return getTraceIDHeader();
-    }
-
-    /**
-     * Gets the prefix that is added before the Approov token in the header. Deprecated: use getTokenPrefix
-     * instead.
-     *
-     * @return String of the prefix added before the Approov token
-     */
-    @Deprecated
-    public static String getApproovTokenPrefix() {
-        return getTokenPrefix();
-    }
-
-    /**
-     * Builds the value of the Approov token header from a token fetch result, accounting for the option to
-     * use the fetch status as the value when no token is available.
+     * Builds the value of the Approov token header from a token fetch result, which is the prefix followed by the
+     * token, or by nothing if no token is available.
      *
      * @param prefix is the prefix to be placed before the token
      * @param approovResults is the token fetch result
      * @return the value to set on the Approov token header
      */
     static String buildTokenHeaderValue(String prefix, Approov.TokenFetchResult approovResults) {
-        if (approovResults.getToken().isEmpty() && getUseApproovStatusIfNoToken())
-            return prefix + statusName(approovResults);
-        return prefix + approovResults.getToken();
+        String token = approovResults.getToken();
+        return prefix + ((token != null) ? token : "");
+    }
+
+    /**
+     * Determines if a token fetch status is a network status, meaning that the attestation could not be performed
+     * because of the network rather than because of the app or device: NO_NETWORK, POOR_NETWORK, UNTRUSTED_NETWORK
+     * and CAPTIVE_PORTAL. A status that the package does not know is not a network status.
+     *
+     * @param status is the token fetch status to classify
+     * @return true if the status is a network status, false otherwise
+     */
+    static boolean isNetworkStatus(Approov.TokenFetchStatus status) {
+        if (status == null)
+            return false;
+        switch (status) {
+            case NO_NETWORK:
+            case POOR_NETWORK:
+            case UNTRUSTED_NETWORK:
+            case CAPTIVE_PORTAL:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Builds the exception that reports a fetch that did not succeed: ApproovNetworkException
+     * for a network status, which an app can retry, ApproovRejectionException with the ARC and the rejection
+     * reasons for REJECTED, and ApproovFetchStatusException for every other status. Each one carries the status.
+     *
+     * @param what is the operation that fetched, for the message, such as "fetchToken"
+     * @param approovResults is the fetch result
+     * @return the exception to throw
+     */
+    static ApproovFetchStatusException statusFailure(String what, Approov.TokenFetchResult approovResults) {
+        Approov.TokenFetchStatus status = approovResults.getStatus();
+        ApproovFetchStatusException failure;
+        if (isNetworkStatus(status)) {
+            failure = new ApproovNetworkException(status, what + ": " + status);
+        } else if (status == Approov.TokenFetchStatus.REJECTED) {
+            String arc = approovResults.getARC();
+            String reasons = approovResults.getRejectionReasons();
+            // the ARC and the rejection reasons are added only when the SDK gives them
+            StringBuilder message = new StringBuilder(what + ": " + status);
+            String separator = ": ";
+            for (String part : new String[] {arc, reasons}) {
+                if ((part != null) && !part.isEmpty()) {
+                    message.append(separator).append(part);
+                    separator = " ";
+                }
+            }
+            failure = new ApproovRejectionException(message.toString(), arc, reasons);
+        } else {
+            failure = new ApproovFetchStatusException(status, what + ": " + status);
+        }
+        return failure;
     }
 
     /**
@@ -885,14 +781,13 @@ public class ApproovService {
     }
 
     /**
-     * Rebuilds the pins if a token fetch result indicates a dynamic configuration update, or that the SDK
-     * requires the current pins to be applied without a configuration change.
+     * Fetches the dynamic configuration if a fetch result reports a configuration change.
      *
-     * @param approovResults is the token fetch result
-     * @throws ApproovException if the SDK fails to provide the configuration or the pins
+     * @param approovResults is the fetch result
+     * @return true if the fetch reports a configuration change, false otherwise
+     * @throws ApproovException if the SDK fails to provide the configuration
      */
-    static void updatePinsIfConfigChanged(Approov.TokenFetchResult approovResults) throws ApproovException {
-        // fetch any updated dynamic configuration
+    private static boolean fetchConfigIfChanged(Approov.TokenFetchResult approovResults) throws ApproovException {
         boolean configChanged = approovResults.isConfigChanged();
         if (configChanged) {
             try {
@@ -902,16 +797,50 @@ public class ApproovService {
             }
             ApproovLog.d(TAG, "Dynamic configuration updated");
         }
+        return configChanged;
+    }
 
-        // rebuild the pins once if either is indicated
+    /**
+     * Reads the pins from the SDK after a token fetch, whatever the fetch reports, as another Approov package in the
+     * same app can receive the report of a change first. Pins that are the same as those in use change nothing and
+     * log nothing. The dynamic configuration is fetched only if the fetch reports a configuration change.
+     *
+     * @param approovResults is the token fetch result
+     * @throws ApproovException if the SDK fails to provide the configuration
+     */
+    static void updatePinsAfterTokenFetch(Approov.TokenFetchResult approovResults) throws ApproovException {
+        fetchConfigIfChanged(approovResults);
+
+        // pins that cannot be read never fail the request, as the pin check reads them again and the connection
+        // uses OS trust while they cannot be read
+        try {
+            if (rebuildPins())
+                ApproovLog.d(TAG, "Pins updated");
+        } catch (ApproovException e) {
+            ApproovLog.d(TAG, "Pins not read: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Rebuilds the pins if a secure string or custom JWT fetch result indicates a dynamic configuration update, or
+     * that the SDK requires the current pins to be applied without a configuration change.
+     *
+     * @param approovResults is the fetch result
+     * @throws ApproovException if the SDK fails to provide the configuration
+     */
+    static void updatePinsIfConfigChanged(Approov.TokenFetchResult approovResults) throws ApproovException {
+        // fetch any updated dynamic configuration
+        boolean configChanged = fetchConfigIfChanged(approovResults);
+
+        // rebuild the pins once if either is indicated; pins that cannot be read never fail the request, as the
+        // pin check reads them again and the connection uses OS trust while they cannot be read
         if (configChanged || approovResults.isForceApplyPins()) {
             try {
                 rebuildPins();
+                ApproovLog.d(TAG, "Pins rebuild requested");
             } catch (ApproovException e) {
-                ApproovLog.e(TAG, e.getMessage());
-                throw e;
+                ApproovLog.d(TAG, "Pins rebuild requested, pins not read: " + e.getMessage());
             }
-            ApproovLog.d(TAG, "Pins rebuild requested");
         }
     }
 
@@ -922,16 +851,16 @@ public class ApproovService {
      * to bind them to the value. This may then be verified by the backend API integration. This
      * method should typically only be called once.
      *
-     * @param header is the header to use for Approov token binding
-     * @throws IllegalArgumentException if the header is already used for secure string substitution
+     * @param header is the header to use for Approov token binding; a header that is already used for secure string
+     * substitution changes nothing and is logged as an error
      */
     public static synchronized void setBindingHeader(String header) {
-        ApproovLog.d(TAG, "setBindingHeader " + header);
-        if ((header != null) && (substitutionHeaders != null) &&
-                (findSubstitutionHeaderKey(header) != null)) {
-            throw new IllegalArgumentException("Header " + header +
-                    " cannot be used for both token binding and secure string substitution");
+        if ((header != null) && (findSubstitutionHeaderKey(header) != null)) {
+            ApproovLog.e(TAG, "setBindingHeader: header " + header + " is used for secure string substitution, "
+                    + "the binding header is unchanged");
+            return;
         }
+        ApproovLog.d(TAG, "setBindingHeader " + header);
         bindingHeader = header;
     }
 
@@ -945,68 +874,70 @@ public class ApproovService {
     }
 
     /**
-     * Sets the period after which a request that was held between having its Approov protection applied
-     * and being transmitted, such as during a device doze or by the app's own request queueing, has that
-     * protection (the Approov token and any message signature) refreshed immediately before transmission.
-     * A refresh reapplies the processed request callback of the service mutator, so it is only performed
-     * if its supportsProtectionRefresh indicates that this is safe. The period should be comfortably less
-     * than the message signature expiry (15 seconds by default). The default is 3000ms.
+     * Sets the request decider of the app, an ApproovRequestDecider that decides if a network attempt that the
+     * package protects goes ahead. Without one, no fetch status fails a request. The package calls it once for each
+     * network attempt to an Approov API domain over https, after the token fetch and the secure string fetches, and
+     * before the message signatures. It is never called for NO_APPROOV_SERVICE, which always goes ahead, so that an
+     * outage of the Approov service cannot stop the app. FAIL stops the attempt with ApproovNetworkException for a
+     * network status and ApproovFetchStatusException for every other status, both with the token fetch status. A
+     * function that throws or returns null stops the attempt with ApproovException. Each attempt reads the function
+     * that is set at that time.
      *
-     * @param periodMS is the refresh period in milliseconds, or <=0 to disable the refresh
+     * @param decider is the function that decides, or null to remove it
      */
-    public static synchronized void setStaleProtectionRefreshPeriod(long periodMS) {
-        ApproovLog.d(TAG, "setStaleProtectionRefreshPeriod " + periodMS);
-        staleProtectionRefreshMS = periodMS;
+    public static synchronized void setRequestDecider(ApproovRequestDecider decider) {
+        ApproovLog.d(TAG, "setRequestDecider " + ((decider != null) ? "set" : "removed"));
+        requestDecider = decider;
     }
 
     /**
-     * Gets the period after which a held request has its Approov protection refreshed before transmission.
+     * Gets the request decider of the app.
      *
-     * @return the refresh period in milliseconds, or <=0 if disabled
+     * @return the request decider, or null if there is none
      */
-    static synchronized long getStaleProtectionRefreshPeriod() {
-        return staleProtectionRefreshMS;
+    static synchronized ApproovRequestDecider getRequestDecider() {
+        return requestDecider;
     }
 
     /**
-     * Sets the ApproovServiceMutator instance to handle callbacks from the ApproovService implementation.
-     * This facility enables customization of ApproovService operations at key points in the configuration
-     * and attestation flows. It should reduce the number of times this service layer implementation needs
-     * to be forked in order to introduce custom behavior. Message signing is enabled by installing an
-     * ApproovDefaultMessageSigning, or a subclass of it, as the mutator.
+     * Turns message signing on or off. It is on by default. While it is on, every request that carries the
+     * Approov token header gets the install message signature, and the account message signature if the account has
+     * a message signing secret, as members of one Signature and one Signature-Input header. A request without a
+     * token is not signed. While it is off, the package adds no Signature, Signature-Input or Content-Digest header.
      *
-     * @param mutator is the ApproovServiceMutator with callback handlers that may override the default
-     * behavior, or null to reinstate ApproovServiceMutator.DEFAULT
+     * @param enabled is true to sign requests, false to send them unsigned
      */
-    public static synchronized void setServiceMutator(ApproovServiceMutator mutator) {
-        if (mutator == null) {
-            mutator = ApproovServiceMutator.DEFAULT;
+    public static synchronized void setMessageSigningEnabled(boolean enabled) {
+        ApproovLog.d(TAG, "setMessageSigningEnabled " + enabled);
+        messageSigningEnabled = enabled;
+    }
+
+    /**
+     * Determines if message signing is on.
+     *
+     * @return true if requests are signed, false otherwise
+     */
+    public static synchronized boolean isMessageSigningEnabled() {
+        return messageSigningEnabled;
+    }
+
+    /**
+     * Determines if a URL matches one of the exclusions. Each network attempt reads the exclusions as they are now.
+     *
+     * @param url is the URL of the attempt
+     * @return true if the request is excluded from Approov processing
+     */
+    static boolean isExcludedURL(HttpUrl url) {
+        List<Pattern> exclusions;
+        synchronized (ApproovService.class) {
+            exclusions = new ArrayList<>(exclusionURLRegexs.values());
         }
-        ApproovLog.d(TAG, "setServiceMutator " + describe(mutator));
-        serviceMutator = mutator;
-    }
-
-    /**
-     * Gets the active service mutator instance that is handling callbacks from ApproovService.
-     *
-     * @return the service mutator instance, never null
-     */
-    public static synchronized ApproovServiceMutator getServiceMutator() {
-        return serviceMutator;
-    }
-
-    /**
-     * Gets the service mutator that governs a request: the one in force when the token interceptor first
-     * processed it, which it carries as a tag, so that a mutator change while the request is in flight never
-     * applies to its later attempts (redirects, retries and refreshes), or the current one for a request the
-     * token interceptor never saw.
-     *
-     * @param request is the request or attempt
-     * @return the service mutator for the request, never null
-     */
-    static ApproovServiceMutator mutatorFor(Request request) {
-        ApproovServiceMutator mutator = request.tag(ApproovServiceMutator.class);
-        return (mutator != null) ? mutator : getServiceMutator();
+        String text = url.toString();
+        for (Pattern pattern : exclusions) {
+            if (pattern.matcher(text).find())
+                return true;
+        }
+        return false;
     }
 
     /**
@@ -1015,24 +946,28 @@ public class ApproovService {
      * secure string value which will be substituted into the header value instead. This allows
      * easy migration to the use of secure strings. It applies to every request processed after the
      * call, through any client already obtained. A required prefix may be specified to deal with cases
-     * such as the use of "Bearer " prefixed before values in an authorization header. Note that a secure
-     * string is only substituted into a request sent over TLS. If the secure string fetch fails and the
-     * request proceeds, the fetch status name (such as "REJECTED" or "UNKNOWN_KEY") is placed after
-     * the prefix instead.
+     * such as the use of "Bearer " prefixed before values in an authorization header. Only the first value of a
+     * repeated header is looked up and substituted; any other value stays as the app wrote it. Note that a secure
+     * string is only substituted into a request sent over TLS. Only a secure string fetch that returns SUCCESS
+     * changes the value. With any other status the value stays as the app wrote it and the request goes ahead.
+     * An app that needs the reason calls fetchSecureString.
      *
-     * @param header is the header to be marked for substitution
+     * @param header is the header to be marked for substitution; null, or the token binding header, changes nothing
+     * and is logged as an error
      * @param requiredPrefix is any required prefix to the value being substituted or null if not required
-     * @throws IllegalArgumentException if the header is null or is already used for token binding
      */
     public static synchronized void addSubstitutionHeader(String header, String requiredPrefix) {
-        ApproovLog.d(TAG, "addSubstitutionHeader " + header + ", " + requiredPrefix);
         // a null header would fail every protected request, so it is refused here
-        if (header == null)
-            throw new IllegalArgumentException("addSubstitutionHeader: null header");
-        if ((bindingHeader != null) && header.equalsIgnoreCase(bindingHeader)) {
-            throw new IllegalArgumentException("Header " + header +
-                    " cannot be used for both token binding and secure string substitution");
+        if (header == null) {
+            ApproovLog.e(TAG, "addSubstitutionHeader: null header ignored, the substitution headers are unchanged");
+            return;
         }
+        if ((bindingHeader != null) && header.equalsIgnoreCase(bindingHeader)) {
+            ApproovLog.e(TAG, "addSubstitutionHeader: header " + header + " is the token binding header, "
+                    + "the substitution headers are unchanged");
+            return;
+        }
+        ApproovLog.d(TAG, "addSubstitutionHeader " + header + ", " + requiredPrefix);
 
         // header names are case-insensitive so remove any equivalent entry first, keeping the casing of the
         // latest call
@@ -1079,8 +1014,6 @@ public class ApproovService {
      * @return a map of headers that are subject to substitution, mapped to the required prefix
      */
     public static synchronized Map<String, String> getSubstitutionHeaders() {
-        if (!approovServiceEnabled)
-            throw new IllegalStateException("ApproovService is not initialized");
         return new HashMap<>(substitutionHeaders);
     }
 
@@ -1090,17 +1023,24 @@ public class ApproovService {
      * key to look up a secure string value which will be substituted as the query parameter value
      * instead. This allows easy migration to the use of secure strings. It applies to every request
      * processed after the call, through any client already obtained. The key is matched as a literal
-     * string and every occurrence of it in the query is substituted. Note that a secure string is only
-     * substituted into a request sent over TLS. If the secure string fetch fails and the request proceeds,
-     * the fetch status name (such as "REJECTED" or "UNKNOWN_KEY") becomes the value instead.
+     * string, and only its first occurrence in the query is looked up and substituted; any other occurrence stays
+     * as the app wrote it. Note that a secure string is only
+     * substituted into a request sent over TLS. Only a secure string fetch that returns SUCCESS changes the
+     * value. With any other status the value stays as the app wrote it and the request goes ahead. An app that
+     * needs the reason calls fetchSecureString.
      *
      * @param key is the query parameter key name to be added for substitution
      */
     public static synchronized void addSubstitutionQueryParam(String key) {
+        if (key == null) {
+            ApproovLog.e(TAG, "addSubstitutionQueryParam: null key ignored");
+            return;
+        }
         ApproovLog.d(TAG, "addSubstitutionQueryParam " + key);
         try {
             // the key is quoted so that a key such as "a.b" never matches another parameter
-            Pattern pattern = Pattern.compile("[\\?&]" + Pattern.quote(key) + "=([^&;]+)");
+            // an empty value matches too, so that it is reported as a value that cannot be a secure string key
+            Pattern pattern = Pattern.compile("[\\?&]" + Pattern.quote(key) + "=([^&;]*)");
             substitutionQueryParams.put(key, pattern);
         } catch (PatternSyntaxException e) {
             ApproovLog.e(TAG, "addSubstitutionQueryParam " + key + " error: " + e.getMessage());
@@ -1123,27 +1063,25 @@ public class ApproovService {
      * @return a map of query parameters to be substituted, mapped to the compiled Pattern
      */
     public static synchronized Map<String, Pattern> getSubstitutionQueryParams() {
-        if (!approovServiceEnabled)
-            throw new IllegalStateException("ApproovService is not initialized");
         return new HashMap<>(substitutionQueryParams);
     }
 
     /**
-     * Adds an exclusion URL regular expression. If a URL for a request matches this regular expression
-     * then it will not be subject to any Approov protection. Note that this facility must be used with
-     * EXTREME CAUTION due to the impact of dynamic pinning. Pinning may be applied to all domains added
-     * using Approov, and updates to the pins are received when an Approov fetch is performed. If you
-     * exclude some URLs on domains that are protected with Approov, then these will be protected with
-     * Approov pins but without a path to update the pins until a URL is used that is not excluded. Thus
-     * you are responsible for ensuring that there is always a possibility of calling a non-excluded
-     * URL through an OkHttpClient from getOkHttpClient, since a direct fetchToken call does not update the
-     * pins. Conversely, use of those option may allow a connection to be established before any dynamic
-     * pins have been received via Approov, thus potentially opening the channel to a MitM.
+     * Adds an exclusion URL regular expression. A request whose URL contains a match for it is sent untouched: the
+     * package fetches no token, adds no header, substitutes no secure string, adds no signature and does not check
+     * the connection against the Approov pins, so it uses OS trust only. The pins are only updated by a token
+     * fetch, which an excluded request does not make, so an excluded request that was pinned could become unable
+     * to connect after a pin change. Excluding a URL on an Approov API domain therefore also removes its pinning.
+     * Each network attempt reads the exclusions, so a change applies from the next attempt.
      *
      * @param urlRegex is the regular expression that will be compared against URLs to exclude them; an
      * invalid regular expression is logged as an error and nothing is added
      */
     public static synchronized void addExclusionURLRegex(String urlRegex) {
+        if (urlRegex == null) {
+            ApproovLog.e(TAG, "addExclusionURLRegex: null expression ignored");
+            return;
+        }
         try {
             Pattern pattern = Pattern.compile(urlRegex);
             exclusionURLRegexs.put(urlRegex, pattern);
@@ -1169,35 +1107,7 @@ public class ApproovService {
      * @return Map<String, Pattern> of the exclusion regexs to their respective Patterns
      */
     public static synchronized Map<String, Pattern> getExclusionURLRegexs() {
-        if (!approovServiceEnabled)
-            throw new IllegalStateException("ApproovService is not initialized");
         return new HashMap<>(exclusionURLRegexs);
-    }
-
-    /**
-     * Performs a precheck to determine if the app will pass attestation. This requires secure
-     * strings to be enabled for the account, although no strings need to be set up. This will
-     * likely require network access so may take some time to complete. It may throw ApproovException
-     * if the precheck fails or if there is some other problem. ApproovFetchStatusException is thrown with
-     * the status reported by the SDK, as ApproovRejectionException if the app has failed Approov checks,
-     * providing the ARC and rejection reasons, or as the deprecated ApproovNetworkException for networking
-     * issues where a user initiated retry of the operation should be allowed.
-     *
-     * @throws ApproovException if there was a problem, or if Approov protection is not enabled
-     */
-    public static void precheck() throws ApproovException {
-        requireProtection("precheck");
-        // try and fetch a non-existent secure string in order to check for a rejection
-        Approov.TokenFetchResult approovResults = directFetch("fetchSecureStringAndWait",
-                () -> Approov.fetchSecureStringAndWait("precheck-dummy-key", null));
-        ApproovLog.d(TAG, "precheck: " + approovResults.getStatus());
-
-        // process the returned Approov status using decision maker
-        try {
-            getServiceMutator().handlePrecheckResult(approovResults);
-        } catch (RuntimeException e) {
-            throw mutatorFailure("handlePrecheckResult", e);
-        }
     }
 
     /**
@@ -1297,11 +1207,12 @@ public class ApproovService {
     /**
      * Performs an Approov token fetch for the given URL. This should be used in situations where it
      * is not possible to use the networking interception to add the token. This will
-     * likely require network access so may take some time to complete. If the attestation fails
-     * for any reason then an ApproovException is thrown. This will be ApproovFetchStatusException with the
-     * status reported by the SDK, or the deprecated ApproovNetworkException for networking issues where a
-     * user initiated retry of the operation should be allowed. Note that the returned token should NEVER be
-     * cached by your app, you should call this function when it is needed.
+     * likely require network access so may take some time to complete.
+     * Every status other than SUCCESS throws an ApproovFetchStatusException with the status, as
+     * ApproovNetworkException for a network status, where a user initiated retry of the operation should be
+     * allowed. A token fetch never returns REJECTED: if the app fails attestation, the fetch returns SUCCESS with a
+     * token that the backend rejects. Note that the returned token should NEVER be cached by your app, you should
+     * call this function when it is needed.
      *
      * @param url is the full URL (including path) for the token fetch
      * @return String of the fetched token
@@ -1310,98 +1221,52 @@ public class ApproovService {
     public static String fetchToken(String url) throws ApproovException {
         requireProtection("fetchToken");
         // fetch the Approov token
-        Approov.TokenFetchResult approovResults = directFetch("fetchApproovTokenAndWait",
+        Approov.TokenFetchResult approovResults = directFetch("fetchApproovTokenAndWait", true,
                 () -> Approov.fetchApproovTokenAndWait(url));
         ApproovLog.d(TAG, "fetchToken: " + approovResults.getStatus());
-
-        // process the status using decision maker
-        try {
-            getServiceMutator().handleFetchTokenResult(approovResults);
-        } catch (RuntimeException e) {
-            throw mutatorFailure("handleFetchTokenResult", e);
-        }
+        if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
+            throw statusFailure("fetchToken", approovResults);
         return approovResults.getToken();
     }
 
     /**
-     * Gets the signature for the given message. This uses an account specific message signing key that is
-     * transmitted to the SDK after a successful fetch if the facility is enabled for the account. Note
-     * that if the attestation failed then the signing key provided is actually random so that the
-     * signature will be incorrect. An Approov token should always be included in the message
-     * being signed and sent alongside this signature to prevent replay attacks. If no signature is
-     * available, because there has been no prior fetch or the feature is not enabled, then an
-     * ApproovException is thrown.
-     * <p>
-     * Deprecated: use getAccountMessageSignature instead. The first call logs a deprecation warning.
+     * Gets the account message signature of a message from the SDK, for message signing. It uses the account
+     * signing key that the SDK receives after a successful fetch if the facility is enabled for the account.
      *
      * @param message is the message whose content is to be signed
      * @return String of the base64 encoded message signature
-     * @throws ApproovException if there was a problem, or if Approov protection is not enabled
+     * @throws ApproovException if no signature is available, the SDK fails, or Approov protection is not enabled
      */
-    @Deprecated
-    public static String getMessageSignature(String message) throws ApproovException {
-        if (messageSignatureDeprecationLogged.compareAndSet(false, true))
-            ApproovLog.w(TAG, "getMessageSignature is deprecated: use getAccountMessageSignature");
-        requireProtection("getMessageSignature");
-        return getAccountMessageSignature(message);
-    }
-
-    // true once the deprecation warning of getMessageSignature has been logged
-    private static final AtomicBoolean messageSignatureDeprecationLogged = new AtomicBoolean();
-
-    /**
-     * Gets the signature for the given message. This uses an account specific message signing key that is
-     * transmitted to the SDK after a successful fetch if the facility is enabled for the account. Note
-     * that if the attestation failed then the signing key provided is actually random so that the
-     * signature will be incorrect. An Approov token should always be included in the message
-     * being signed and sent alongside this signature to prevent replay attacks. If no signature is
-     * available, because there has been no prior fetch or the feature is not enabled, then an
-     * ApproovException is thrown.
-     *
-     * @param message is the message whose content is to be signed
-     * @return String of the base64 encoded message signature
-     * @throws ApproovException if there was a problem, or if Approov protection is not enabled
-     */
-    public static String getAccountMessageSignature(String message) throws ApproovException {
-        requireProtection("getAccountMessageSignature");
+    static String accountMessageSignature(String message) throws ApproovException {
+        requireProtection("accountMessageSignature");
         try {
             String signature = Approov.getAccountMessageSignature(message);
-            ApproovLog.d(TAG, "getAccountMessageSignature");
             if (signature == null)
                 throw new ApproovException("no account signature available");
             return signature;
         } catch (RuntimeException e) {
-            throw sdkFailure("getAccountMessageSignature", e);
+            throw signingSdkFailure(e);
         }
     }
 
     /**
-     * Gets the install signature for the given message. This uses an app install specific message
-     * signing key that is generated the first time an app launches. This signing mechanism uses an
-     * ECC key pair where the private key is managed by the secure element or trusted execution
-     * environment of the device. Where it can, Approov uses attested key pairs to perform the
-     * message signing.
-     * <p>
-     * An Approov token should always be included in the message being signed and sent alongside
-     * this signature to prevent replay attacks.
-     * <p>
-     * If no signature is available, because there has been no prior fetch or the feature is not
-     * enabled, then an ApproovException is thrown.
+     * Gets the install message signature of a message from the SDK, for message signing. It uses the app install
+     * signing key, an ECC key pair whose private key is held by the secure element or trusted execution environment
+     * of the device.
      *
      * @param message is the message whose content is to be signed
      * @return String of the base64 encoded message signature in ASN.1 DER format
-     * @throws ApproovException if there was a problem, or if Approov protection is not enabled
+     * @throws ApproovException if no signature is available, the SDK fails, or Approov protection is not enabled
      */
-    public static String getInstallMessageSignature(String message) throws ApproovException {
-        requireProtection("getInstallMessageSignature");
+    static String installMessageSignature(String message) throws ApproovException {
+        requireProtection("installMessageSignature");
         try {
             String signature = Approov.getInstallMessageSignature(message);
-            ApproovLog.d(TAG, "getInstallMessageSignature");
             if (signature == null)
-                throw new ApproovException("no device signature available");
+                throw new ApproovException("no install signature available");
             return signature;
         } catch (RuntimeException e) {
-            throw sdkFailure("getInstallMessageSignature", e);
+            throw signingSdkFailure(e);
         }
     }
 
@@ -1410,12 +1275,11 @@ public class ApproovService {
      * secure string for the particular app instance may be defined. In this case the
      * new value is returned as the secure string. Use of an empty string for newDef removes
      * the string entry. Note that this call may require network transaction and thus may block
-     * for some time, so should not be called from the UI thread. If the attestation fails
-     * for any reason then an ApproovException is thrown. This will be ApproovFetchStatusException with
-     * the status reported by the SDK, as ApproovRejectionException if the app has failed Approov checks or
-     * as the deprecated ApproovNetworkException for networking issues where a user initiated retry of the
-     * operation should be allowed. Note that the returned string should NEVER be cached by your app, you
-     * should call this function when it is needed.
+     * for some time, so should not be called from the UI thread. UNKNOWN_KEY
+     * returns null, and every other status than SUCCESS throws an ApproovFetchStatusException with the status, as
+     * ApproovNetworkException for a network status, where a user initiated retry of the operation should be
+     * allowed, or as ApproovRejectionException for REJECTED. Note that the returned string should NEVER be cached
+     * by your app, you should call this function when it is needed.
      *
      * @param key is the secure string key to be looked up
      * @param newDef is any new definition for the secure string, or null for lookup only
@@ -1430,26 +1294,23 @@ public class ApproovService {
             type = "definition";
 
         // fetch any secure string keyed by the value, catching any exceptions the SDK might throw
-        Approov.TokenFetchResult approovResults = directFetch("fetchSecureStringAndWait",
+        Approov.TokenFetchResult approovResults = directFetch("fetchSecureStringAndWait", false,
                 () -> Approov.fetchSecureStringAndWait(key, newDef));
         ApproovLog.d(TAG, "fetchSecureString " + type + " for " + key + ": " + approovResults.getStatus());
-
-        // process the returned Approov status using decision maker
-        try {
-            getServiceMutator().handleFetchSecureStringResult(approovResults, type, key);
-        } catch (RuntimeException e) {
-            throw mutatorFailure("handleFetchSecureStringResult", e);
-        }
+        // UNKNOWN_KEY means that no secure string is defined for the key, which is not a failure
+        if (approovResults.getStatus() == Approov.TokenFetchStatus.UNKNOWN_KEY)
+            return null;
+        if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
+            throw statusFailure("fetchSecureString " + type + " for " + key, approovResults);
         return approovResults.getSecureString();
     }
 
     /**
      * Fetches a custom JWT with the given payload. Note that this call will require network
      * transaction and thus will block for some time, so should not be called from the UI thread.
-     * If the attestation fails for any reason then an ApproovException is thrown. This will be
-     * ApproovFetchStatusException with the status reported by the SDK, as ApproovRejectionException if the
-     * app has failed Approov checks or as the deprecated ApproovNetworkException for networking issues where
-     * a user initiated retry of the operation should be allowed.
+     * Every status other than SUCCESS throws an ApproovFetchStatusException with
+     * the status, as ApproovNetworkException for a network status, where a user initiated retry of the operation
+     * should be allowed, or as ApproovRejectionException for REJECTED.
      *
      * @param payload is the marshaled JSON object for the claims to be included
      * @return custom JWT string
@@ -1458,22 +1319,17 @@ public class ApproovService {
     public static String fetchCustomJWT(String payload) throws ApproovException {
         requireProtection("fetchCustomJWT");
         // fetch the custom JWT catching any exceptions the SDK might throw
-        Approov.TokenFetchResult approovResults = directFetch("fetchCustomJWTAndWait",
+        Approov.TokenFetchResult approovResults = directFetch("fetchCustomJWTAndWait", false,
                 () -> Approov.fetchCustomJWTAndWait(payload));
         ApproovLog.d(TAG, "fetchCustomJWT: " + approovResults.getStatus());
-
-        // process the returned Approov status using decision maker
-        try {
-            getServiceMutator().handleFetchCustomJWTResult(approovResults);
-        } catch (RuntimeException e) {
-            throw mutatorFailure("handleFetchCustomJWTResult", e);
-        }
+        if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
+            throw statusFailure("fetchCustomJWT", approovResults);
         return approovResults.getToken();
     }
 
     /**
      * Gets the Attestation Response Code (ARC) from the most recent token, secure string or custom JWT
-     * fetch made by this layer, either by the interceptor or by a direct method. It performs no fetch of its
+     * fetch made by this package, either by the interceptor or by a direct method. It performs no fetch of its
      * own, so it can be read after a rejected request to correlate with your backend API. An empty string
      * is returned if no fetch has been made, if the last fetch carried no ARC or failed without a result,
      * or if ARC is not enabled for the account. Note that it is preferable to obtain the ARC on the server
@@ -1506,11 +1362,13 @@ public class ApproovService {
      * that returns no result, is thrown as an ApproovException and leaves no ARC.
      *
      * @param call is the name of the SDK method, for the exception message
+     * @param tokenFetch is true for a token fetch, after which the pins are always read
      * @param fetch is the SDK call
      * @return the fetch result, never null
      * @throws ApproovException if the SDK throws or returns no result
      */
-    private static Approov.TokenFetchResult directFetch(String call, DirectFetch fetch) throws ApproovException {
+    private static Approov.TokenFetchResult directFetch(String call, boolean tokenFetch, DirectFetch fetch)
+            throws ApproovException {
         Approov.TokenFetchResult approovResults;
         try {
             approovResults = fetch.fetch();
@@ -1523,6 +1381,12 @@ public class ApproovService {
             throw sdkNoResult(call);
         }
         recordLastARC(approovResults);
+
+        // the pins are read after every token fetch, and after any other fetch that reports a change
+        if (tokenFetch)
+            updatePinsAfterTokenFetch(approovResults);
+        else
+            updatePinsIfConfigChanged(approovResults);
         return approovResults;
     }
 
@@ -1563,35 +1427,49 @@ public class ApproovService {
     }
 
     /**
-     * Rebuilds the pins in the pinning interceptor after a dynamic configuration change or when Approov
+     * Rebuilds the Approov pins after a dynamic configuration change or when Approov
      * protection is enabled. The pins are built without holding the ApproovService lock, so that the lock
-     * order is always ApproovService then pinning interceptor.
+     * order is always ApproovService then ApproovPins.
      *
-     * @throws ApproovException if the SDK fails to provide the pins, in which case every connection check
-     * fails until they can be read; it is not logged here, so the caller logs it
+     * @return true if the pins in use changed, false if the SDK gave the same pins
+     * @throws ApproovException if the SDK fails to provide pins that the package can use, in which case the pins
+     * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
+     * read; it is not logged here, so the caller logs it
      */
-    static void rebuildPins() throws ApproovException {
-        ApproovPinningInterceptor interceptor;
+    static boolean rebuildPins() throws ApproovException {
+        ApproovPins pins;
         synchronized (ApproovService.class) {
-            if (pinningInterceptor == null) {
-                // a new interceptor builds the current pins as it is constructed
-                getPinningInterceptor();
-                return;
+            if (approovPins == null) {
+                // new Approov pins are built from the SDK as they are constructed
+                getApproovPins();
+                return true;
             }
-            interceptor = pinningInterceptor;
+            pins = approovPins;
         }
-        interceptor.buildPins();
+        return pins.buildPins();
     }
 
     /**
-     * Gets the pinning interceptor shared by every client, creating it on first use.
+     * Checks the connection of a network attempt against the current pins, using the Approov pins shared
+     * by every client.
      *
-     * @return the shared pinning interceptor
+     * @param chain is the network chain of the attempt
+     * @param request is the attempt as it is to be sent
+     * @throws IOException if the pin check fails
      */
-    private static synchronized ApproovPinningInterceptor getPinningInterceptor() {
-        if (pinningInterceptor == null)
-            pinningInterceptor = new ApproovPinningInterceptor();
-        return pinningInterceptor;
+    static void checkPins(Interceptor.Chain chain, Request request) throws IOException {
+        getApproovPins().check(chain, request);
+    }
+
+    /**
+     * Gets the Approov pins shared by every client, creating it on first use.
+     *
+     * @return the shared Approov pins
+     */
+    private static synchronized ApproovPins getApproovPins() {
+        if (approovPins == null)
+            approovPins = new ApproovPins();
+        return approovPins;
     }
 
     /**
@@ -1601,209 +1479,210 @@ public class ApproovService {
      */
     @VisibleForTesting
     static synchronized CertificatePinner getCertificatePinner() {
-        return getPinningInterceptor().getCertificatePinner();
+        return getApproovPins().getCertificatePinner();
     }
 
     /**
-     * Sets the OkHttpClient.Builder to be used for constructing the Approov OkHttpClient for a
-     * named builder. This allows custom configurations to be set, with additional interceptors and
-     * properties. This clears the appropriate cached OkHttp client so should only be called when an
-     * actual builder change is required.
+     * Gets a new Approov network interceptor, which is the only way to protect the requests of an OkHttpClient. Add
+     * it to each client that the app builds, once, with addNetworkInterceptor, as the last network interceptor, so
+     * that it processes each network attempt immediately before it is sent. It adds the Approov token and any secure
+     * strings and message signature, and checks the pins. It works in more than one client. It can be added before
+     * initialize, and requests after initialize are then protected. A client that has the interceptor more than
+     * once, as a client from newBuilder() of a protected client that adds it again, fails each request with an
+     * ApproovException. A request also fails with an ApproovException if the interceptor is added with
+     * addInterceptor. A network interceptor that runs after it sees the token and the secure strings, and a change
+     * that it makes can break the signature. OkHttp does not run network interceptors for a WebSocket upgrade or for
+     * a response served fully from its cache, so those get no Approov processing.
      *
-     * @param builderName is the name of the builder to set
-     * @param builder is the OkHttpClient.Builder to be used as a basis for the Approov OkHttpClient
+     * @return the Approov network interceptor
      */
-    public static synchronized void setOkHttpClientBuilder(String builderName, OkHttpClient.Builder builder) {
-        ApproovLog.d(TAG, "OkHttp client builder set for " + builderName);
-        OkHttpClient.Builder oldBuilder = okHttpBuilders.put(builderName, builder);
-        if (oldBuilder != builder)
-            // force a rebuild of the client if the builder has changed
-            okHttpClients.remove(builderName);
-    }
-
-    /**
-     * Sets the OkHttpClient.Builder to be used for constructing the default Approov OkHttpClient.
-     * This allows a default custom configuration to be set, with additional interceptors and properties.
-     *
-     * @param builder is the OkHttpClient.Builder to be used as a basis for the Approov OkHttpClient
-     */
-    public static synchronized void setOkHttpClientBuilder(OkHttpClient.Builder builder) {
-        setOkHttpClientBuilder(DEFAULT_BUILDER_NAME, builder);
-    }
-
-    /**
-     * Gets the OkHttpClient that enables the Approov service for the named builder. This adds
-     * the Approov token in a header to requests, and also pins the connections. The OkHttpClient
-     * is constructed lazily on demand but is cached if there are no changes. Use "setOkHttpClientBuilder"
-     * to provide any special properties.
-     *
-     * @param builderName is the name for the builder
-     * @return OkHttpClient to be used with Approov
-     */
-    public static synchronized OkHttpClient getOkHttpClient(String builderName) {
-        OkHttpClient okHttpClient = okHttpClients.get(builderName);
-        if (okHttpClient == null) {
-            // get the builder and warn if none was available
-            OkHttpClient.Builder okHttpBuilder = okHttpBuilders.get(builderName);
-            if (okHttpBuilder == null) {
-                ApproovLog.d(TAG, "No builder available for " + builderName);
-                okHttpBuilder = new OkHttpClient.Builder();
-            }
-
-            // remove any existing ApproovTokenInterceptor from the builder
-            List<Interceptor> interceptors = okHttpBuilder.interceptors();
-            Iterator<Interceptor> iter = interceptors.iterator();
-            while (iter.hasNext()) {
-                Interceptor interceptor = iter.next();
-                if (interceptor instanceof ApproovTokenInterceptor)
-                    iter.remove();
-            }
-
-            // remove any existing ApproovFreshnessInterceptor or ApproovPinningInterceptor from the builder
-            interceptors = okHttpBuilder.networkInterceptors();
-            iter = interceptors.iterator();
-            while (iter.hasNext()) {
-                Interceptor interceptor = iter.next();
-                if ((interceptor instanceof ApproovFreshnessInterceptor) ||
-                        (interceptor instanceof ApproovPinningInterceptor))
-                    iter.remove();
-            }
-
-            // the Approov interceptors are always added, even before initialization and in bypass mode, as
-            // each decides per request whether Approov protection is enabled, so that a client obtained early
-            // is never cached unprotected
-            if (!isApproovServiceEnabled())
-                ApproovLog.w(TAG, "Building Approov OkHttpClient for " + builderName
-                        + ": not protected until initialized");
-            else
-                ApproovLog.d(TAG, "Building new Approov OkHttpClient for " + builderName);
-
-            // the token interceptor runs after the app's own interceptors, and the freshness and pinning
-            // network interceptors run after the app's own network interceptors, immediately before
-            // transmission
-            okHttpBuilder.addInterceptor(new ApproovTokenInterceptor());
-            okHttpBuilder.addNetworkInterceptor(new ApproovFreshnessInterceptor());
-            okHttpBuilder.addNetworkInterceptor(getPinningInterceptor());
-            okHttpClient = okHttpBuilder.build();
-
-            // cache the client for future usages
-            okHttpClients.put(builderName, okHttpClient);
-        }
-        return okHttpClient;
-    }
-
-    /**
-     * Gets the default OkHttpClient that enables the Approov service. This adds the Approov token
-     * in a header to requests, and also pins the connections. The OkHttpClient is constructed
-     * lazily on demand but is cached if there are no changes. Use "setOkHttpClientBuilder" to
-     * provide any special properties.
-     *
-     * @return OkHttpClient to be used with Approov
-     */
-    public static synchronized OkHttpClient getOkHttpClient() {
-        return getOkHttpClient(DEFAULT_BUILDER_NAME);
+    public static Interceptor networkInterceptor() {
+        if (!isApproovServiceEnabled())
+            ApproovLog.w(TAG, "networkInterceptor: requests are not protected until initialized");
+        return new ApproovInterceptor();
     }
 }
 
-// interceptor to add Approov tokens or substitute headers and query parameters
-class ApproovTokenInterceptor implements Interceptor {
+// network interceptor that adds Approov tokens, substitutes headers and query parameters, signs and pins; it is
+// the last network interceptor, so it processes each attempt (a retry, a redirect, an Authenticator retry)
+// immediately before it is sent, and each attempt reaches it without any change that it made to an earlier one
+class ApproovInterceptor implements Interceptor {
     // logging tag
-    private final static String TAG = "ApproovTokenInterceptor";
+    private final static String TAG = "ApproovInterceptor";
 
     /**
-     * Constructs a new interceptor that adds Approov tokens and substitutes headers or query
-     * parameters.
+     * The state that the attempts of one call share: the URL of the first attempt, before any substitution. The query
+     * of an attempt is the app's own only if its URL is equal to that URL. The package never looks up a value in any
+     * other URL, such as the URL of a redirect target, which the server wrote. The configuration is not kept here, as
+     * each attempt reads it.
      */
-    public ApproovTokenInterceptor() {
+    private static final class CallState {
+        // the URL of the first attempt of the call, before any substitution
+        private final HttpUrl firstURL;
+
+        CallState(HttpUrl firstURL) {
+            this.firstURL = firstURL;
+        }
+
+        /**
+         * Determines if the query of an attempt is the app's own, which is true only if the URL of the attempt is
+         * equal to the URL of the first attempt of the call.
+         *
+         * @param url is the URL of the attempt, before any substitution
+         * @return true if the query is the app's own, false otherwise
+         */
+        boolean isAppQuery(HttpUrl url) {
+            return url.equals(firstURL);
+        }
     }
+
+    // the state of each call in flight, released when the call is no longer referenced
+    private final Map<Call, CallState> callStates = new WeakHashMap<>();
+
+    /**
+     * Constructs a new interceptor that adds Approov tokens, substitutes headers or query parameters, signs and
+     * pins.
+     */
+    public ApproovInterceptor() {
+    }
+
+    /**
+     * Gets the state of a call, creating it at the first attempt with the URL of that attempt.
+     *
+     * @param call is the call of the attempt, or null if there is none
+     * @param url is the URL of the attempt, before any substitution
+     * @return the state of the call
+     */
+    private CallState callState(Call call, HttpUrl url) {
+        if (call == null)
+            return new CallState(url);
+        synchronized (callStates) {
+            CallState state = callStates.get(call);
+            if (state == null) {
+                state = new CallState(url);
+                callStates.put(call, state);
+            }
+            return state;
+        }
+    }
+
+    /**
+     * Fails an attempt whose call the app has canceled, so that it is not sent, as on HTTP/2 it could otherwise still
+     * send its headers, with the token, before the stream is reset.
+     *
+     * @param call is the call of the attempt, or null if there is none
+     * @param during is what the package was doing, for the log
+     * @param url is the URL of the attempt
+     * @throws IOException if the call is canceled
+     */
+    static void checkCanceled(Call call, String during, HttpUrl url) throws IOException {
+        if ((call != null) && call.isCanceled()) {
+            ApproovLog.d(TAG, "Call canceled " + during + " for " + url.host() + ": not sent");
+            throw new IOException("Canceled");
+        }
+    }
+
+    // the call whose network attempt an Approov interceptor on this thread is processing, so that a second Approov
+    // interceptor in the same chain finds it; the attempts of one call, and the calls of other clients that an app
+    // interceptor makes on this thread, never match it
+    private static final ThreadLocal<Call> CURRENT_CALL = new ThreadLocal<>();
 
     @Override
     public Response intercept(Chain chain) throws IOException {
+        // a network interceptor always runs on a connection, so an interceptor added with addInterceptor is a
+        // configuration error, as it would add the token without the pin check
+        if (chain.connection() == null) {
+            ApproovLog.e(TAG, "Approov interceptor added as an application interceptor: use addNetworkInterceptor");
+            throw new ApproovException("Approov interceptor added as an application interceptor: use addNetworkInterceptor");
+        }
+
+        // an Approov interceptor that runs inside the chain of another one for the same attempt means that the client
+        // has more than one, which would protect the attempt twice, so the request fails and is never sent
+        Call call = chain.call();
+        if ((call != null) && (CURRENT_CALL.get() == call)) {
+            String message = "Approov interceptor: this OkHttpClient has more than one Approov interceptor, "
+                    + "add networkInterceptor() once";
+            ApproovLog.e(TAG, message);
+            throw new ApproovException(message);
+        }
+        Call previous = CURRENT_CALL.get();
+        CURRENT_CALL.set(call);
+        try {
+            return processAttempt(chain);
+        } finally {
+            CURRENT_CALL.set(previous);
+        }
+    }
+
+    /**
+     * Processes one network attempt, after the checks of the interceptor configuration.
+     *
+     * @param chain is the network chain of the attempt
+     * @return the response
+     * @throws IOException if the attempt fails
+     */
+    private Response processAttempt(Chain chain) throws IOException {
+
         // before initialization and in bypass mode the request is sent without any Approov processing
-        if (!ApproovService.isApproovProtectionEnabled())
-            return chain.proceed(chain.request());
-
-        // WebSockets are not supported: OkHttp runs application interceptors on the upgrade request but never
-        // its network interceptors, so ApproovPinningInterceptor never checks the connection; the upgrade is
-        // forwarded untouched (no token fetch, no Approov headers, no secure string substitution and no
-        // signature), so that nothing Approov issues travels over a connection that has not been pinned
-        if ("websocket".equalsIgnoreCase(chain.request().header("Upgrade"))) {
-            ApproovLog.d(TAG, "WebSocket upgrade to " + chain.request().url().host()
-                    + " forwarded without Approov processing (not supported)");
-            return chain.proceed(chain.request());
-        }
-
-        // the mutator in force now governs every attempt of the request, so it is tagged on the request; a
-        // request this interceptor already processed, such as one an app interceptor sends again from its
-        // response, keeps the mutator it was first processed with
         Request request = chain.request();
-        ApproovServiceMutator mutator = ApproovService.mutatorFor(request);
-        request = request.newBuilder().tag(ApproovServiceMutator.class, mutator).build();
+        if (!ApproovService.isApproovProtectionEnabled())
+            return chain.proceed(request);
 
-        // a request that already carries protection is stripped back to the app's placeholders before it is
-        // protected again; its URL is only restored if it is still the URL the protection was applied to
-        ApproovRequestFreshness freshness = request.tag(ApproovRequestFreshness.class);
-        if (freshness != null)
-            request = stripProtection(request, freshness,
-                    request.url().toString().equals(freshness.getAppliedURL()));
+        // the query placeholders are only those of the app, in the URL of the first attempt of the call, so a value
+        // in any other URL, such as that of a redirect target, is never looked up as a secure string key. The URL is
+        // compared before any substitution, as each attempt arrives without one
+        Call call = chain.call();
+        HttpUrl url = request.url();
+        CallState state = callState(call, url);
+        boolean appQuery = state.isAppQuery(url);
 
-        return chain.proceed(applyProtection(request, mutator, true, true, false));
-    }
-
-    /**
-     * Applies Approov protection to a request. A token is fetched for the request URL and the protection
-     * its status allows is applied: on a token-protected API (SUCCESS) the token and trace headers,
-     * the secure strings and any message signatures; on a secrets-only API (UNPROTECTED_URL) the secure
-     * strings only; and on a failure status the service mutator lets proceed the token header with an empty token or the
-     * status and any trace header. A request that is not https, or whose token fetch returned BAD_URL, is returned
-     * unchanged. A
-     * secure string that cannot be fetched has its status written in place of its placeholder. The
-     * returned request carries an ApproovRequestFreshness marker describing the protection applied, so
-     * that the network layer can strip and reapply it. A request that is not processed is returned
-     * unchanged with no marker. The query of a redirect target is the server's, so its values are never
-     * looked up as secure string keys, even under a substitution query parameter.
-     *
-     * @param request is the request to protect, carrying no Approov protection
-     * @param mutator is the service mutator to consult
-     * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
-     * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
-     * target the server sent
-     * @param refresh is true if the request is protected again for a stale protection refresh, false for the
-     * first protection or a rebuilt attempt, such as a redirect or a retry
-     * @return the protected request
-     * @throws IOException if the request is to be aborted
-     */
-    static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean invokeProcessed,
-            boolean appQuery, boolean refresh) throws IOException {
-        return applyProtection(request, mutator, invokeProcessed, appQuery, refresh, null);
-    }
-
-    /**
-     * Applies Approov protection to a request, as above, giving the processed request callback the headers
-     * that the decisions of a combined signer added on the first pass, which a stale refresh restores.
-     *
-     * @param request is the request to protect, carrying no Approov protection
-     * @param mutator is the service mutator to consult
-     * @param invokeProcessed is true if the processed request callback of the mutator may be invoked
-     * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
-     * target the server sent
-     * @param refresh is true if the request is protected again for a stale protection refresh, false for the
-     * first protection or a rebuilt attempt, such as a redirect or a retry
-     * @param decisionsHeaders is the headers the decisions of a combined signer added on the first pass, for
-     * a stale refresh, or null
-     * @return the protected request
-     * @throws IOException if the request is to be aborted
-     */
-    static Request applyProtection(Request request, ApproovServiceMutator mutator, boolean invokeProcessed,
-            boolean appQuery, boolean refresh, okhttp3.Headers decisionsHeaders) throws IOException {
-        // first check if we are to proceed with any Approov processing
-        Request unprotected = request;
-        if (!ApproovService.callMutator("handleInterceptorShouldProcessRequest",
-                () -> mutator.handleInterceptorShouldProcessRequest(unprotected))) {
-            // we are not to proceed with any Approov processing so just continue
-            return request;
+        // an excluded request is sent untouched and is not pinned: the pins are only updated by a token fetch,
+        // which an excluded request does not make, so pinning it could make its host unreachable after a pin change
+        if (ApproovService.isExcludedURL(url)) {
+            ApproovLog.d(TAG, "Request to " + url.host() + " excluded from Approov processing and pinning");
+            return chain.proceed(request);
         }
 
+        // OkHttp never passes a WebSocket call through its network interceptors, so a request that carries an
+        // Upgrade header is an ordinary request and is protected like any other
+        Request attempt;
+        try {
+            attempt = applyProtection(request, appQuery, call);
+        } catch (RuntimeException e) {
+            // only an IOException leaves the request path, also for a result of the SDK that cannot be read
+            throw ApproovService.sdkFailure("Approov processing for " + url.host(), e);
+        }
+
+        // the pins are checked after the token fetch of this attempt, so that the pins it brings are used
+        ApproovService.checkPins(chain, attempt);
+        checkCanceled(call, "before the attempt is sent", url);
+        Response response = chain.proceed(attempt);
+
+        // the response carries the request as this interceptor received it, so that neither the network
+        // interceptors of the app nor the OkHttp cache see the token, a secure string or a signature
+        return response.newBuilder().request(request).build();
+    }
+
+    /**
+     * Applies Approov protection to a network attempt. A token is fetched for the attempt URL and the protection
+     * its status allows is applied: on a token-protected API (SUCCESS) the token, trace and status headers, the
+     * secure strings and the message signatures; on a secrets-only API (UNPROTECTED_URL) the secure strings only;
+     * and on a failure status for an Approov API domain the trace and status
+     * headers only, with no token header, no message signature and no secure string. A request
+     * that is not https, or whose token fetch returned UNKNOWN_URL or BAD_URL, or a failure for a host that is not
+     * an Approov API domain, is returned unchanged. A placeholder whose secure string fetch does not return SUCCESS
+     * stays as the app wrote it. Query parameters are substituted only in the URL of the first attempt of the call,
+     * so a value in any other URL, such as that of a redirect target, is never looked up as a secure string key.
+     *
+     * @param request is the attempt to protect, carrying no Approov protection
+     * @param appQuery is true if the URL of the request is equal to the URL of the first attempt of the call, false
+     * otherwise, in which case its query is not substituted and the URL is logged by its host only
+     * @param call is the call of the attempt, checked for cancellation after each fetch, or null
+     * @return the protected request
+     * @throws IOException if the call was canceled during a fetch, the SDK fails, the request decider of the app
+     * stops the request, or the request decider throws or returns null
+     */
+    static Request applyProtection(Request request, boolean appQuery, Call call) throws IOException {
         HttpUrl url = request.url();
 
         // request an Approov token for the request URL, bound to the value of any token binding header
@@ -1813,11 +1692,16 @@ class ApproovTokenInterceptor implements Interceptor {
         // provide information about the obtained token or error (note "approov token -check" can be used to
         // check the validity of the token and if you use token annotations they will appear here to determine
         // why a request is being rejected), only at debug level as the loggable token carries the device ID
+        // only the host of any URL other than that of the first attempt is logged
         if (ApproovLog.isDebugEnabled())
-            ApproovLog.d(TAG, "Token for " + ApproovLog.loggableURL(url) + ": " + approovResults.getLoggableToken());
+            ApproovLog.d(TAG, "Token for " + (appQuery ? ApproovLog.loggableURL(url) : url.host()) + ": "
+                    + approovResults.getLoggableToken());
 
-        // force a pinning rebuild if there is any dynamic config update
-        ApproovService.updatePinsIfConfigChanged(approovResults);
+        // the pins are read after every token fetch, so that a change another Approov package received is applied
+        ApproovService.updatePinsAfterTokenFetch(approovResults);
+
+        // a call canceled during the fetch is not sent
+        checkCanceled(call, "during the token fetch", url);
 
         // the token fetch status decides the channel: SUCCESS is a token-protected API, UNPROTECTED_URL a
         // secrets-only API (added with -noApproovToken), UNKNOWN_URL a host not added to Approov and every
@@ -1830,137 +1714,119 @@ class ApproovTokenInterceptor implements Interceptor {
         String undelivered = undeliveredReason(url, approovResults);
         if (failure && !ApproovService.isApproovApiHost(url.host())) {
             // a failure status says nothing about the host, so a host that is not an Approov API domain is
-            // treated like UNKNOWN_URL and the request is sent untouched; the hook is still consulted so that
-            // an app's own mutator may abort it, while the standard decisions never do
-            Boolean decision = ApproovService.callMutator("handleInterceptorFetchTokenResult",
-                    () -> mutator.handleInterceptorFetchTokenResult(tokenResults, url.toString()), true);
-            if (decision == null)
-                ApproovLog.d(TAG, "handleInterceptorFetchTokenResult: abort ignored for " + url.host()
-                        + ", not an Approov API domain");
+            // treated like UNKNOWN_URL and the request is sent untouched
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
                     + ApproovService.describeStatus(approovResults) + ", not an Approov API domain, proceeding untouched");
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
             return request;
         }
-        boolean proceedWithHeaders = ApproovService.callMutator("handleInterceptorFetchTokenResult",
-                () -> mutator.handleInterceptorFetchTokenResult(tokenResults, url.toString()));
         if (tokenStatus == Approov.TokenFetchStatus.UNKNOWN_URL) {
-            // a host not added to Approov has nothing added or substituted, whatever the mutator decided
+            // a host not added to Approov has nothing added or substituted
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
             return request;
         }
         if ((tokenStatus == Approov.TokenFetchStatus.BAD_URL) || !url.isHttps()) {
             // a request that is not https, or whose URL the SDK reports as BAD_URL, is sent exactly as the app
-            // wrote it when the mutator lets it proceed: no token or trace header, secure string or signature
+            // wrote it: no token, trace or status header, secure string or signature
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
                     + ApproovService.describeStatus(approovResults) + ", proceeding untouched");
-            logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
-            // the marker carries nothing to strip, but lets the network layer protect a redirect of the request,
-            // such as from http to https, which OkHttp does not pass through the application interceptors
-            return request.newBuilder().tag(ApproovRequestFreshness.class,
-                    ApproovRequestFreshness.untouched(request)).build();
-        }
-        if (failure && !proceedWithHeaders) {
-            // the mutator decided to send the request untouched on a failure status, so it also carries
-            // no secure strings
-            ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
-                    + ApproovService.describeStatus(approovResults) + ", proceeding with no Approov header");
             logUndeliveredPlaceholders(request, undelivered, isConfigurationReason(url, tokenStatus), appQuery);
             return request;
         }
         if (failure)
             ApproovLog.d(TAG, "Approov token fetch for " + url.host() + ": "
-                    + ApproovService.describeStatus(approovResults)
-                    + (ApproovService.getUseApproovStatusIfNoToken() ? ", proceeding with the status in the token header"
-                    : ", proceeding with an empty token header"));
+                    + ApproovService.describeStatus(approovResults) + ", proceeding without a token header");
 
-        // determine the headers to be added: the token and trace headers on any request the mutator lets
-        // proceed with them, where after a failed fetch the token header holds an empty token or the status,
-        // and none on a secrets-only request
+        // determine the headers to be added: the token, trace and status headers on a token-protected request, the
+        // trace and status headers only after a failed fetch, and none on a secrets-only request
         String setTokenHeaderKey = null;
         String setTokenHeaderPrefix = null;
         String setTokenHeaderValue = null;
         String setTraceIDHeaderKey = null;
         String setTraceIDHeaderValue = null;
-        if (proceedWithHeaders && !secretsOnly) {
-            // the token header name and prefix are read together
-            String[] tokenHeader = ApproovService.snapshotTokenHeader();
-            setTokenHeaderKey = tokenHeader[0];
-            setTokenHeaderPrefix = tokenHeader[1];
-            setTokenHeaderValue = ApproovService.buildTokenHeaderValue(setTokenHeaderPrefix, approovResults);
+        String setStatusHeaderKey = null;
+        if (!secretsOnly) {
+            // a request without a token gets no token header, so that it is also not signed, and a token header
+            // that the app set stays as it is; the token header name and prefix are read together
+            if (!failure) {
+                String[] tokenHeader = ApproovService.snapshotTokenHeader();
+                setTokenHeaderKey = tokenHeader[0];
+                setTokenHeaderPrefix = tokenHeader[1];
+                setTokenHeaderValue = ApproovService.buildTokenHeaderValue(setTokenHeaderPrefix, approovResults);
+            }
 
-            // the trace header is sent whenever the SDK provides a value, even an empty one, so that the
-            // backend has evidence that Approov processing occurred; a null trace ID means none is available
+            // the trace header is sent when the SDK gives a trace ID; an empty trace ID counts as none
             String traceIDHeader = ApproovService.getTraceIDHeader();
             String traceID = approovResults.getTraceID();
-            if ((traceIDHeader != null) && (traceID != null)) {
+            if ((traceIDHeader != null) && (traceID != null) && !traceID.isEmpty()) {
                 setTraceIDHeaderKey = traceIDHeader;
                 setTraceIDHeaderValue = traceID;
             }
+
+            // the status header carries the token fetch status name, unchanged
+            setStatusHeaderKey = ApproovService.getStatusHeader();
         }
 
         // we now deal with any header substitutions, which may require further fetches but these should be
-        // using cached results; the original values are kept so that the substitution can be undone if the
-        // protection is reapplied. A secure string is only substituted on a token-protected or secrets-only
+        // using cached results. A secure string is only substituted on a token-protected or secrets-only
         // API over TLS, so that a redirect to another URL carrying the placeholder never receives the secret.
-        // A failed fetch the request continues on puts its status in place of the placeholder, as evidence
-        // for the backend, and every placeholder not given a secure string is logged by name, never by value
+        // Only SUCCESS changes a placeholder, and every placeholder not given a secure string is logged by name,
+        // never by value
         String noSecureStrings = undelivered;
         boolean noSecureStringsWarns = isConfigurationReason(url, tokenStatus);
         Map<String, String> substitutionHeaders = ApproovService.getSubstitutionHeaders();
         Map<String, String> setSubstitutionHeaders = new LinkedHashMap<>(substitutionHeaders.size());
+        // the outcome of each secure string looked up, for the request decider of the app
+        List<ApproovPlaceholderOutcome> placeholderOutcomes = new ArrayList<>();
         List<String> secureStringHeaders = new ArrayList<>(substitutionHeaders.size());
-        Map<String, List<String>> originalHeaderValues = new LinkedHashMap<>(substitutionHeaders.size());
         for (Map.Entry<String, String> entry : substitutionHeaders.entrySet()) {
             String header = entry.getKey();
             String prefix = entry.getValue();
-            String value = request.header(header);
-            if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length())) {
+            // only the first value of a repeated header is a placeholder; the others are never looked up or changed
+            String value = firstHeaderValue(request, header);
+            // OkHttp trims a header value, so a header that holds only its prefix has an empty key
+            if ((value != null) && (value.startsWith(prefix) || value.equals(prefix.trim()))) {
                 // the placeholder is left if the request may not receive secure strings
                 if (noSecureStrings != null) {
                     logPlaceholderLeft(noSecureStringsWarns, "Secure string not substituted in header " + header
                             + ": " + noSecureStrings + ", placeholder left");
                     continue;
                 }
-                String key = value.substring(prefix.length());
+                String key = (value.length() > prefix.length()) ? value.substring(prefix.length()) : "";
+                // a value that cannot be a secure string key, such as an app token, is left as the app wrote it
+                if (!isSecureStringKey(key)) {
+                    ApproovLog.d(TAG, "Secure string not substituted in header " + header
+                            + ": value cannot be a secure string key, left as written");
+                    continue;
+                }
                 approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
                         Approov.fetchSecureStringAndWait(key, null));
-                ApproovLog.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
-                // the request proceeds unless the mutator throws, and a decision to substitute with no value is
-                // treated like a decision not to substitute, so the header never carries "null"
-                Approov.TokenFetchResult headerResults = approovResults;
-                boolean substitute = ApproovService.callMutator("handleInterceptorHeaderSubstitutionResult",
-                        () -> mutator.handleInterceptorHeaderSubstitutionResult(headerResults, header));
+                placeholderOutcomes.add(new ApproovPlaceholderOutcome(ApproovPlaceholderOutcome.Kind.HEADER, header,
+                        approovResults.getStatus()));
+                ApproovService.updatePinsIfConfigChanged(approovResults);
+                checkCanceled(call, "during a secure string fetch", url);
                 String secureString = approovResults.getSecureString();
-                String failureStatus = failureStatusValue(approovResults);
-                if (substitute && (secureString != null)) {
+                if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) && (secureString != null)) {
                     if (!ApproovService.isSafeHeaderValue(secureString)) {
                         // a value a header cannot carry leaves the placeholder and is never logged
                         ApproovLog.w(TAG, "Secure string not substituted in header " + header
                                 + ": invalid character in value, placeholder left");
                     } else {
+                        ApproovLog.d(TAG, "Secure string substituted in header " + header);
                         setSubstitutionHeaders.put(header, prefix + secureString);
                         secureStringHeaders.add(header);
-                        // keep every value of the header, in order, so that all can be restored
-                        originalHeaderValues.put(header, new ArrayList<>(request.headers(header)));
                     }
-                } else if (failureStatus != null) {
-                    // the failure status replaces the placeholder, after any required prefix
-                    ApproovLog.d(TAG, "Secure string not substituted in header " + header
-                            + ": secure string fetch status " + ApproovService.describeStatus(approovResults)
-                            + ", status sent in its place");
-                    setSubstitutionHeaders.put(header, prefix + failureStatus);
-                    originalHeaderValues.put(header, new ArrayList<>(request.headers(header)));
                 } else {
+                    // any other status leaves the placeholder as the app wrote it
                     ApproovLog.d(TAG, "Secure string not substituted in header " + header + ": "
-                            + placeholderLeftReason(substitute, approovResults) + ", placeholder left");
+                            + placeholderLeftReason(approovResults) + ", placeholder left");
                 }
             }
         }
 
         // we now deal with any query parameter substitutions, which may require further fetches but these
-        // should be using cached results; the query of a redirect target is the server's, so none of its
-        // values is looked up or replaced, whatever its parameter names
+        // should be using cached results; only the query of the URL of the first attempt is the app's, so no value
+        // of any other query is looked up or replaced, whatever its parameter names
         String originalURL = request.url().toString();
         String replacementURL = originalURL;
         Map<String, Pattern> substitutionQueryParams = appQuery ? ApproovService.getSubstitutionQueryParams()
@@ -1969,76 +1835,63 @@ class ApproovTokenInterceptor implements Interceptor {
         for (Map.Entry<String, Pattern> entry : substitutionQueryParams.entrySet()) {
             String queryKey = entry.getKey();
             Pattern pattern = entry.getValue();
-            // every occurrence of the parameter in the query is substituted, each value looked up as its own
-            // key, and the search is confined to the query after the first '?' and before any '#'
-            int occurrence = 0;
-            int from = replacementURL.indexOf('?');
-            while (from >= 0) {
-                int hash = replacementURL.indexOf('#', from);
-                Matcher matcher = pattern.matcher(replacementURL);
-                matcher.region(from, (hash < 0) ? replacementURL.length() : hash);
-                if (!matcher.find())
-                    break;
-                if (noSecureStrings != null) {
-                    logPlaceholderLeft(noSecureStringsWarns, "Secure string not substituted in query parameter "
-                            + queryKey + ": " + noSecureStrings + ", placeholder left");
-                    break;
-                }
-                int start = matcher.start(1);
-                from = matcher.end(1);
-                // we have found an occurrence of the query parameter to be replaced so we look up the existing
-                // value as a key for a secure string
-                String queryValue = matcher.group(1);
-                approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
-                        Approov.fetchSecureStringAndWait(queryValue, null));
-                ApproovLog.d(TAG, "Substituting query parameter: " + queryKey + ", " + approovResults.getStatus().toString());
-                // the request proceeds unless the mutator throws, and a decision to substitute with no value is
-                // treated like a decision not to substitute
-                Approov.TokenFetchResult queryResults = approovResults;
-                boolean substitute = ApproovService.callMutator("handleInterceptorQueryParamSubstitutionResult",
-                        () -> mutator.handleInterceptorQueryParamSubstitutionResult(queryResults, queryKey));
-                String secureString = approovResults.getSecureString();
-                String failureStatus = failureStatusValue(approovResults);
-                if (substitute && (secureString != null)) {
-                    // substitute this occurrence and read it back from the URL as OkHttp stores it, leaving
-                    // the placeholder if OkHttp would not carry the value unchanged; the value is never logged
-                    String candidateURL = new StringBuilder(replacementURL).replace(start, from,
-                            secureString).toString();
-                    if (ApproovService.isCarriedInQuery(candidateURL, pattern, occurrence, secureString)) {
-                        if (!queryKeys.contains(queryKey))
-                            queryKeys.add(queryKey);
-                        replacementURL = candidateURL;
-                        from = start + secureString.length();
-                    } else {
-                        ApproovLog.w(TAG, "Secure string not substituted in query parameter " + queryKey
-                                + ": value cannot be carried in the URL, placeholder left");
-                    }
-                } else if (failureStatus != null) {
-                    // the failure status replaces this occurrence of the placeholder
-                    ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey
-                            + ": secure string fetch status " + ApproovService.describeStatus(approovResults)
-                            + ", status sent in its place");
-                    replacementURL = new StringBuilder(replacementURL).replace(start, from,
-                            failureStatus).toString();
-                    from = start + failureStatus.length();
+            // only the first occurrence of the parameter is a placeholder, also if it has no value, and the search
+            // is confined to the query after the first '?' and before any '#'; the other occurrences are never looked
+            // up or changed
+            Matcher matcher = firstQueryOccurrence(replacementURL, queryKey);
+            if (matcher == null)
+                continue;
+            if (noSecureStrings != null) {
+                logPlaceholderLeft(noSecureStringsWarns, "Secure string not substituted in query parameter "
+                        + queryKey + ": " + noSecureStrings + ", placeholder left");
+                continue;
+            }
+            // the value of the first occurrence is looked up as a key for a secure string, as it is in the encoded
+            // URL; a value that cannot be a secure string key, or no value, is left as written
+            String queryValue = matcher.group(1);
+            if (!isSecureStringKey(queryValue)) {
+                ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey
+                        + ": value cannot be a secure string key, left as written");
+                continue;
+            }
+            int start = matcher.start(1);
+            int end = matcher.end(1);
+            approovResults = fetchForRequest("fetchSecureStringAndWait", () ->
+                    Approov.fetchSecureStringAndWait(queryValue, null));
+            placeholderOutcomes.add(new ApproovPlaceholderOutcome(ApproovPlaceholderOutcome.Kind.QUERY_PARAMETER,
+                    queryKey, approovResults.getStatus()));
+            ApproovService.updatePinsIfConfigChanged(approovResults);
+            checkCanceled(call, "during a secure string fetch", url);
+            String secureString = approovResults.getSecureString();
+            if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) && (secureString != null)) {
+                // substitute the first occurrence and read it back from the URL as OkHttp stores it, leaving
+                // the placeholder if OkHttp would not carry the value unchanged; the value is never logged
+                String candidateURL = new StringBuilder(replacementURL).replace(start, end, secureString).toString();
+                if (ApproovService.isCarriedInQuery(candidateURL, pattern, 0, secureString)) {
+                    ApproovLog.d(TAG, "Secure string substituted in query parameter " + queryKey);
+                    queryKeys.add(queryKey);
+                    replacementURL = candidateURL;
                 } else {
-                    ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey + ": "
-                            + placeholderLeftReason(substitute, approovResults) + ", placeholder left");
+                    ApproovLog.w(TAG, "Secure string not substituted in query parameter " + queryKey
+                            + ": value cannot be carried in the URL, placeholder left");
                 }
-                occurrence++;
+            } else {
+                // any other status leaves the placeholder as the app wrote it
+                ApproovLog.d(TAG, "Secure string not substituted in query parameter " + queryKey + ": "
+                        + placeholderLeftReason(approovResults) + ", placeholder left");
             }
         }
 
-        // gather the changes applied to the request and apply them, together with a freshness marker
-        // describing exactly what was applied, even if nothing was
+        // the request decider of the app may stop the attempt, but never one with NO_APPROOV_SERVICE, so that an
+        // outage of the Approov service cannot stop the app
+        if (tokenStatus != Approov.TokenFetchStatus.NO_APPROOV_SERVICE)
+            applyRequestDecider(url, tokenResults, placeholderOutcomes, call);
+
+        // gather the changes applied to the request and apply them
         ApproovRequestMutations changes = new ApproovRequestMutations();
-        changes.setProtectionRefresh(refresh);
-        changes.setDecisionsHeaders(decisionsHeaders);
         Request.Builder builder = request.newBuilder();
         if (setTokenHeaderKey != null) {
-            // a prefix a header cannot carry is an app configuration error, while such a token is an SDK problem
-            if (!ApproovService.isSafeHeaderValue(setTokenHeaderPrefix))
-                throw ApproovService.unsafeHeaderValue(setTokenHeaderKey);
+            // the prefix is checked when it is set, while a token a header cannot carry is an SDK problem
             if (!ApproovService.isSafeHeaderValue(tokenResults.getToken()))
                 throw ApproovService.unsafeSdkValue("token", setTokenHeaderKey);
             setHeader(builder, setTokenHeaderKey, setTokenHeaderValue);
@@ -2051,15 +1904,18 @@ class ApproovTokenInterceptor implements Interceptor {
             setHeader(builder, setTraceIDHeaderKey, setTraceIDHeaderValue);
             changes.setTraceIDHeaderKey(setTraceIDHeaderKey);
         }
-        // the mutations list only the headers and query parameters given a secure string, while a failure
-        // status written in place of a placeholder is still restored when the protection is stripped
-        for (Map.Entry<String, String> entry : setSubstitutionHeaders.entrySet()) {
-            // substitute the header
-            setHeader(builder, entry.getKey(), entry.getValue());
+        if (setStatusHeaderKey != null) {
+            setHeader(builder, setStatusHeaderKey, ApproovService.statusName(tokenResults));
+            changes.setStatusHeaderKey(setStatusHeaderKey);
         }
+        // a secure string replaces only the first value of its header, and every other header keeps its values and
+        // its order; this is done after the token, trace and status headers, so that a substitution header of the
+        // same name as one of them has its value, the only one, replaced by the secure string
+        if (!setSubstitutionHeaders.isEmpty())
+            builder.headers(substituteFirstValues(builder.build().headers(), setSubstitutionHeaders));
+        // the mutations list only the headers and query parameters given a secure string
         if (!secureStringHeaders.isEmpty())
             changes.setSubstitutionHeaderKeys(secureStringHeaders);
-        String restoreURL = null;
         if (!originalURL.equals(replacementURL)) {
             try {
                 builder.url(replacementURL);
@@ -2068,95 +1924,163 @@ class ApproovTokenInterceptor implements Interceptor {
                 // cause is kept
                 throw new ApproovException("Query parameter substitution: invalid URL");
             }
-            restoreURL = originalURL;
             if (!queryKeys.isEmpty())
                 changes.setSubstitutionQueryParamResults(originalURL, queryKeys);
         }
-
-        // tag the request so that the freshness interceptor can determine at the network layer whether the
-        // protection must be refreshed before transmission, or whether the request was redirected
-        ApproovRequestFreshness freshness = new ApproovRequestFreshness(url.toString(), changes);
-        builder.tag(ApproovRequestFreshness.class, freshness);
         request = builder.build();
 
-        // record the substituted values, secure strings and failure statuses, as they are actually stored on
-        // the request (OkHttp trims header values when they are set) so that stripping can recognise a header
-        // it installed, and the URL before any query parameter was replaced
-        Map<String, String> installedHeaderValues = new LinkedHashMap<>(setSubstitutionHeaders.size());
-        for (String header : setSubstitutionHeaders.keySet())
-            installedHeaderValues.put(header, request.header(header));
-        freshness.setSubstitutions(originalHeaderValues, installedHeaderValues, restoreURL);
-        freshness.freezeChanges();
-
-        // call the processed request callback, unless protection is being reapplied under a mutator whose
-        // callback is not safe to invoke again
-        Request processedRequest = request;
-        if (invokeProcessed) {
-            Request mutated = request;
-            processedRequest = ApproovService.callMutator("handleInterceptorProcessedRequest",
-                    () -> mutator.handleInterceptorProcessedRequest(mutated, changes));
-            if (processedRequest == null) {
-                // a null result is a programming error in the callback, treated like a runtime exception from it
-                ApproovLog.e(TAG, "ApproovServiceMutator.handleInterceptorProcessedRequest returned null");
-                throw new ApproovException("ApproovServiceMutator.handleInterceptorProcessedRequest returned null");
-            }
-            // a header the callback set or changed that a header cannot carry is an app configuration error,
-            // since a value set with Headers.Builder.addUnsafeNonAscii would otherwise reach the wire
-            for (String name : processedRequest.headers().names()) {
-                List<String> values = processedRequest.headers(name);
-                if (values.equals(request.headers(name)))
-                    continue;
-                for (String value : values) {
-                    if (!ApproovService.isSafeHeaderValue(value))
-                        throw ApproovService.unsafeHeaderValue(name);
-                }
-            }
-        } else {
-            ApproovLog.d(TAG, "Protection reapplied without the processed request callback of "
-                    + ApproovService.describe(mutator));
-        }
-
-        // record when and to what URL the protection was applied, and the headers added by the processed
-        // request callback or message signing, so that the freshness interceptor can strip and reapply
-        // the protection if the request is held too long before transmission or is redirected
-        freshness.markProtected(SystemClock.elapsedRealtime(),
-                ApproovRequestFreshness.addedHeaderNames(request, processedRequest));
-        freshness.setDecisionsHeaders(invokeProcessed ? changes.getDecisionsHeaders() : null);
-        freshness.setAppliedURL(processedRequest.url().toString());
-        freshness.setAppliedMethod(processedRequest.method());
-
-        return processedRequest;
+        // the message signatures are the last change, so that they cover what is sent
+        if (ApproovService.isMessageSigningEnabled())
+            request = ApproovMessageSigning.sign(request, changes);
+        return request;
     }
 
     /**
-     * Gets the value written in place of a placeholder whose secure string fetch failed while the request
-     * continues, which is the status name, such as "REJECTED". SUCCESS has none, as it substitutes the
-     * secure string. UNKNOWN_KEY has none either: the value is not a secure string key, so it is left as
-     * the app wrote it, as in 3.5.x.
+     * Calls the request decider of the app, if there is one, and stops the attempt if it does not return PROCEED.
      *
-     * @param approovResults is the secure string fetch result
-     * @return the status to write in place of the placeholder, or null for SUCCESS and UNKNOWN_KEY
+     * @param url is the URL of the attempt
+     * @param tokenResults is the result of the token fetch of the attempt
+     * @param placeholders is the outcome of each secure string looked up for the attempt
+     * @param call is the call of the attempt, checked for cancellation after the decision, or null
+     * @throws IOException if the decision stops the attempt, or the call was canceled during it
      */
-    private static String failureStatusValue(Approov.TokenFetchResult approovResults) {
-        Approov.TokenFetchStatus status = approovResults.getStatus();
-        if ((status == Approov.TokenFetchStatus.SUCCESS) || (status == Approov.TokenFetchStatus.UNKNOWN_KEY))
-            return null;
-        return ApproovService.statusName(approovResults);
+    private static void applyRequestDecider(HttpUrl url, Approov.TokenFetchResult tokenResults,
+            List<ApproovPlaceholderOutcome> placeholders, Call call) throws IOException {
+        ApproovRequestDecider decider = ApproovService.getRequestDecider();
+        if (decider == null)
+            return;
+        Approov.TokenFetchStatus status = tokenResults.getStatus();
+        ApproovRequestOutcome outcome = new ApproovRequestOutcome(ApproovPins.normalizeHost(url.host()), status,
+                tokenResults.getARC(), placeholders);
+        ApproovDecision result;
+        try {
+            result = decider.decide(outcome);
+        } catch (Exception e) {
+            // a checked exception can come through decide too, from Kotlin or a sneaky throw, and an IOException of
+            // the app is wrapped as well, so that it is never taken for a result of the package; the message of the
+            // exception may hold anything the app put in it, so only its class is logged
+            ApproovLog.e(TAG, "Request decider of the app failed for " + url.host() + ": " + e.getClass().getName());
+            throw new ApproovException("Approov request decider of the app failed for " + url.host(), e);
+        }
+        if (result == null) {
+            ApproovLog.e(TAG, "Request decider of the app returned null for " + url.host());
+            throw new ApproovException("Approov request decider of the app returned null for " + url.host());
+        }
+        checkCanceled(call, "during the request decision", url);
+        if (result == ApproovDecision.PROCEED)
+            return;
+        ApproovLog.d(TAG, "Request decision of the app stopped the request to " + url.host() + ": " + status);
+        String message = "Approov request decision of the app stopped the request to " + url.host() + ": " + status;
+        if (ApproovService.isNetworkStatus(status))
+            throw new ApproovNetworkException(status, message);
+        throw new ApproovFetchStatusException(status, message);
     }
 
     /**
-     * Describes why a secure string fetch leaves the placeholder: the value is not a secure string key
-     * (UNKNOWN_KEY), the mutator declined a SUCCESS, or it accepted it but the SDK gave no secure string.
+     * Gets the first value of a header, which is the only one that can be a placeholder.
      *
-     * @param substitute is the decision of the substitution hook
+     * @param request is the request
+     * @param name is the header name, matched without regard to case
+     * @return the first value, or null if the request does not carry the header
+     */
+    static String firstHeaderValue(Request request, String name) {
+        List<String> values = request.headers(name);
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    /**
+     * Builds the headers of a request with the first value of each substituted header replaced by its secure string.
+     * Every other value, of that header or of another one, is kept as the app wrote it, in the same order.
+     *
+     * @param headers is the headers of the request
+     * @param firstValues is the new first value of each substituted header, by header name
+     * @return the headers to send
+     * @throws ApproovException if a header cannot be set
+     */
+    static Headers substituteFirstValues(Headers headers, Map<String, String> firstValues) throws ApproovException {
+        Map<String, String> byName = new HashMap<>();
+        for (Map.Entry<String, String> entry : firstValues.entrySet())
+            byName.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());
+        Headers.Builder out = new Headers.Builder();
+        for (int i = 0; i < headers.size(); i++) {
+            String name = headers.name(i);
+            // only the first value of a substituted header is replaced, so its entry is removed once used
+            String substitute = byName.remove(name.toLowerCase(Locale.ROOT));
+            try {
+                if (substitute != null)
+                    out.add(name, substitute);
+                else
+                    out.addUnsafeNonAscii(name, headers.value(i));
+            } catch (IllegalArgumentException e) {
+                // the OkHttp message quotes the value, which may now be a secure string, so it is not kept
+                String message = "Approov header " + name + ": invalid header";
+                ApproovLog.e(TAG, message);
+                throw new ApproovException(message);
+            }
+        }
+        return out.build();
+    }
+
+    // the pattern of the first occurrence of a query parameter, with or without a value, whose group 1 is the
+    // value or null if there is none
+    private static Pattern firstOccurrencePattern(String key) {
+        return Pattern.compile("[\\?&]" + Pattern.quote(key) + "(?:=([^&;]*))?(?=[&;]|$)");
+    }
+
+    /**
+     * Finds the first occurrence of a query parameter in the query of a URL, after its '?' and before any '#'.
+     *
+     * @param url is the URL as text
+     * @param key is the name of the query parameter
+     * @return the matcher on the first occurrence, whose group 1 is the value or null if it has none, or null if the
+     * query does not have the parameter
+     */
+    static Matcher firstQueryOccurrence(String url, String key) {
+        int from = queryStart(url);
+        if (from < 0)
+            return null;
+        int hash = url.indexOf('#', from);
+        Matcher matcher = firstOccurrencePattern(key).matcher(url);
+        matcher.region(from, (hash < 0) ? url.length() : hash);
+        return matcher.find() ? matcher : null;
+    }
+
+    /**
+     * Finds where the query of a URL starts, after its '?'. A '?' in the fragment does not start a query.
+     *
+     * @param url is the URL as text
+     * @return the index of the '?' that starts the query, or -1 if the URL has no query
+     */
+    static int queryStart(String url) {
+        int question = url.indexOf('?');
+        int hash = url.indexOf('#');
+        return ((hash >= 0) && (question > hash)) ? -1 : question;
+    }
+
+    // the characters and length of a value that can be a secure string key; any other value is never looked up
+    private static final Pattern SECURE_STRING_KEY = Pattern.compile("[A-Za-z0-9._~-]{1,64}");
+
+    /**
+     * Determines if a value can be a secure string key: 1 to 64 characters, all from A-Z, a-z, 0-9, '.', '_', '~'
+     * and '-'. Any other value is never looked up.
+     *
+     * @param value is the value to check
+     * @return true if the value can be a secure string key
+     */
+    static boolean isSecureStringKey(String value) {
+        return (value != null) && SECURE_STRING_KEY.matcher(value).matches();
+    }
+
+    /**
+     * Describes why a secure string fetch leaves the placeholder: the status of the fetch with any ARC and
+     * rejection reasons, or SUCCESS without a secure string. It never includes the value.
+     *
      * @param approovResults is the secure string fetch result
      * @return the reason for the log line
      */
-    private static String placeholderLeftReason(boolean substitute, Approov.TokenFetchResult approovResults) {
-        if (approovResults.getStatus() == Approov.TokenFetchStatus.UNKNOWN_KEY)
-            return "value is not a secure string key";
-        if (substitute)
-            return "no secure string for " + approovResults.getStatus();
+    private static String placeholderLeftReason(Approov.TokenFetchResult approovResults) {
+        if (approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS)
+            return "no secure string for SUCCESS";
         return "secure string fetch status " + ApproovService.describeStatus(approovResults);
     }
 
@@ -2207,31 +2131,28 @@ class ApproovTokenInterceptor implements Interceptor {
      * @param request is the request carrying any placeholders
      * @param reason is why no secure string is delivered, or null if they are
      * @param warn is true if the reason is a configuration problem
-     * @param appQuery is true if the query of the request URL is the app's own, false if it is a redirect
-     * target the server sent, whose query parameters are not placeholders
+     * @param appQuery is true if the URL of the request is equal to the URL of the first attempt of the call, false
+     * otherwise, in which case its query parameters are not placeholders
      */
     private static void logUndeliveredPlaceholders(Request request, String reason, boolean warn, boolean appQuery) {
         if ((reason == null) || !ApproovLog.isEnabled(warn ? ApproovLogLevel.WARNING : ApproovLogLevel.DEBUG))
             return;
 
-        // log the substitution headers carrying a placeholder
+        // log the substitution headers carrying a placeholder, in the first value
         for (Map.Entry<String, String> entry : ApproovService.getSubstitutionHeaders().entrySet()) {
-            String value = request.header(entry.getKey());
+            String value = firstHeaderValue(request, entry.getKey());
             if ((value != null) && value.startsWith(entry.getValue()) && (value.length() > entry.getValue().length()))
                 logPlaceholderLeft(warn, "Secure string not substituted in header " + entry.getKey() + ": " + reason
                         + ", placeholder left");
         }
 
-        // log the substitution query parameters found in the app's query, after the first '?' and before any '#'
-        String url = request.url().toString();
-        int from = url.indexOf('?');
-        if (!appQuery || (from < 0))
+        // log the substitution query parameters whose first occurrence in the app's query has a value
+        if (!appQuery)
             return;
-        int hash = url.indexOf('#', from);
+        String url = request.url().toString();
         for (Map.Entry<String, Pattern> entry : ApproovService.getSubstitutionQueryParams().entrySet()) {
-            Matcher matcher = entry.getValue().matcher(url);
-            matcher.region(from, (hash < 0) ? url.length() : hash);
-            if (matcher.find())
+            Matcher matcher = firstQueryOccurrence(url, entry.getKey());
+            if ((matcher != null) && (matcher.group(1) != null) && !matcher.group(1).isEmpty())
                 logPlaceholderLeft(warn, "Secure string not substituted in query parameter " + entry.getKey() + ": "
                         + reason + ", placeholder left");
         }
@@ -2325,7 +2246,7 @@ class ApproovTokenInterceptor implements Interceptor {
     }
 
     /**
-     * Sets a header that this layer adds or substitutes. A value a header cannot carry, or a header name
+     * Sets a header that this package adds or substitutes. A value a header cannot carry, or a header name
      * OkHttp rejects, fails the request with an ApproovException naming the header, never quoting the
      * value, since the OkHttp exception message quotes it.
      *
@@ -2345,169 +2266,20 @@ class ApproovTokenInterceptor implements Interceptor {
             throw new ApproovException(message);
         }
     }
-
-    /**
-     * Removes the Approov protection described by a freshness marker from a request: the token and trace
-     * headers, the headers added by the processed request callback, the marker itself, and the
-     * secure string substitutions and failure statuses written in place of placeholders, whose placeholder
-     * values are restored. A substituted header is only
-     * restored if it still holds the value this layer installed, so a value the app changed afterwards (such
-     * as from an OkHttp authenticator) is left in place. The URL is only restored if the request was not
-     * redirected, since a redirect target is the URL of the server.
-     *
-     * @param request is the request carrying the protection
-     * @param freshness is the marker describing the protection
-     * @param restoreURL is true if the URL before any substitution is to be restored
-     * @return the request with no Approov protection
-     */
-    static Request stripProtection(Request request, ApproovRequestFreshness freshness, boolean restoreURL) {
-        // remove the headers that were added
-        ApproovRequestMutations changes = freshness.getChanges();
-        Request.Builder builder = request.newBuilder();
-        for (String header : freshness.getMutatorAddedHeaders())
-            builder.removeHeader(header);
-        if (changes.getTokenHeaderKey() != null)
-            builder.removeHeader(changes.getTokenHeaderKey());
-        if (changes.getTraceIDHeaderKey() != null)
-            builder.removeHeader(changes.getTraceIDHeaderKey());
-
-        // restore the placeholders of the headers still holding the value we installed
-        for (Map.Entry<String, List<String>> entry : freshness.getOriginalHeaderValues().entrySet()) {
-            String header = entry.getKey();
-            List<String> current = request.headers(header);
-            if ((current.size() != 1) || !freshness.isInstalledValue(header, current.get(0)))
-                continue;
-            builder.removeHeader(header);
-            for (String value : entry.getValue())
-                builder.addHeader(header, value);
-        }
-
-        // restore the URL if required and remove the marker
-        if (restoreURL && (freshness.getOriginalURL() != null))
-            builder.url(freshness.getOriginalURL());
-        builder.tag(ApproovRequestFreshness.class, null);
-        return builder.build();
-    }
 }
 
-// network interceptor that refreshes the Approov protection (token and any message signature) on requests held
-// too long between being protected and being transmitted, such as during a device doze or by the app's own
-// request queueing, and reapplies it to attempts rebuilt by OkHttp or the app, such as redirects and retries;
-// it runs after the app's own network interceptors, immediately before the pinning interceptor and transmission
-class ApproovFreshnessInterceptor implements Interceptor {
+// the Approov pins shared by every client, and the pin check that the Approov interceptor runs on each attempt
+// against the current pins for the host of the attempt
+class ApproovPins {
     // logging tag
-    private final static String TAG = "ApproovFreshness";
-
-    /**
-     * Constructs a new interceptor that refreshes stale Approov protection and reclassifies redirected
-     * requests.
-     */
-    public ApproovFreshnessInterceptor() {
-    }
-
-    @Override
-    public Response intercept(Chain chain) throws IOException {
-        return chain.proceed(protectAttempt(chain.request()));
-    }
-
-    /**
-     * Gets a network attempt as it is to be sent: unchanged, with its protection refreshed if it was held
-     * too long, or protected afresh if OkHttp or the app rebuilt it.
-     *
-     * @param request is the network attempt
-     * @return the attempt to send
-     * @throws IOException if the request is to be aborted
-     */
-    private Request protectAttempt(Request request) throws IOException {
-        // only requests given protection by the ApproovTokenInterceptor carry a freshness marker and are
-        // candidates for a refresh or a reclassification
-        ApproovRequestFreshness freshness = request.tag(ApproovRequestFreshness.class);
-        if (freshness == null)
-            return request;
-
-        // an attempt whose URL, method or headers differ from those the protection was applied to was rebuilt
-        // by OkHttp or the app (a redirect, or an Authenticator retrying a 401), so it is protected afresh as
-        // the protection of the original destination must never travel with it; the header baseline is taken
-        // on the first network attempt, since OkHttp adds its transport headers before the network layer
-        String appliedURL = freshness.getAppliedURL();
-        String appliedMethod = freshness.getAppliedMethod();
-        okhttp3.Headers appliedHeaders = freshness.getAppliedHeaders();
-        if (appliedHeaders == null)
-            freshness.setAppliedHeaders(request.headers());
-        boolean urlChanged = (appliedURL != null) && !request.url().toString().equals(appliedURL);
-        boolean rebuilt = urlChanged
-                || ((appliedMethod != null) && !request.method().equals(appliedMethod))
-                || ((appliedHeaders != null) && !request.headers().equals(appliedHeaders));
-
-        ApproovServiceMutator mutator;
-        boolean invokeProcessed;
-        if (rebuilt) {
-            // the URLs may hold substituted query parameters, so neither is logged, only whether the attempt
-            // goes to the origin the protection was applied for
-            HttpUrl now = request.url();
-            HttpUrl applied = HttpUrl.parse(freshness.getFetchURL());
-            boolean sameOrigin = (applied != null) && applied.scheme().equals(now.scheme())
-                    && applied.host().equals(now.host()) && (applied.port() == now.port());
-            ApproovLog.d(TAG, "Request rebuilt for " + (sameOrigin ? "the same origin" : "a new origin")
-                    + ": reapplying Approov protection");
-            // the mutator the request was first processed with decides the rebuilt attempt, and its processed
-            // request callback is invoked again whatever supportsProtectionRefresh returns, as the strip removed
-            // the headers the callback added or renamed
-            mutator = ApproovService.mutatorFor(request);
-            invokeProcessed = true;
-        } else {
-            // measure how long the request has been held since the protection was applied, using a clock that
-            // advances during device sleep, and proceed unchanged if within the refresh period or if the
-            // refresh is disabled
-            long refreshPeriodMS = ApproovService.getStaleProtectionRefreshPeriod();
-            if ((refreshPeriodMS <= 0) || (freshness.getProtectedAtMillis() < 0))
-                return request;
-            long heldMS = SystemClock.elapsedRealtime() - freshness.getProtectedAtMillis();
-            if (heldMS <= refreshPeriodMS)
-                return request;
-
-            // a refresh reinvokes the processed request callback of the mutator the request was first
-            // processed with, so it is only performed if that mutator declares that this is safe
-            mutator = ApproovService.mutatorFor(request);
-            ApproovServiceMutator staleMutator = mutator;
-            if (!ApproovService.callMutator("supportsProtectionRefresh", staleMutator::supportsProtectionRefresh)) {
-                ApproovLog.d(TAG, "refreshProtection: held " + heldMS + "ms, mutator does not support refresh");
-                return request;
-            }
-            ApproovLog.d(TAG, "refreshProtection: held " + heldMS + "ms, refreshing before transmission");
-            invokeProcessed = true;
-        }
-
-        // strip the protection described by the marker and apply it afresh for the current URL, restoring the
-        // URL before substitution unless the request was redirected; a redirect target URL is the server's,
-        // so only the app's own query placeholders, restored on the URL protection was applied to, are
-        // substituted; the original request keeps its own marker so that a retry of it by OkHttp is refreshed
-        // again rather than sent with stale headers
-        // a stale refresh gives the signer the headers its decisions added on the first pass, which the strip
-        // removed, while a rebuilt attempt is protected as a first pass, so its decisions are called again
-        Request stripped = ApproovTokenInterceptor.stripProtection(request, freshness, !urlChanged);
-        Request refreshed = ApproovTokenInterceptor.applyProtection(stripped, mutator, invokeProcessed,
-                !urlChanged, !rebuilt, rebuilt ? null : freshness.getDecisionsHeaders());
-        // the refreshed request is already at the network layer, so its header baseline is what it carries now
-        ApproovRequestFreshness refreshedMarker = refreshed.tag(ApproovRequestFreshness.class);
-        if (refreshedMarker != null)
-            refreshedMarker.setAppliedHeaders(refreshed.headers());
-        return refreshed;
-    }
-}
-
-// interceptor to implement pinning on network connections, checking the current pins for the host of every
-// request
-class ApproovPinningInterceptor implements Interceptor {
-    // logging tag
-    private final static String TAG = "ApproovPinningInterceptor";
+    private final static String TAG = "ApproovPins";
 
     // the certificate pinner to use for pinning that may be rebuilt if there is a change in the pinning
     // configuration
     private CertificatePinner certificatePinner = new CertificatePinner.Builder().build();
 
-    // true if the last attempt to read the pins from the SDK failed, in which case every connection check
-    // reads them again and fails until they can be read
+    // true if the last attempt to read the pins from the SDK failed, in which case no pins are held and every
+    // connection check reads them again, using OS trust while they cannot be read
     private boolean rebuildRequired = false;
 
     // the Approov domains, in lowercase, with no pins of their own while the managed trust roots (the "*"
@@ -2517,15 +2289,18 @@ class ApproovPinningInterceptor implements Interceptor {
     // the OS trust only hosts that have already been warned about
     private final Set<String> warnedOsTrustOnlyHosts = new HashSet<>();
 
+    // a copy of the pin set from which the pins in use were built, or null if no pins are held
+    private Map<String, List<String>> pinsInUse = null;
+
     /**
-     * Construct a new pinning interceptor. If the SDK fails to provide the pins then they are read again
+     * Constructs the Approov pins. If the SDK fails to provide the pins then they are read again
      * before the next connection check.
      */
-    public ApproovPinningInterceptor() {
+    public ApproovPins() {
         try {
             buildPins();
         } catch (ApproovException e) {
-            ApproovLog.e(TAG, "Approov pins not built: " + e.getMessage());
+            ApproovLog.e(TAG, "Approov pins not read: " + e.getMessage());
         }
     }
 
@@ -2533,15 +2308,17 @@ class ApproovPinningInterceptor implements Interceptor {
      * Rebuild the pinning configuration. This is called when the dynamic configuration changes and we
      * need to update the pinning information, and the next connection check uses the new pins.
      *
-     * @throws ApproovException if the SDK fails to provide the pins, in which case the current pins are kept
-     * and every connection check fails until a rebuild succeeds; it is not logged here, so the caller logs it
+     * @return true if the pins in use changed, false if the SDK gave the same pins as those in use
+     * @throws ApproovException if the SDK fails to provide pins that the package can use, in which case the pins
+     * read earlier are dropped and every connection check reads them again, using OS trust while they cannot be
+     * read; it is not logged here, so the caller logs it
      */
-    public void buildPins() throws ApproovException {
+    public boolean buildPins() throws ApproovException {
         // read the protection state before taking this lock, as the lock order is always ApproovService then
-        // pinning interceptor
+        // ApproovPins
         boolean protectionEnabled = ApproovService.isApproovProtectionEnabled();
         synchronized (this) {
-            buildPinsLocked(protectionEnabled);
+            return buildPinsLocked(protectionEnabled);
         }
     }
 
@@ -2549,9 +2326,10 @@ class ApproovPinningInterceptor implements Interceptor {
      * Rebuilds the pinning configuration while holding the lock.
      *
      * @param protectionEnabled is true if Approov protection is enabled
-     * @throws ApproovException if the SDK fails to provide the pins
+     * @return true if the pins in use changed, false otherwise
+     * @throws ApproovException if the SDK fails to provide pins that the package can use
      */
-    private void buildPinsLocked(boolean protectionEnabled) throws ApproovException {
+    private boolean buildPinsLocked(boolean protectionEnabled) throws ApproovException {
         CertificatePinner.Builder pinBuilder = new CertificatePinner.Builder();
         if (!protectionEnabled) {
             // before initialization and in bypass mode no Approov pinning is applied and the SDK is not asked
@@ -2559,48 +2337,105 @@ class ApproovPinningInterceptor implements Interceptor {
             certificatePinner = pinBuilder.build();
             osTrustOnlyHosts = Collections.emptySet();
             rebuildRequired = false;
-            return;
+            pinsInUse = null;
+            return false;
         }
-        CertificatePinner pinner;
         Set<String> osTrustOnly = new HashSet<>();
         Set<String> pinnedHosts = new HashSet<>();
+        Map<String, List<String>> allPins;
         try {
-            Map<String, List<String>> allPins = Approov.getPins("public-key-sha256");
-            if (allPins == null)
-                throw new IllegalStateException("getPins returned no pins");
-            for (Map.Entry<String, List<String>> entry : allPins.entrySet()) {
-                String domain = entry.getKey();
-                if (!domain.equals("*")) {
-                    // the * domain is for managed trust roots and should not be added directly
-                    List<String> pins = entry.getValue();
-
-                    // if there are no pins then we try and use any managed trust roots
-                    if (pins.isEmpty() && (allPins.get("*") != null))
-                        pins = allPins.get("*");
-
-                    // with no pins and no managed trust roots the host is validated by OS trust only
-                    if (pins.isEmpty())
-                        osTrustOnly.add(normalizeHost(domain));
-                    else
-                        pinnedHosts.add(normalizeHost(domain));
-
-                    // add the required pins for the domain
-                    for (String pin : pins)
-                        pinBuilder = pinBuilder.add(normalizeHost(domain), "sha256/" + pin);
-                }
-            }
-            pinner = pinBuilder.build();
+            allPins = Approov.getPins("public-key-sha256");
         } catch (RuntimeException e) {
-            // a pin set that cannot be read fails closed, keeping the current pins and failing every
-            // connection check until it can be read; each caller logs the failure once, in its own context
-            rebuildRequired = true;
-            throw new ApproovException("Approov SDK getPins failed: " + e, e);
+            throw pinsNotRead(new ApproovException("Approov SDK getPins failed: " + e, e));
+        }
+        if (allPins == null)
+            throw pinsNotRead(new ApproovException("Approov SDK getPins returned no pins"));
+
+        // the same pins as those in use change nothing
+        if (!rebuildRequired && allPins.equals(pinsInUse))
+            return false;
+        CertificatePinner pinner;
+        try {
+            pinner = buildPinner(allPins, osTrustOnly, pinnedHosts);
+        } catch (RuntimeException e) {
+            // content that cannot be used, such as a null entry or a malformed pin; the message of the exception
+            // may quote a pin, so only its class is kept
+            throw pinsNotRead(new ApproovException("Approov SDK getPins gave pins that cannot be used: "
+                    + e.getClass().getName()));
         }
         certificatePinner = pinner;
         // a host with pins under any spelling is never OS trust only
         osTrustOnly.removeAll(pinnedHosts);
         osTrustOnlyHosts = osTrustOnly;
         rebuildRequired = false;
+
+        // a copy is kept, so that a later change to the map of the SDK is never taken for the pins in use
+        Map<String, List<String>> copy = new HashMap<>();
+        for (Map.Entry<String, List<String>> entry : allPins.entrySet())
+            copy.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        pinsInUse = copy;
+        return true;
+    }
+
+    /**
+     * Builds a certificate pinner from a pin set given by the SDK.
+     *
+     * @param allPins is the pin set, mapping each Approov domain to its pins, with the managed trust roots under "*"
+     * @param osTrustOnly receives each normalized domain that has no pins and no managed trust roots
+     * @param pinnedHosts receives each normalized domain that has pins
+     * @return the certificate pinner
+     * @throws RuntimeException if the pin set holds content that cannot be used, such as a null entry or a
+     * malformed pin, whose message may quote a pin
+     */
+    static CertificatePinner buildPinner(Map<String, List<String>> allPins, Set<String> osTrustOnly,
+                                         Set<String> pinnedHosts) {
+        CertificatePinner.Builder pinBuilder = new CertificatePinner.Builder();
+        for (Map.Entry<String, List<String>> entry : allPins.entrySet()) {
+            String domain = entry.getKey();
+            if (!domain.equals("*")) {
+                // the * domain is for managed trust roots and should not be added directly
+                List<String> pins = entry.getValue();
+
+                // if there are no pins then we try and use any managed trust roots
+                if (pins.isEmpty() && (allPins.get("*") != null))
+                    pins = allPins.get("*");
+
+                // with no pins and no managed trust roots the host is validated by OS trust only
+                if (pins.isEmpty())
+                    osTrustOnly.add(normalizeHost(domain));
+                else
+                    pinnedHosts.add(normalizeHost(domain));
+
+                // add the required pins for the domain
+                for (String pin : pins)
+                    pinBuilder = pinBuilder.add(normalizeHost(domain), "sha256/" + pin);
+            }
+        }
+        return pinBuilder.build();
+    }
+
+    /**
+     * Drops the pins read earlier after a failed read, so that they are never used, and makes every connection
+     * check read them again. A connection uses OS trust while the pins cannot be read. Called with the lock held.
+     *
+     * @param failure is the failure of the read, which never quotes a pin
+     * @return the failure, to be thrown
+     */
+    private ApproovException pinsNotRead(ApproovException failure) {
+        dropPinsAfterFailedRead();
+        return failure;
+    }
+
+    /**
+     * Drops the pins read earlier after a read of the pins failed elsewhere, so that they are never used, and
+     * makes the next connection check read them again. The caller holds no ApproovService lock, so the lock order
+     * stays ApproovService then ApproovPins.
+     */
+    synchronized void dropPinsAfterFailedRead() {
+        certificatePinner = new CertificatePinner.Builder().build();
+        osTrustOnlyHosts = Collections.emptySet();
+        rebuildRequired = true;
+        pinsInUse = null;
     }
 
     // normalizes a host as the pins are looked up, in lowercase with one trailing dot removed
@@ -2644,49 +2479,36 @@ class ApproovPinningInterceptor implements Interceptor {
         return certificatePinner;
     }
 
-    @Override
-    public Response intercept(Chain chain) throws IOException {
-        Request request = chain.request();
-
-        // before initialization and in bypass mode no Approov pinning is applied, only OS trust
-        if (!ApproovService.isApproovProtectionEnabled())
-            return chain.proceed(request);
-
-        // first check if we are to proceed with any pinning processing, asking the mutator the request was
-        // first processed with
-        ApproovServiceMutator mutator = ApproovService.mutatorFor(request);
-        if (!ApproovService.callMutator("handlePinningShouldProcessRequest",
-                () -> mutator.handlePinningShouldProcessRequest(request))) {
-            // we are not to proceed with any pinning processing so just continue
-            return chain.proceed(request);
-        }
-
+    /**
+     * Checks the connection of a network attempt against the current pins for the host of the attempt.
+     *
+     * @param chain is the network chain of the attempt
+     * @param request is the attempt as it is to be sent
+     * @throws IOException if the connection does not match the pins; pins that cannot be read never fail it
+     */
+    void check(Interceptor.Chain chain, Request request) throws IOException {
         // there is no TLS handshake on a cleartext connection, so there is nothing to pin: the request is
-        // handed over unchanged, as the Approov SDK reports a cleartext URL as BAD_URL to the token
-        // interceptor, whose service mutator decides whether such a request to an Approov API domain fails
+        // handed over unchanged, as the Approov interceptor never protects a cleartext request
         Connection connection = chain.connection();
         Handshake handshake = (connection != null) ? connection.handshake() : null;
         if (handshake == null)
-            return chain.proceed(chain.request());
+            return;
 
         // the pins are looked up for the normalized host, so that neither a pin key nor a request spelled with
         // a different case or a trailing dot escapes the pins
-        String host = normalizeHost(chain.request().url().host());
+        String host = normalizeHost(request.url().host());
 
-        // the pins may not have been available when this interceptor was constructed (the SDK only holds
+        // the pins may not have been available when this object was constructed (the SDK only holds
         // pins once a token has been fetched) so build them now if there are still none, or if the last
-        // attempt to read them failed, failing the connection closed with the platform pinning exception if
-        // they cannot be read
+        // attempt to read them failed. A connection whose pins cannot be read uses OS trust, and one error line
+        // names the host and the cause, never a pin
         if (isRebuildRequired() || getCertificatePinner().getPins().isEmpty()) {
             try {
                 buildPins();
             } catch (ApproovException e) {
-                Throwable cause = (e.getCause() != null) ? e.getCause() : e;
-                ApproovLog.e(TAG, "Approov pinning: pins unavailable for " + host + ": " + cause);
-                SSLPeerUnverifiedException failure = new SSLPeerUnverifiedException(
-                        "Approov pinning: pins unavailable for " + host);
-                failure.initCause(cause);
-                throw failure;
+                ApproovLog.e(TAG, "Approov pinning: pins not read for " + host + ", OS trust used: "
+                        + e.getMessage());
+                return;
             }
         }
         warnIfOsTrustOnly(host);
@@ -2703,6 +2525,5 @@ class ApproovPinningInterceptor implements Interceptor {
             ApproovLog.e(TAG, "Approov pinning: no pin matches for " + host);
             throw e;
         }
-        return chain.proceed(chain.request());
     }
 }
